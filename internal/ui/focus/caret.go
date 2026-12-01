@@ -84,7 +84,7 @@ func CaretAtPromptHead(cursor Cursor, preview string, rules PromptRules) bool {
 	prefix, ok := rules.InputPrefix(row)
 	if !ok {
 		if rules.EmptyShellPromptAtCaret(row, cursor.X) {
-			return caretRowEndsAPromptHead(rules, rows, cursor.Y)
+			return true
 		}
 		return caretParksAndComposerIsEmpty(rules, rows, cursor)
 	}

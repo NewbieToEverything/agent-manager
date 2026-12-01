@@ -61,19 +61,21 @@ func TestCaretAtPromptHeadRecognizesEmptyShellPrompt(t *testing.T) {
 	rules := status.PromptRules{Engine: engine, Tool: "terminal"}
 	for _, test := range []struct {
 		name   string
+		above  string
 		row    string
 		column int
 		want   bool
 	}{
-		{"trimmed prompt", "user@host:~$", 13, true},
-		{"visible separator", "user@host:~$ ", 13, true},
-		{"space in draft", "user@host:~$", 14, false},
-		{"cursor on separator", "user@host:~$", 12, false},
-		{"draft ends with marker", "user@host:~$ echo foo$", 22, false},
+		{"trimmed prompt", "user@host:~$ true", "user@host:~$", 13, true},
+		{"visible separator", "", "user@host:~$ ", 13, true},
+		{"prompt after shell-like output", "$ hello", "user@host:~$", 13, true},
+		{"space in draft after shell-like output", "$ hello", "user@host:~$", 14, false},
+		{"cursor on separator", "", "user@host:~$", 12, false},
+		{"draft ends with marker", "", "user@host:~$ echo foo$", 22, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			cursor := Cursor{X: test.column, Y: 1, Visible: true}
-			if got := CaretAtPromptHead(cursor, "user@host:~$ true\n"+test.row+"\n", rules); got != test.want {
+			if got := CaretAtPromptHead(cursor, test.above+"\n"+test.row+"\n", rules); got != test.want {
 				t.Fatalf("CaretAtPromptHead = %t, want %t", got, test.want)
 			}
 		})
