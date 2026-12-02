@@ -423,7 +423,8 @@ resume_picker_command = "hermes --cli {choice} sessions browse"
 revive_command = "hermes --cli --continue"
 # hermes lists no effort levels, so the effort is typed
 catalog = "hermes"
-catalog_command = "hermes serve --skip-build --port 0"
+# Start a probe backend even when Hermes already has a host backend running.
+catalog_command = "hermes serve --skip-build --port 0 --isolated"
 model_args = "--provider {provider} -m {model}"
 effort_args = "--reasoning {effort}"
 profile_args = "-p {profile}"

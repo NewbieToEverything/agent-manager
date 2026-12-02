@@ -147,6 +147,9 @@ func TestDefaultDefinesEveryShippedTool(t *testing.T) {
 		t.Fatalf("gemini session_store = %q want \"gemini\" (captures the fork's minted id)", got)
 	}
 	hermes := cfg.Tools["hermes"]
+	if want := "hermes serve --skip-build --port 0 --isolated"; hermes.CatalogCommand != want {
+		t.Fatalf("hermes catalog_command = %q, want %q", hermes.CatalogCommand, want)
+	}
 	if hermes.Command != "hermes --cli" {
 		t.Fatalf("hermes command = %q", hermes.Command)
 	}
