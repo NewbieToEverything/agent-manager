@@ -357,6 +357,7 @@ func TestALayerFailureReachesTheCaller(t *testing.T) {
 func TestJSONFlagPrintsTheRecord(t *testing.T) {
 	out := &bytes.Buffer{}
 	fake := &fakeSessions{session: sampleSession()}
+	fake.session.SpawnedBy = "a123"
 	if err := runSessions(out, fake, []string{"--json"}, "cafe0001"); err != nil {
 		t.Fatalf("sessions --json: %v", err)
 	}
@@ -364,7 +365,7 @@ func TestJSONFlagPrintsTheRecord(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &listed); err != nil {
 		t.Fatalf("sessions --json is not JSON: %v (%q)", err, out.String())
 	}
-	if len(listed) != 1 || listed[0].ID != "beef1234" || listed[0].Tool != "claude" {
+	if len(listed) != 1 || listed[0].ID != "beef1234" || listed[0].Tool != "claude" || listed[0].SpawnedBy != "a123" {
 		t.Fatalf("sessions --json = %+v", listed)
 	}
 

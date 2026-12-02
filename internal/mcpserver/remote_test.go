@@ -78,7 +78,7 @@ func gpuSnapshot() sessioncmd.Snapshot {
 		Version:      sessioncmd.SnapshotVersion,
 		ManagerAwake: true,
 		Sessions: []sessioncmd.Session{{
-			ID: "r1", Name: "remote-worker", Tool: "claude", Group: "work", Directory: "/home/me", Status: "idle", Running: true,
+			ID: "r1", SpawnedBy: "creator", Name: "remote-worker", Tool: "claude", Group: "work", Directory: "/home/me", Status: "idle", Running: true,
 		}},
 		Terminals: []sessioncmd.Terminal{
 			{ID: "t1", Name: "shell", Group: "work", Directory: "/home/me", Running: true, ParentID: "r1", ParentName: "remote-worker"},
@@ -164,6 +164,13 @@ func resultText(result *mcp.CallToolResult) string {
 	return text.String()
 }
 
+func TestQualifySessionLeavesAnUnrecordedCreatorEmpty(t *testing.T) {
+	got := qualifySession("gpu", sessioncmd.Session{ID: "r1"})
+	if got.ID != "gpu::r1" || got.SpawnedBy != "" {
+		t.Fatalf("qualified session = %+v", got)
+	}
+}
+
 func TestListingsAppendEachConnectionWithQualifiedIDs(t *testing.T) {
 	f := newRemoteFixture(t, "cafe", func(destination string, words []string) ([]byte, []byte, error) {
 		if destination == "me@cpu" {
@@ -178,7 +185,7 @@ func TestListingsAppendEachConnectionWithQualifiedIDs(t *testing.T) {
 	structured(t, result, &sessions)
 	want := []sessionRow{
 		{Session: f.local.listed[0]},
-		{Session: sessioncmd.Session{ID: "gpu::r1", Name: "remote-worker", Tool: "claude", Group: "work", Directory: "/home/me", Status: "idle", Running: true}, Host: "gpu"},
+		{Session: sessioncmd.Session{ID: "gpu::r1", SpawnedBy: "gpu::creator", Name: "remote-worker", Tool: "claude", Group: "work", Directory: "/home/me", Status: "idle", Running: true}, Host: "gpu"},
 	}
 	if !reflect.DeepEqual(sessions.Sessions, want) {
 		t.Fatalf("sessions = %+v\nwant %+v", sessions.Sessions, want)
@@ -187,7 +194,7 @@ func TestListingsAppendEachConnectionWithQualifiedIDs(t *testing.T) {
 		t.Fatalf("connection errors = %+v", sessions.ConnectionErrors)
 	}
 	text := resultText(result)
-	for _, want := range []string{"lead (id cafe)", "SSH connection gpu:\n- remote-worker (id gpu::r1)", "SSH connection cpu (not refreshed: unreachable over SSH"} {
+	for _, want := range []string{"lead (id cafe)", "SSH connection gpu:\n- remote-worker (id gpu::r1)", "spawned by gpu::creator", "SSH connection cpu (not refreshed: unreachable over SSH"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("list text lacks %q:\n%s", want, text)
 		}
@@ -228,7 +235,7 @@ func TestAnUnreachableHostKeepsItsLastRowsMarkedStale(t *testing.T) {
 	result := callTool(t, f.session, "list_sessions", map[string]any{})
 	var sessions listSessionsOutput
 	structured(t, result, &sessions)
-	if len(sessions.Sessions) != 2 || sessions.Sessions[1].ID != "gpu::r1" || !sessions.Sessions[1].Stale {
+	if len(sessions.Sessions) != 2 || sessions.Sessions[1].ID != "gpu::r1" || sessions.Sessions[1].SpawnedBy != "gpu::creator" || !sessions.Sessions[1].Stale {
 		t.Fatalf("sessions = %+v, want gpu's last row marked stale", sessions.Sessions)
 	}
 	if sessions.Sessions[0].Stale {
@@ -246,7 +253,7 @@ func TestAnUnreachableHostKeepsItsLastRowsMarkedStale(t *testing.T) {
 		t.Fatalf("a host inside its retry wait was dialled again: %+v", calls)
 	}
 	structured(t, result, &sessions)
-	if len(sessions.Sessions) != 2 || !sessions.Sessions[1].Stale || len(sessions.ConnectionErrors) != 1 {
+	if len(sessions.Sessions) != 2 || sessions.Sessions[1].SpawnedBy != "gpu::creator" || !sessions.Sessions[1].Stale || len(sessions.ConnectionErrors) != 1 {
 		t.Fatalf("resting host listing = %+v", sessions)
 	}
 }

@@ -362,6 +362,8 @@ agent-manager spawn --tool claude --group "Sprint Manager" --worktree \
 
 `snapshot --json` prints this machine's whole list as one JSON document: every session and terminal, archived ones included, the groups, and whether a manager is running here to deliver queued messages. It is what another manager reads over an SSH connection.
 
+Session records include an optional `spawned_by` with the Manager ID of the caller that created the session. This records who spawned it, independently of any tree parent. The field is omitted when no caller was recorded, and a recorded creator may have since been deleted. Local responses and the originating host's snapshot use raw IDs. Responses that present a remote session as `host::id` qualify its `spawned_by` with the same host name.
+
 `send <session-id> "<message>" --from <name>` queues a message from a sender with no session on this machine, such as an agent on another machine sending over SSH. The name is up to 64 bytes with no control characters, and `--from` is refused from inside a session, which sends as itself. The delivered message names the sender as being on another machine and says a reply cannot reach it.
 
 `type <session-id> "<prompt>"` submits a prompt in an agent's pane at once, as you, the way quick prompt mode does: no envelope, no queue, no wait for the agent to be at rest. It is how another machine's quick prompt mode answers an agent here over SSH, and it is refused from inside a session, which sends instead.

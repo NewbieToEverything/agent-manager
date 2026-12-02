@@ -18,7 +18,8 @@ func TestSnapshotHoldsWhatTheListsHoldPlusArchivedRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create terminal: %v", err)
 	}
-	if _, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker"}); err != nil {
+	worker, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker"})
+	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	archivedAgent := store.Session{ID: uuid.NewString()[:8], Name: "done-agent", Tool: "echoer", Cwd: h.caller.Cwd, Group: "backend", Status: status.Idle, Archived: true}
@@ -33,7 +34,7 @@ func TestSnapshotHoldsWhatTheListsHoldPlusArchivedRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Snapshot: %v", err)
 	}
-	if snapshot.Version != SnapshotVersion {
+	if snapshot.Version != 1 {
 		t.Fatalf("version = %d", snapshot.Version)
 	}
 	listed, err := h.sessions.List(h.caller.ID)
@@ -42,6 +43,30 @@ func TestSnapshotHoldsWhatTheListsHoldPlusArchivedRows(t *testing.T) {
 	}
 	if !reflect.DeepEqual(snapshot.Sessions, listed) {
 		t.Fatalf("snapshot sessions = %+v\nlist = %+v", snapshot.Sessions, listed)
+	}
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		Sessions []map[string]json.RawMessage
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	var workerSeen bool
+	for _, row := range wire.Sessions {
+		if string(row["id"]) == `"`+worker.ID+`"` {
+			workerSeen = true
+			if got := string(row["spawned_by"]); got != `"`+h.caller.ID+`"` {
+				t.Fatalf("worker spawned_by = %q, want %q", got, h.caller.ID)
+			}
+		} else if _, ok := row["spawned_by"]; ok {
+			t.Fatalf("row without a source has spawned_by: %v", row)
+		}
+	}
+	if !workerSeen {
+		t.Fatal("worker missing from snapshot JSON")
 	}
 	if !slices.ContainsFunc(snapshot.Sessions, func(s Session) bool { return s.ID == archivedAgent.ID && s.Archived && !s.Running }) {
 		t.Fatalf("archived agent missing from %+v", snapshot.Sessions)

@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
@@ -295,10 +296,29 @@ func TestSnapshot(t *testing.T) {
 			if trouble := TroubleOf(err); err != nil && trouble != tc.trouble {
 				t.Fatalf("TroubleOf = %d, want %d", trouble, tc.trouble)
 			}
-			if tc.want == "" && (!snapshot.ManagerAwake || len(snapshot.Sessions) != 1 || snapshot.Sessions[0].ID != "a1" || snapshot.Groups[0].Path != "team") {
+			if tc.want == "" && (!snapshot.ManagerAwake || len(snapshot.Sessions) != 1 || snapshot.Sessions[0].ID != "a1" || snapshot.Sessions[0].SpawnedBy != "" || snapshot.Groups[0].Path != "team") {
 				t.Fatalf("Snapshot = %+v", snapshot)
 			}
 		})
+	}
+}
+
+func TestSnapshotWithCreatorDecodesIntoOldShape(t *testing.T) {
+	snapshot := sessioncmd.Snapshot{Version: sessioncmd.SnapshotVersion, Sessions: []sessioncmd.Session{{ID: "a1", SpawnedBy: "creator"}}}
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := recorder(t, string(raw))
+	var old struct {
+		Version  int
+		Sessions []struct{ ID string }
+	}
+	if err := c.decode(context.Background(), "gpu", time.Second, &old, "snapshot", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	if old.Version != 1 || len(old.Sessions) != 1 || old.Sessions[0].ID != "a1" {
+		t.Fatalf("old snapshot = %+v", old)
 	}
 }
 

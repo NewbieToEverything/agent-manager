@@ -237,6 +237,9 @@ func (h *remoteHosts) listGroups(ctx context.Context, local []sessioncmd.Group) 
 
 func qualifySession(host string, sess sessioncmd.Session) sessioncmd.Session {
 	sess.ID = remote.Ref{Host: host, ID: sess.ID}.String()
+	if sess.SpawnedBy != "" {
+		sess.SpawnedBy = remote.Ref{Host: host, ID: sess.SpawnedBy}.String()
+	}
 	return sess
 }
 

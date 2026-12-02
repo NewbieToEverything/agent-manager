@@ -55,6 +55,9 @@ func cleanSession(s sessioncmd.Session) (sessioncmd.Session, error) {
 	if err := validID(s.ID); err != nil {
 		return sessioncmd.Session{}, err
 	}
+	if s.SpawnedBy != "" && validID(s.SpawnedBy) != nil {
+		s.SpawnedBy = ""
+	}
 	s.Name = cleanText(s.Name)
 	s.Tool = cleanText(s.Tool)
 	s.Group = cleanText(s.Group)

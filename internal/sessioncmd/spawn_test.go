@@ -40,9 +40,15 @@ func TestSessionsCreateCarriesNamePromptAndTargetWithRealTmux(t *testing.T) {
 	if stored.Name != created.Name || stored.Tool != "echoer" || stored.Status != status.Starting {
 		t.Fatalf("stored row = %+v", stored)
 	}
+	if stored.SpawnedBy != h.caller.ID || created.SpawnedBy != stored.SpawnedBy {
+		t.Fatalf("spawned_by: store=%q response=%q want=%q", stored.SpawnedBy, created.SpawnedBy, h.caller.ID)
+	}
 	// echo prints what the launch command handed it, so the pane proves the
 	// prompt rode the command line rather than being dropped.
-	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "fix the retry backoff")
+	screen := waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "fix the retry backoff")
+	if screen.Session.SpawnedBy != stored.SpawnedBy {
+		t.Fatalf("read spawned_by = %q, want %q", screen.Session.SpawnedBy, stored.SpawnedBy)
+	}
 }
 
 func TestSessionsCreateAutoNamesAndAsksForARename(t *testing.T) {

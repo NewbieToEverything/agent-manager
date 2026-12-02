@@ -412,6 +412,9 @@ func moveOnHost(layer moveLayer, ref remote.Ref, group, sessionID string) (sessi
 		return sessioncmd.Session{}, err
 	}
 	moved.ID = remote.Ref{Host: ref.Host, ID: moved.ID}.String()
+	if moved.SpawnedBy != "" {
+		moved.SpawnedBy = remote.Ref{Host: ref.Host, ID: moved.SpawnedBy}.String()
+	}
 	return moved, nil
 }
 

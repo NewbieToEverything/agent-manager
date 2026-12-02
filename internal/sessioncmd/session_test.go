@@ -289,7 +289,7 @@ func TestSessionsListCoversAgentsOnlyAndMarksTheCaller(t *testing.T) {
 	if !seen[h.caller.ID].Self || seen[created.ID].Self {
 		t.Fatalf("self marking = %+v", listed)
 	}
-	if !seen[created.ID].Running || seen[created.ID].Name != "worker" {
+	if !seen[created.ID].Running || seen[created.ID].Name != "worker" || seen[created.ID].SpawnedBy != h.caller.ID || seen[h.caller.ID].SpawnedBy != "" {
 		t.Fatalf("listed spawn = %+v", seen[created.ID])
 	}
 }

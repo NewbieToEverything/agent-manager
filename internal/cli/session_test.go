@@ -511,6 +511,7 @@ func TestRenameGroupReachesTheLayerWithItsName(t *testing.T) {
 
 func TestSnapshotPrintsOnlyJSON(t *testing.T) {
 	fake := &fakeSessions{session: sampleSession()}
+	fake.session.SpawnedBy = "a123"
 	err := runSnapshot(&bytes.Buffer{}, fake, nil, "")
 	if err == nil || err.Error() != "usage: agent-manager "+usageSnapshot {
 		t.Fatalf("snapshot without --json = %v, want the usage", err)
@@ -526,7 +527,7 @@ func TestSnapshotPrintsOnlyJSON(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &snapshot); err != nil {
 		t.Fatalf("snapshot --json is not JSON: %v (%q)", err, out.String())
 	}
-	if snapshot.Version != sessioncmd.SnapshotVersion || !snapshot.ManagerAwake || len(snapshot.Sessions) != 1 || fake.callerID != "" {
+	if snapshot.Version != 1 || !snapshot.ManagerAwake || len(snapshot.Sessions) != 1 || fake.callerID != "" || snapshot.Sessions[0].SpawnedBy != "a123" {
 		t.Fatalf("snapshot = %+v, caller %q", snapshot, fake.callerID)
 	}
 }
@@ -548,17 +549,18 @@ func TestSpawnAcceptsSessionPreset(t *testing.T) {
 func TestMoveRunsAHostIDOnThatHost(t *testing.T) {
 	local := &fakeSessions{session: sampleSession()}
 	layer, calls := gpuMove(t, local, func([]string) ([]byte, []byte, error) {
-		return []byte(`{"id":"r1","name":"remote-worker","tool":"claude","group":"work","directory":"/srv","running":true}`), nil, nil
+		return []byte(`{"id":"r1","name":"remote-worker","tool":"claude","group":"work","directory":"/srv","running":true,"spawned_by":"creator"}`), nil, nil
 	})
 	var out bytes.Buffer
-	if err := runMove(&out, layer, []string{"gpu::r1", "work"}, "cafe0001"); err != nil {
+	if err := runMove(&out, layer, []string{"--json", "gpu::r1", "work"}, "cafe0001"); err != nil {
 		t.Fatal(err)
 	}
 	if len(*calls) != 1 || !slices.Equal((*calls)[0], []string{"move", "--json", "--", "r1", "work"}) {
 		t.Fatalf("remote calls = %q", *calls)
 	}
-	if got := out.String(); !strings.HasPrefix(got, "moved remote-worker (id gpu::r1) running claude in work") {
-		t.Fatalf("output = %q", got)
+	var moved map[string]any
+	if err := json.Unmarshal(out.Bytes(), &moved); err != nil || moved["id"] != "gpu::r1" || moved["spawned_by"] != "gpu::creator" || moved["group"] != "work" {
+		t.Fatalf("output = %q (%v)", out.String(), err)
 	}
 	if local.targetID != "" {
 		t.Fatalf("a remote move also ran here: %+v", local)
