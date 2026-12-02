@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -9,6 +10,14 @@ import (
 )
 
 var hermesReady = regexp.MustCompile(`HERMES_BACKEND_READY port=(\d+)`)
+
+type hermesProfiles struct {
+	Profiles []struct {
+		Name     string `json:"name"`
+		Model    string `json:"model"`
+		Provider string `json:"provider"`
+	} `json:"profiles"`
+}
 
 type hermesOptions struct {
 	Model    string `json:"model"`
@@ -54,15 +63,18 @@ func readHermes(ctx context.Context, command, dir string) (Catalog, error) {
 	}
 	base := "http://127.0.0.1:" + port
 	auth := func(request *http.Request) { request.Header.Set("X-Hermes-Session-Token", token) }
-	var listed struct {
-		Profiles []struct {
-			Name     string `json:"name"`
-			Model    string `json:"model"`
-			Provider string `json:"provider"`
-		} `json:"profiles"`
-	}
+	var listed hermesProfiles
 	if err := getJSON(ctx, base+"/api/profiles", auth, &listed); err != nil {
 		return Catalog{}, err
+	}
+	// Hermes narrows the profile list when an isolated backend starts in a named
+	// profile. The default profile can list every profile, but the original
+	// backend must still answer model queries in the user's launch context.
+	if len(listed.Profiles) == 1 && listed.Profiles[0].Name != "default" {
+		listed, err = readHermesDefaultProfiles(ctx, command, dir, token, auth)
+		if err != nil {
+			return Catalog{}, fmt.Errorf("list Hermes profiles from default probe: %w", err)
+		}
 	}
 	var active hermesOptions
 	if err := getJSON(ctx, base+"/api/model/options", auth, &active); err != nil {
@@ -78,6 +90,23 @@ func readHermes(ctx context.Context, command, dir string) (Catalog, error) {
 		cat.Profiles = append(cat.Profiles, Profile{Name: profile.Name, Detail: detail, Models: scoped.models()})
 	}
 	return cat, nil
+}
+
+func readHermesDefaultProfiles(ctx context.Context, command, dir, token string, auth func(*http.Request)) (hermesProfiles, error) {
+	fields := strings.Fields(command)
+	args := append([]string{"-p", "default"}, fields[1:]...)
+	var listed hermesProfiles
+	proc, err := startArgs(fields[0], args, dir, true, "HERMES_DASHBOARD_SESSION_TOKEN="+token)
+	if err != nil {
+		return listed, err
+	}
+	defer proc.stop()
+	port, err := serverAddress(ctx, proc, hermesReady)
+	if err != nil {
+		return listed, err
+	}
+	err = getJSON(ctx, "http://127.0.0.1:"+port+"/api/profiles", auth, &listed)
+	return listed, err
 }
 
 func nonEmpty(values ...string) []string {

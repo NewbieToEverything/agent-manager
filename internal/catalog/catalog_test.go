@@ -16,7 +16,7 @@ import (
 )
 
 // fetchFake runs the reader kind against the stand-in CLI named fake.
-func fetchFake(t *testing.T, kind, fake string) (Catalog, error) {
+func fetchFake(t *testing.T, kind, fake string, args ...string) (Catalog, error) {
 	t.Helper()
 	testdata, err := filepath.Abs("testdata")
 	if err != nil {
@@ -24,7 +24,7 @@ func fetchFake(t *testing.T, kind, fake string) (Catalog, error) {
 	}
 	t.Setenv("CATALOG_TESTDATA", testdata)
 	t.Setenv("CATALOG_FAKE", fake)
-	return Fetch(context.Background(), kind, os.Args[0], t.TempDir())
+	return Fetch(context.Background(), kind, strings.Join(append([]string{os.Args[0]}, args...), " "), t.TempDir())
 }
 
 func TestReadersTakeEveryValueFromTheCLI(t *testing.T) {
@@ -105,6 +105,8 @@ func TestReadersTakeEveryValueFromTheCLI(t *testing.T) {
 // Hermes lists models per provider, says which reason without naming the
 // levels, and scopes the list to each profile.
 func TestHermesReadsProfilesAndTypedEfforts(t *testing.T) {
+	probes := t.TempDir()
+	t.Setenv("CATALOG_HERMES_PROBES", probes)
 	got, err := fetchFake(t, "hermes", "hermes")
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
@@ -124,17 +126,45 @@ func TestHermesReadsProfilesAndTypedEfforts(t *testing.T) {
 	if key := got.Models[3].Key(); key != "xai-oauth:grok-4.6" {
 		t.Fatalf("key = %q", key)
 	}
-	scoped, err := fetchFake(t, "hermes", "hermes-work")
-	if err != nil {
-		t.Fatalf("Fetch: %v", err)
+	if _, err := os.Stat(filepath.Join(probes, "default")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected second probe: %v", err)
 	}
 	work := []Model{
 		{ID: "claude-fable-5.1", Provider: "anthropic", Label: "Anthropic", EffortTyped: true},
 		{ID: "claude-fable-5", Provider: "anthropic", Label: "Anthropic", EffortTyped: true},
 		{ID: "claude-opus-5", Provider: "anthropic", Label: "Anthropic", EffortTyped: true, Default: true},
 	}
-	if len(scoped.Profiles) != 2 || !reflect.DeepEqual(scoped.Profiles[1], Profile{Name: "work", Detail: "claude-opus-5 · anthropic", Models: work}) {
-		t.Fatalf("profiles =\n%s", dump(scoped))
+	want.Profiles = append(want.Profiles, Profile{Name: "work", Detail: "claude-opus-5 · anthropic", Models: work})
+	full, err := fetchFake(t, "hermes", "hermes-full")
+	if err != nil || !reflect.DeepEqual(full, want) {
+		t.Fatalf("Fetch: %v\ncatalog =\n%s\nwant\n%s", err, dump(full), dump(want))
+	}
+	if _, err := os.Stat(filepath.Join(probes, "default")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected second probe for a complete profile list: %v", err)
+	}
+	want.Models = work
+	scoped, err := fetchFake(t, "hermes", "hermes-work", "serve", "--skip-build", "--port", "0", "--isolated")
+	if err != nil || !reflect.DeepEqual(scoped, want) {
+		t.Fatalf("Fetch: %v\ncatalog =\n%s\nwant\n%s", err, dump(scoped), dump(want))
+	}
+}
+
+func TestHermesDefaultProbeFailureReturnsNoCatalogAndStopsBothProbes(t *testing.T) {
+	probes := t.TempDir()
+	t.Setenv("CATALOG_HERMES_PROBES", probes)
+	got, err := fetchFake(t, "hermes", "hermes-default-probe-fails", "serve", "--skip-build", "--port", "0", "--isolated")
+	if err == nil || !strings.Contains(err.Error(), "list Hermes profiles from default probe: GET /api/profiles: 503") || !reflect.DeepEqual(got, Catalog{}) {
+		t.Fatalf("Fetch = %+v, %v", got, err)
+	}
+	for _, name := range []string{"active", "default"} {
+		raw, err := os.ReadFile(filepath.Join(probes, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pid, err := strconv.Atoi(string(raw))
+		if err != nil || processAlive(pid) {
+			t.Fatalf("%s probe pid %q still alive or invalid: %v", name, raw, err)
+		}
 	}
 }
 
