@@ -76,6 +76,40 @@ func TestGroupsAreCreatedAndDeletedWithNoCallingSession(t *testing.T) {
 	}
 }
 
+// An archived group is hidden from the active list, so refusing its name as
+// a plain duplicate reads as a group that is gone yet still blocks the name.
+func TestCreateGroupRefusesAnArchivedGroupByNamingIt(t *testing.T) {
+	h := newSessionHarness(t)
+	if err := h.store.CreateGroup("example", ""); err != nil {
+		t.Fatalf("store CreateGroup: %v", err)
+	}
+	if err := h.store.SetGroupArchived("example", true); err != nil {
+		t.Fatalf("SetGroupArchived: %v", err)
+	}
+	for _, caller := range []string{"", h.caller.ID} {
+		_, err := h.sessions.CreateGroup(caller, "example", "")
+		if err == nil || !strings.Contains(err.Error(), "archived") {
+			t.Fatalf("CreateGroup(%q) over an archived group = %v, want an error naming it archived", caller, err)
+		}
+	}
+	groups, err := h.sessions.Groups("")
+	if err != nil {
+		t.Fatalf("Groups: %v", err)
+	}
+	found := false
+	for _, group := range groups {
+		if group.Path == "example" {
+			found = true
+			if !group.Archived {
+				t.Fatalf("refused create unarchived the group: %+v", group)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("refused create removed the archived group")
+	}
+}
+
 // A fleet that opened a group for its work has to be able to close it, and
 // the sessions still filed there are not what it asked to remove.
 func TestDeleteGroupMovesItsSessionsToTheRoot(t *testing.T) {
