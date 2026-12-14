@@ -76,7 +76,7 @@ func paneText(rows []string) (safe, plain []string) {
 	plain = make([]string, len(rows))
 	for i, row := range rows {
 		safe[i] = safePaneLine(row)
-		plain[i] = ansi.Strip(safe[i])
+		plain[i] = plainPaneLine(safe[i])
 	}
 	return safe, plain
 }
