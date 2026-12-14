@@ -186,22 +186,67 @@ func TestHookWaitingHoldsOverAnMCPElicitation(t *testing.T) {
 	}
 }
 
-// A reply quoting the form's header sits at the form's own indent, but under
-// its bullet rather than the form's top border, so the turn still runs.
-func TestQuotedElicitationHeaderIsNoForm(t *testing.T) {
+// Claude Code 2.1.339 and 2.1.341 redrew its dialogs. A waiting hook rests
+// once no rule sees one, so each screen must trip a rule, which also keeps a
+// queued message from being typed into it.
+func TestHookWaitingHoldsOverRedrawnClaudeDialogs(t *testing.T) {
+	m := buildModel(t)
+	defaultEngine(t, m)
+	m.poller.statusSources["claude"] = hooks.StatusSourceClaude
+	sess := store.Session{ID: "hooked-redrawn", Tool: "claude", Status: status.Waiting}
+	writeHookStatus(t, m, sess.ID, status.Waiting)
+
+	// real captures, Claude Code 2.1.346
+	ask := "❯ Ask me about pets.\n────\n"
+	for name, pane := range map[string]string{
+		"question": ask + "  Ask · Pet\n\n  Cats or dogs?\n  ❯ 1. Cats\n       Choose cats\n    2. Dogs\n" +
+			"    3. Type something else\n\n  ↑/↓ to navigate · enter to select · esc to cancel",
+		"free text": ask + "  Ask · Pet\n\n  Cats or dogs?\n    1. Cats\n    2. Dogs\n  ❯ 3. maybe birds\n\n" +
+			"  -- INSERT -- · ↑/↓ to navigate · enter to submit · ctrl+g to edit in Nvim",
+		"several questions": ask + "  Ask  Pet ✔   Colors   Size   Submit\n\n  Which colors do you like?\n  ❯ 1. [ ] Red\n" +
+			"    2. [ ] Green\n       Next\n\n  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel",
+		"in plan mode": ask + "  Planning: /home/dev/.claude/plans/plan-create-a-file-dreamy-octopus-of-53df0f66-124e\n" +
+			"  -4ca616e4f033.md\n\n  Ask · Pet\n\n  Cats or dogs?\n  ❯ 1. Cats\n    2. Dogs",
+		"fullscreen plan": "❯ Plan it.\n  ⎿  /plan to preview\n▔▔▔▔▔▔▔▔\n   Ready to code?\n\n   Here is Claude's plan:\n" +
+			"   1. Create a.txt\n  ────\n   Would you like to proceed?\n\n   ❯ 1. Yes, and use auto mode\n" +
+			"     2. Yes, manually approve edits\n\n   ctrl+g to edit in Nvim · plan.md · esc to cancel",
+		"folder trust": "────\n Accessing workspace:\n\n /tmp/work\n\n Quick safety check: Is this a project you created or one you trust?\n\n" +
+			" ❯ No, exit\n   Yes, I trust this folder\n\n enter to confirm · esc to cancel",
+	} {
+		if got := deriveStatus(t, m, sess, pane, true); got != status.Waiting {
+			t.Errorf("%s = %q, want waiting", name, got)
+		}
+		if got := m.poller.engine.TypingHold("claude", pane); got != status.Waiting {
+			t.Errorf("%s holds typing as %q, want waiting", name, got)
+		}
+	}
+}
+
+// A reply quoting a dialog sits at the dialog's own indent, but under its
+// bullet rather than the dialog's top border, so the turn still runs.
+func TestQuotedDialogIsNoDialog(t *testing.T) {
 	m := buildModel(t)
 	defaultEngine(t, m)
 	m.poller.statusSources["claude"] = hooks.StatusSourceClaude
 	sess := store.Session{ID: "hooked-quote", Tool: "claude", Status: status.Finished}
 	writeHookStatus(t, m, sess.ID, status.Finished)
 
-	// real capture, Claude Code 2.1.332, while its Stop hooks run
-	pane := "❯ Write a code block holding: MCP server “elicit” requests your input, then run du -s /usr/share\n" +
-		"  Listed 1 directory\n● Here is the required line, followed by the disk usage check.\n" +
-		"  MCP server “elicit” requests your input\n  du -s /usr/share reports 1,788,208 units for /usr/share.\n" +
-		"✢ Creating… (running Stop hooks… 2/3 · 4s · ↓ 176 tokens)\n────\n❯ \n────\n  -- INSERT -- ⏵⏵ auto mode on"
-	if got := deriveStatus(t, m, sess, pane, true); got != status.Working {
-		t.Fatalf("quoted elicitation header = %q, want working", got)
+	for name, quote := range map[string]string{
+		"elicitation header": "  MCP server “elicit” requests your input",
+		"question title":     "  Ask · Pet",
+		"question tabs":      "  Ask  Pet ✔   Colors   Size   Submit",
+		"fullscreen plan":    "   Ready to code?",
+		"key hint":           "  enter to confirm · esc to cancel",
+	} {
+		// real capture with the elicitation header, Claude Code 2.1.332, while
+		// its Stop hooks run
+		pane := "❯ Write a code block holding a dialog's line, then run du -s /usr/share\n" +
+			"  Listed 1 directory\n● Here is the required line, followed by the disk usage check.\n" +
+			quote + "\n  du -s /usr/share reports 1,788,208 units for /usr/share.\n" +
+			"✢ Creating… (running Stop hooks… 2/3 · 4s · ↓ 176 tokens)\n────\n❯ \n────\n  -- INSERT -- ⏵⏵ auto mode on"
+		if got := deriveStatus(t, m, sess, pane, true); got != status.Working {
+			t.Errorf("quoted %s = %q, want working", name, got)
+		}
 	}
 }
 
@@ -226,6 +271,9 @@ func TestHookWorkingYieldsWhenEscCutsTheTurnShort(t *testing.T) {
 		"interrupt":           cut + composer,
 		"interrupt over band": cut + band + composer,
 		"declined question":   declined + band + composer,
+		// real capture, Claude Code 2.1.346
+		"declined redrawn question": "❯ Ask me about pets.\n● Declined to answer Claude's questions:\n" +
+			"  ⎿  · Cats or dogs? (Cats / Dogs)\n" + composer,
 	} {
 		if got := deriveStatus(t, m, sess, pane, true); got != status.Idle {
 			t.Fatalf("%s = %q, want idle", name, got)

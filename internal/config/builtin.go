@@ -48,7 +48,7 @@ chrome_line = "^\\s*[─q]{4,}.*$|^[\\s─q]*$|^\\s*✔ Update installed · Rest
 chrome_block = "^❯ |^[✻✳✶✽✢·✦✧+*] \\S+…|^\\s*▐▛███▛█ "
 # Esc cuts a turn short with the interrupt banner, or on a question dialog
 # with the decline; neither fires a hook
-blocked_line = "Interrupted ·|^[●⏺] User declined to answer questions"
+blocked_line = "Interrupted ·|^[●⏺] (?:User declined to answer questions|Declined to answer Claude's questions)"
 # recap blocks ("※ recap: …") render below the turn-end summary
 trailing_note = "^※"
 # a question dialog draws its selected option on the composer's own row
@@ -93,7 +93,8 @@ rules = [
   # selection dialogs (trust prompt, permission asks, questions) block on the user;
   # a live dialog indents at most one column, while a message quoting one sits
   # under its bullet at two or more
-  { state = "waiting", pattern = "(?m)^[ \\x{A0}]?Enter to confirm" },
+  # 2.1.341 put the key hints in lower case
+  { state = "waiting", pattern = "(?m)^[ \\x{A0}]?[Ee]nter to confirm" },
   { state = "waiting", pattern = "(?m)^[ \\x{A0}]?❯[ \\x{A0}]+\\d+\\." },
   # a multi-select or multi-question dialog keeps this tab bar on every
   # screen, its Submit row and review screen included, which carry neither
@@ -104,6 +105,12 @@ rules = [
   # columns like a quote, so the top border at column 0, which no message
   # draws, marks one live
   { state = "waiting", pattern = "(?m)^[─q]{4,}.*\\n  MCP server\\s+“" },
+  # since 2.1.339 a question dialog indents like a quote too, under a title
+  # row ("Ask · Pet", or a tab per question) that plan mode puts below the
+  # plan's path
+  { state = "waiting", pattern = "(?m)^[─q]{4,}.*\\n(?:  Planning: (?:.+\\n)+\\s*\\n)?  Ask(?: · |  )" },
+  # the fullscreen renderer's plan approval, under a top border of its own
+  { state = "waiting", pattern = "(?m)^▔{4,}.*\\n   Ready to code\\?" },
   # spinner row of an active turn, any duration format:
   # "✳ Drizzling… (6s · thinking)" / "✽ Zigzagging… (3m 18s · ↓ 1.4k tokens)"
   { state = "working", pattern = "(?m)^[✻✳✶✽✢·✦✧+*] \\S+… \\(" },
