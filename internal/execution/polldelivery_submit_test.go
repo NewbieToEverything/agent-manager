@@ -148,8 +148,9 @@ func TestInboxDeliversAMessageWhoseSubmitTheHooksNeverReport(t *testing.T) {
 	}
 }
 
-// Once the person clears a blocked paste the session is at rest with an
-// empty composer, and the next message goes in and is delivered.
+// A message behind a blocked paste is held once the session comes to rest
+// with that paste in its composer. Once the person clears it the composer
+// is empty, and the next message goes in and is delivered.
 func TestInboxDeliversTheNextMessageOnceABlockedPasteIsCleared(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	m := buildModel(t)
@@ -159,10 +160,8 @@ func TestInboxDeliversTheNextMessageOnceABlockedPasteIsCleared(t *testing.T) {
 	pollMessage(t, m, sess.ID, sender, blocked, "unsubmitted")
 
 	next := sendFrom(t, m, sender, sess.ID, "then open the pull request")
-	for range 5 {
-		m.applyCmd(t, m.refreshCmd())
-	}
-	if state := messageStatus(t, m, sender, next); state.State != "queued" {
+	pollSession(t, m, sess.ID, status.Finished)
+	if state := messageStatus(t, m, sender, next); state.State != "held" || !strings.Contains(state.Reason, "has text in its prompt") {
 		t.Fatalf("a message behind the blocked paste reads %q", sessioncmd.FormatMessageState(state))
 	}
 
