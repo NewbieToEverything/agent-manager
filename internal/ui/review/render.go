@@ -420,7 +420,7 @@ func (m *Model) Legend(helpKey keybind.Binding, mode presentation.GlyphMode) []L
 		}
 		key := presentation.NavigationLabel(mode, b.legendKey())
 		if b.Action == actHelp {
-			if key = EffectiveHelpBinding(helpKey).Text("/", mode.Effective() == presentation.GlyphModeAdvanced); key == "" {
+			if key = EffectiveHelpBinding(helpKey).Text("/", mode.Effective() != presentation.GlyphModeBasic); key == "" {
 				continue
 			}
 		}

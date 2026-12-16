@@ -10,12 +10,16 @@ type ChromeSet struct {
 }
 
 func ChromeFor(mode GlyphMode) ChromeSet {
-	if mode.Effective() == GlyphModeAdvanced {
-		return ChromeSet{
+	if mode.Effective() != GlyphModeBasic {
+		set := ChromeSet{
 			ChoiceLeftGlyph: "◂", ChoiceRightGlyph: "▸", TopLeftGlyph: "╭", TopRightGlyph: "╮", BottomLeftGlyph: "╰", BottomRightGlyph: "╯",
 			RuleGlyph: "━", DashedRuleGlyph: "┄", ScrollThumbGlyph: "┃", SectionGlyph: "▍", CursorGlyph: "▏",
 			ReviewSelectionGlyph: "▎", QuickEdgeGlyph: "▌", ResizeGlyph: "║",
 		}
+		if mode == GlyphModeNerd {
+			set.ChoiceLeftGlyph, set.ChoiceRightGlyph = "\U000F0141", "\U000F0142"
+		}
+		return set
 	}
 	return ChromeSet{
 		ChoiceLeftGlyph: "<", ChoiceRightGlyph: ">", TopLeftGlyph: "+", TopRightGlyph: "+", BottomLeftGlyph: "+", BottomRightGlyph: "+",

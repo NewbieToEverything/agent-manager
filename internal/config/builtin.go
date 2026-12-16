@@ -21,6 +21,7 @@ const builtinTools = `# Rules are matched top-down against the visible pane text
 
 [tools.claude]
 command = "claude"
+icon = "\uEC82"
 session_report = "claude"
 # revive (v) launches a new session with this id, so it can later resume
 # that exact conversation regardless of what else ran in the directory
@@ -123,6 +124,7 @@ rules = [
 # so the model, the MCP config and the session id reach it only through a
 # private server
 command = "opencode --standalone"
+icon = "\U000F0A14"
 session_report = "opencode"
 # opencode mints its own session id; capture it after launch and resume it
 session_store = "opencode"
@@ -193,6 +195,7 @@ rules = [
 
 [tools.codex]
 command = "codex"
+icon = "\uEC81"
 session_report = "codex"
 # codex mints its own session id; capture it after launch and resume it
 session_store = "codex"
@@ -255,6 +258,7 @@ rules = [
 
 [tools.muse]
 command = "muse"
+icon = "\U000F0F49"
 session_report = "muse"
 session_store = "muse"
 resume_by_id_command = "muse resume {id}"
@@ -284,6 +288,7 @@ rules = [
 
 [tools.grok]
 command = "grok"
+icon = "\uEB72"
 session_report = "grok"
 # runs inline while the manager's control client is attached, and keeps its
 # scrollback through a height shrink
@@ -335,6 +340,7 @@ rules = [
 
 [tools.gemini]
 command = "gemini"
+icon = "\uF51B"
 session_report = "gemini"
 # revive (v) launches a new session with this id, so it can later resume
 # that exact conversation regardless of what else ran in the directory
@@ -393,6 +399,7 @@ rules = [
 # Antigravity CLI (agy), Google's successor to Gemini CLI
 [tools.antigravity]
 command = "agy"
+icon = "\U000F0C50"
 # 1.3.4 is the first agy that takes a model's base id without --effort.
 minimum_version = "1.3.4"
 session_report = "antigravity"
@@ -438,6 +445,7 @@ rules = [
 [tools.hermes]
 # The classic REPL exposes stable prompt markers for status and prompt delivery.
 command = "hermes --cli"
+icon = "\U000F0702"
 session_report = "hermes"
 # Hermes creates its session id on first input and records it in state.db.
 session_store = "hermes"
@@ -493,6 +501,7 @@ input_prefix = "(?m)^\\s*(?:(?:\\S+\\s+){0,3}[❯>$#›»→%➜]|PS [^\\n>]*>)\
 
 [tools.pi]
 command = "pi"
+icon = "\uE22C"
 # 0.84.3 is the first pi whose set_model stays in the session. Earlier
 # releases save every model the catalog asks about as the user's default.
 minimum_version = "0.84.3"
@@ -537,6 +546,7 @@ rules = [
 
 [tools.omp]
 command = "omp"
+icon = "\U000F03FF"
 session_report = "omp"
 # omp mints its own UUIDv7 and writes the session file once the first
 # reply lands; capture it from ~/.omp/agent/sessions and resume it
@@ -581,6 +591,7 @@ rules = [
 
 [tools.command-code]
 command = "cmd"
+icon = "\U000F0633"
 session_report = "command-code"
 # command-code mints its own session id; capture it after launch and resume it
 session_store = "command-code"
@@ -632,6 +643,7 @@ rules = [
 
 [tools.cursor]
 command = "cursor-agent"
+icon = "\uEC5C"
 session_report = "none"
 # Cursor mints the chat id after launch. The capturer reads meta.json.
 session_store = "cursor"
@@ -658,6 +670,7 @@ rules = [
 
 [tools.kiro]
 command = "kiro-cli chat"
+icon = "\uEEFE"
 # 3.x runs the V3 terminal UI these rules read.
 minimum_version = "3.1.0"
 session_report = "none"
@@ -687,6 +700,7 @@ rules = [
 
 [tools.copilot]
 command = "copilot"
+icon = "\uEC1E"
 # 1.0.51 is the first release whose --session-id starts a new session under
 # the id it is given.
 minimum_version = "1.0.51"

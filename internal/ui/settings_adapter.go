@@ -378,6 +378,8 @@ func (m *Model) mirrorFlag(key string, on bool) {
 	switch key {
 	case uisettings.FocusKeySetting:
 		m.prefs.focusOnEnter = on
+	case uisettings.AgentIconsSetting:
+		m.prefs.agentIcons = on
 	case uisettings.ListDensitySetting:
 		m.prefs.comfortableRows = on
 	case uisettings.SessionLayoutSetting:

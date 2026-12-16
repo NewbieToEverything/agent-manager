@@ -125,6 +125,10 @@ func TestReadKeysRejectsAnUnknownSymbolsValue(t *testing.T) {
 	if value.Err == nil {
 		t.Fatal("an unknown symbols value must report its read error")
 	}
+	writer.values[uisettings.GlyphModeSetting] = "nerd"
+	if value := ReadKeys(writer, []string{uisettings.GlyphModeSetting})[0]; value.Err != nil || value.Value != "nerd" {
+		t.Fatalf("the Nerd Font symbols read back as %q, %v", value.Value, value.Err)
+	}
 }
 
 // A save's captured slices are copied, so a later dialog edit never

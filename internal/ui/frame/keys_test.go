@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -32,9 +33,11 @@ func TestLegendKeyPressesTheFirstKeyItNames(t *testing.T) {
 		"alt+/":                                "alt+/",
 		"alt+↵":                                "alt+enter",
 	} {
-		key, ok := LegendKey(label)
-		if !ok || key.String() != want {
-			t.Errorf("LegendKey(%q) = %q ok=%v, want %q", label, key.String(), ok, want)
+		for _, label := range []string{label, presentation.KeyLabel(presentation.GlyphModeNerd, label)} {
+			key, ok := LegendKey(label)
+			if !ok || key.String() != want {
+				t.Errorf("LegendKey(%q) = %q ok=%v, want %q", label, key.String(), ok, want)
+			}
 		}
 	}
 }
@@ -44,6 +47,7 @@ func TestLegendKeyLeavesMovesAndGesturesAlone(t *testing.T) {
 	for _, label := range []string{
 		"↑↓", "←→", "←", "tab/↑↓", "↑↓/jk", "←→/click", "pgup/pgdn", "pgup/pgdn/home/end",
 		"type", "any key", "click", "double click", "drag", "release", "drag / ↑↓ / wheel", "click / alt+drag",
+		presentation.NavigationLabel(presentation.GlyphModeNerd, "↑↓"), presentation.NavigationLabel(presentation.GlyphModeNerd, "tab/↑↓"),
 	} {
 		if key, ok := LegendKey(label); ok {
 			t.Errorf("LegendKey(%q) pressed %q, want nothing", label, key.String())

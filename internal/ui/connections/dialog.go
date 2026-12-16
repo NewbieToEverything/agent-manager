@@ -198,7 +198,7 @@ func (d *Dialog) View(view DialogView) uidialogs.Card {
 	if d.editing != "" {
 		title = "Edit SSH Connection"
 	}
-	if view.GlyphMode.Effective() == presentation.GlyphModeAdvanced {
+	if view.GlyphMode.Effective() != presentation.GlyphModeBasic {
 		title = presentation.GlyphsFor(view.GlyphMode).MoveGlyph + " " + title
 	}
 	body := view.Field("name", view.Input(d.name), d.focus == NameField) +

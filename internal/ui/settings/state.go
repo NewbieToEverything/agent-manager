@@ -26,6 +26,7 @@ const (
 	ListDensitySetting   = "list_density"
 	HideHeaderSetting    = "hide_header"
 	HideStatsSetting     = "hide_stats"
+	AgentIconsSetting    = "agent_icons"
 	// BackgroundSetting is what fills the backdrop's cells: "terminal"
 	// leaves the terminal's own colors, anything else paints the theme's.
 	BackgroundSetting = "background"
@@ -66,6 +67,7 @@ const (
 	FieldThemeAuto
 	FieldBackground
 	FieldGlyphs
+	FieldAgentIcons
 	FieldDensity
 	FieldSessionLayout
 	FieldHeader
@@ -108,6 +110,7 @@ type State struct {
 	ScrollStep      string
 	EnterFocuses    bool
 	ArrowStep       string
+	AgentIcons      bool
 	ComfortableRows bool
 	FullLayout      bool
 	HideHeader      bool

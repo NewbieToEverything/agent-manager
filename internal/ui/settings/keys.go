@@ -63,10 +63,17 @@ type Result struct {
 	Cmd          tea.Cmd
 }
 
-// step moves the cursor a row, past the environments row while it is off.
+// hidden reports a row the dialog leaves out: environments without a profile,
+// and agent icons without the symbols that draw them.
+func (s *State) hidden(field int) bool {
+	return field == FieldEnvs && s.envsHidden ||
+		field == FieldAgentIcons && s.GlyphMode != presentation.GlyphModeNerd
+}
+
+// step moves the cursor a row, past one that is hidden.
 func (s *State) step(delta int) {
 	s.Field = (s.Field + delta + FieldCount) % FieldCount
-	if s.Field == FieldEnvs && s.envsHidden {
+	if s.hidden(s.Field) {
 		s.Field = (s.Field + delta + FieldCount) % FieldCount
 	}
 }
@@ -156,11 +163,9 @@ func (s *State) Cycle(step int) Result {
 		return Result{Background: true}
 	case FieldGlyphs:
 		delete(s.Baseline, GlyphModeSetting)
-		if s.GlyphMode.Effective() == presentation.GlyphModeAdvanced {
-			s.GlyphMode = presentation.GlyphModeBasic
-		} else {
-			s.GlyphMode = presentation.GlyphModeAdvanced
-		}
+		count := len(glyphModes)
+		at := slices.Index(glyphModes, s.GlyphMode.Effective())
+		s.GlyphMode = glyphModes[(at+step+count)%count]
 		s.Dirty = true
 		return Result{Glyphs: true}
 	case FieldReviewScope:

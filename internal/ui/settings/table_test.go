@@ -4,11 +4,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/ui/presentation"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // settings list prints the specs in this order; users and tests read it.
 var listOrder = []string{
-	DefaultToolSetting, ThemeSetting, ThemeAutoSetting, GlyphModeSetting, BackgroundSetting,
+	DefaultToolSetting, ThemeSetting, ThemeAutoSetting, GlyphModeSetting, AgentIconsSetting, BackgroundSetting,
 	ListDensitySetting, SessionLayoutSetting, HideHeaderSetting, HideStatsSetting, DiffLayoutSetting, ReviewScopeSetting,
 	FocusKeySetting, ArrowStepSetting, ScrollStepSetting, MouseSetting, WorktreeSetting, BaseFetchSetting,
 	CoordinationSetting, NotificationsSetting, NotifyFinishedSetting, CrashReportsSetting, NotifyCommandSetting,
@@ -30,6 +33,7 @@ func TestSpecsKeepTheirOrder(t *testing.T) {
 // two-way row reads, writes and restores through the table.
 func TestTableCoversEveryRow(t *testing.T) {
 	s := openState(testContext())
+	s.GlyphMode = presentation.GlyphModeNerd
 	view := viewContext()
 	view.Envs = []Env{{Name: "work"}}
 	lines := strings.Split(s.View(view).Body, "\n")
@@ -92,9 +96,35 @@ func TestScrollStepRowUsesTheSingularForOneLine(t *testing.T) {
 	for stored, want := range map[string]string{"1": "1 line", "3": "3 lines", "10": "10 lines"} {
 		s := openState(testContext())
 		s.ScrollStep = stored
+		s.GlyphMode = presentation.GlyphModeNerd
 		lines := strings.Split(s.View(viewContext()).Body, "\n")
 		if !strings.Contains(lines[FieldScrollStep], want) || strings.Contains(lines[FieldScrollStep], want+"s") {
 			t.Errorf("scroll step %q paints %q, want %q", stored, lines[FieldScrollStep], want)
 		}
+	}
+}
+
+func TestAgentIconsRowWaitsForNerdFontSymbols(t *testing.T) {
+	ctx := testContext()
+	s := openState(ctx)
+	for mode, want := range map[presentation.GlyphMode]int{
+		presentation.GlyphModeBasic: FieldDensity, presentation.GlyphModeAdvanced: FieldDensity, presentation.GlyphModeNerd: FieldAgentIcons,
+	} {
+		s.GlyphMode, s.Field = mode, FieldGlyphs
+		shown := strings.Contains(s.View(viewContext()).Body, "agent icons")
+		if s.Key(key("down"), ctx); s.Field != want || shown != (want == FieldAgentIcons) {
+			t.Errorf("%s: row shown %v, down from symbols landed on %d, want %d", mode, shown, s.Field, want)
+		}
+	}
+}
+
+func TestSymbolsRowTakesTheCursorFromAHiddenAgentIconsRow(t *testing.T) {
+	s := openState(testContext())
+	s.GlyphMode, s.Field = presentation.GlyphModeAdvanced, FieldAgentIcons
+	view := viewContext()
+	view.InnerWidth = 80
+	body := s.View(view).Body
+	if want := presentation.GlyphsFor(view.GlyphMode).SelectionGlyph + " symbols"; !strings.Contains(ansi.Strip(body), want) {
+		t.Fatalf("no row reads %q:\n%s", want, body)
 	}
 }

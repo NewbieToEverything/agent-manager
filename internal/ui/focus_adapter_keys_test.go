@@ -176,7 +176,8 @@ func TestSettingsSwapsFocusKey(t *testing.T) {
 	if !strings.Contains(card, "session keys") {
 		t.Fatalf("settings card has no session keys row:\n%s", card)
 	}
-	for i := 0; i < uisettings.FieldFocusKey; i++ {
+	// The agent icons row waits for the Nerd Font symbols.
+	for range uisettings.FieldFocusKey - 1 {
 		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
 	}
 	if m.settingsCard().State().Field != uisettings.FieldFocusKey {

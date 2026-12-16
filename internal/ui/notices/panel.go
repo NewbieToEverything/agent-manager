@@ -503,7 +503,7 @@ func noticeCloseKeys(binding keybind.Binding, mode presentation.GlyphMode) strin
 	closeKeys := "esc/q"
 	for _, key := range closeBinding(binding).Keys() {
 		if key.Tea() != "q" {
-			closeKeys += "/" + keybind.Keys(key).Text("", mode.Effective() == presentation.GlyphModeAdvanced)
+			closeKeys += "/" + keybind.Keys(key).Text("", mode.Effective() != presentation.GlyphModeBasic)
 		}
 	}
 	return closeKeys

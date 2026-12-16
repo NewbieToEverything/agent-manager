@@ -75,6 +75,8 @@ func arrowStepLabel(step string) string {
 // ScrollSteps are the line counts the scroll step row cycles.
 var ScrollSteps = []string{"1", "3", "5", "10"}
 
+var glyphModes = []presentation.GlyphMode{presentation.GlyphModeAdvanced, presentation.GlyphModeBasic, presentation.GlyphModeNerd}
+
 // scrollStep reads a stored step, falling back to 3.
 func scrollStep(stored string) string {
 	if slices.Contains(ScrollSteps, stored) {
@@ -95,7 +97,9 @@ var table = []Setting{
 	{Spec: Spec{Key: ThemeSetting, Values: paletteNames(), Default: uitheme.Palettes[0].Name, Row: "theme"}, Field: FieldTheme},
 	{Spec: Spec{Key: ThemeAutoSetting, Values: onOff, Default: "off", Row: "theme follows OS"}, Field: FieldThemeAuto,
 		Flag: func(s *State) *bool { return &s.ThemeAuto }, True: "on", False: "off"},
-	{Spec: Spec{Key: GlyphModeSetting, Values: []string{string(presentation.GlyphModeBasic), string(presentation.GlyphModeAdvanced)}, Default: string(presentation.DefaultGlyphMode), Row: "symbols"}, Field: FieldGlyphs},
+	{Spec: Spec{Key: GlyphModeSetting, Values: []string{string(presentation.GlyphModeBasic), string(presentation.GlyphModeAdvanced), string(presentation.GlyphModeNerd)}, Default: string(presentation.DefaultGlyphMode), Row: "symbols"}, Field: FieldGlyphs},
+	{Spec: Spec{Key: AgentIconsSetting, Values: onOff, Default: "off", Row: "agent icons"}, Field: FieldAgentIcons,
+		Flag: func(s *State) *bool { return &s.AgentIcons }, True: "on", False: "off"},
 	{Spec: Spec{Key: BackgroundSetting, Values: []string{"theme", "terminal"}, Default: "theme", Row: "background"}, Field: FieldBackground,
 		Flag: func(s *State) *bool { return &s.TerminalBackground }, True: "terminal", False: "theme"},
 	{Spec: Spec{Key: ListDensitySetting, Values: []string{"compact", "comfortable"}, Default: "compact", Row: "list density"}, Field: FieldDensity,

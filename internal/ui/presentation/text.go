@@ -197,5 +197,5 @@ func OverflowLabel(mode GlyphMode, count int, above bool) string {
 	if mode.Effective() == GlyphModeBasic {
 		return fmt.Sprintf("%d more %s", count, direction)
 	}
-	return fmt.Sprintf("%s %d more", glyph, count)
+	return fmt.Sprintf("%s %d more", NavigationLabel(mode, glyph), count)
 }

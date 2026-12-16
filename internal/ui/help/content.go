@@ -201,7 +201,7 @@ func (s State) hints(binding keybind.Binding, mode presentation.GlyphMode) [][2]
 	closeKeys := "q"
 	for _, key := range closeBinding(binding).Keys() {
 		if key.Tea() != "q" {
-			closeKeys += "/" + keybind.Keys(key).Text("", mode.Effective() == presentation.GlyphModeAdvanced)
+			closeKeys += "/" + keybind.Keys(key).Text("", mode.Effective() != presentation.GlyphModeBasic)
 		}
 	}
 	if s.searching {

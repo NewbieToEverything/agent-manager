@@ -50,7 +50,9 @@ type Rect struct {
 }
 
 type RenderContext struct {
-	GlyphMode       presentation.GlyphMode
+	GlyphMode presentation.GlyphMode
+	// AgentIcons is each tool's icon, nil when rows paint none.
+	AgentIcons      map[string]string
 	Width           int
 	Height          int
 	TerminalWidth   int
@@ -192,7 +194,7 @@ func (p palette) keyCap(key, label string) string {
 }
 
 func (p palette) inbox(g presentation.GlyphSet, count int) string {
-	return p.inboxBadge.Render(g.InboxGlyph + strconv.Itoa(count))
+	return p.inboxBadge.Render(g.InboxGlyph + " " + strconv.Itoa(count))
 }
 
 func paint(text string, width int, bg string) string {

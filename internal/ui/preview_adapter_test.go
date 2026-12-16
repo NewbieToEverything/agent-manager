@@ -233,7 +233,7 @@ func TestDetailHeadsFitTheirColumn(t *testing.T) {
 		if len(lines) != 3 {
 			t.Errorf("badged head at %d is %d lines: %q", width, len(lines), ansi.Strip(heads["session"]))
 		}
-		if !strings.Contains(ansi.Strip(lines[0]), "✉2") {
+		if !strings.Contains(ansi.Strip(lines[0]), "✉ 2") {
 			t.Errorf("head at %d dropped the badge: %q", width, ansi.Strip(lines[0]))
 		}
 	}

@@ -42,7 +42,8 @@ func TestSettingsTogglesReviewLayout(t *testing.T) {
 	if m.settingsCard().State().Field != uisettings.FieldTheme {
 		t.Fatalf("first down should focus theme field, got %d", m.settingsCard().State().Field)
 	}
-	for i := uisettings.FieldTheme; i < uisettings.FieldLayout; i++ {
+	// The agent icons row waits for the Nerd Font symbols.
+	for range uisettings.FieldLayout - uisettings.FieldTheme - 1 {
 		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
 	}
 	if m.settingsCard().State().Field != uisettings.FieldLayout {
@@ -1444,7 +1445,8 @@ func TestSavedPromptsPanelByMouseInASmallTerminal(t *testing.T) {
 		savePrompt(t, m, fmt.Sprintf("Role %02d", i), "text")
 	}
 	m.runBatch(t, m.openSettings())
-	for range uisettings.FieldPrompts {
+	// The agent icons row waits for the Nerd Font symbols.
+	for range uisettings.FieldPrompts - 1 {
 		m = wheelOnCard(m, tea.MouseButtonWheelDown)
 	}
 	frame := m.viewSettings()
@@ -1509,7 +1511,7 @@ func TestSymbolsExplicitChoiceAndPendingReopen(t *testing.T) {
 	if raw, _ := m.services.store.Setting(uisettings.GlyphModeSetting); raw != "" {
 		t.Fatal("untouched settings pinned symbols default")
 	}
-	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced} {
+	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeNerd, presentation.GlyphModeAdvanced} {
 		m.applyCmd(t, m.openSettings())
 		m.settingsCard().State().Field = uisettings.FieldGlyphs
 		m.handleSettingsKey(key("right"))
@@ -2027,7 +2029,7 @@ func TestKeyPickerFillsTheTerminal(t *testing.T) {
 
 func TestCompatibleCardsKeepTitlesAndClickGeometry(t *testing.T) {
 	m := buildModel(t)
-	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced} {
+	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced, presentation.GlyphModeNerd} {
 		for _, width := range []int{34, 80, 120} {
 			testenv.Must(t, m.services.store.SetSetting(uisettings.GlyphModeSetting, string(mode)))
 			m.layout.width, m.layout.height = width, 24
@@ -2037,6 +2039,9 @@ func TestCompatibleCardsKeepTitlesAndClickGeometry(t *testing.T) {
 			title, cursor := "# Settings", "> symbols"
 			if mode == presentation.GlyphModeAdvanced {
 				title, cursor = "⚙ Settings", "❯ symbols"
+			}
+			if mode == presentation.GlyphModeNerd {
+				title, cursor = "\U000F0493 Settings", "\U000F0142 symbols"
 			}
 			if !strings.Contains(got, title) || (width >= 36 && !strings.Contains(got, cursor)) {
 				t.Fatalf("%s/%d Settings missing title or cursor:\n%s", mode, width, got)

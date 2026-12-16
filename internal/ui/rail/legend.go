@@ -252,7 +252,7 @@ func boundPairs(pairs [][2]string) [][2]string {
 func (ctx LegendContext) glyph(actions ...string) string {
 	joined := ""
 	for _, action := range actions {
-		glyph := ctx.ListKeys.Binding(action).Text("/", ctx.GlyphMode.Effective() == presentation.GlyphModeAdvanced)
+		glyph := ctx.ListKeys.Binding(action).Text("/", ctx.GlyphMode.Effective() != presentation.GlyphModeBasic)
 		if glyph == "" {
 			continue
 		}

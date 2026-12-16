@@ -72,7 +72,7 @@ func (m *Model) resizeKeys() keybind.Table {
 
 // resizeGlyph is the resize key as the gesture's own table spells it.
 func (m *Model) resizeGlyph() string {
-	advanced := m.prefs.glyphMode.Effective() == presentation.GlyphModeAdvanced
+	advanced := m.prefs.glyphMode.Effective() != presentation.GlyphModeBasic
 	return presentation.KeyLabel(m.prefs.glyphMode, m.resizeKeys().Binding(keybind.Resize).Text("/", advanced))
 }
 

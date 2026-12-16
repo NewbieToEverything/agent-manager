@@ -171,7 +171,7 @@ func TestManualThemeCycleDisablesAuto(t *testing.T) {
 func TestGlyphModesCoverEveryBuiltinTool(t *testing.T) {
 	cfg, err := config.Default()
 	testenv.Must(t, err)
-	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced} {
+	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced, presentation.GlyphModeNerd} {
 		t.Run(string(mode), func(t *testing.T) {
 			g := presentation.GlyphsFor(mode)
 			seen := map[string]string{}
@@ -190,8 +190,11 @@ func TestGlyphModesCoverEveryBuiltinTool(t *testing.T) {
 				}
 			}
 			deadMark := "✕"
-			if mode == presentation.GlyphModeBasic {
+			switch mode {
+			case presentation.GlyphModeBasic:
 				deadMark = "x"
+			case presentation.GlyphModeNerd:
+				deadMark = "\U000F0159"
 			}
 			if got := g.StatusGlyph(status.Dead); got != deadMark || got == g.StatusGlyph(status.Errored) {
 				t.Fatalf("dead mark = %q, want %q distinct from errored", got, deadMark)
@@ -247,6 +250,13 @@ func TestGlyphModeKeepsModelsIndependentAndAdvancedAppearance(t *testing.T) {
 	g := advanced.glyphs()
 	if g.ReorderGrip != "⠿" || g.InboxGlyph != "✉" || g.BranchGlyph != "⑂" || g.GroupOpenGlyph != "▾" || g.GroupClosedGlyph != "▸" {
 		t.Fatalf("advanced controls changed: %+v", g)
+	}
+	plain, nerd := reflect.ValueOf(g), reflect.ValueOf(presentation.GlyphsFor(presentation.GlyphModeNerd))
+	for i := range plain.NumField() {
+		name := plain.Type().Field(i).Name
+		if name != "SectionBarGlyph" && reflect.DeepEqual(plain.Field(i).Interface(), nerd.Field(i).Interface()) {
+			t.Errorf("nerd still draws the advanced %s", name)
+		}
 	}
 	for _, m := range []*Model{basic, advanced} {
 		m.services.keys = keybind.DefaultSession()

@@ -23,7 +23,7 @@ type helpRows struct {
 func (h *helpRows) action(does string, actions ...string) {
 	var glyphs []string
 	for _, action := range actions {
-		if glyph := h.list.Binding(action).Text(" / ", h.mode.Effective() == presentation.GlyphModeAdvanced); glyph != "" {
+		if glyph := h.list.Binding(action).Text(" / ", h.mode.Effective() != presentation.GlyphModeBasic); glyph != "" {
 			glyphs = append(glyphs, glyph)
 		}
 	}
@@ -108,13 +108,13 @@ func markHelpRows(list keybind.Table, glyphs Glyphs) [][2]string {
 		{g.StatusGlyph("errored") + " errored", "the tool reported an error"},
 		{g.StatusGlyph("dead") + " dead", "the tmux session is gone"},
 		{g.StartingGlyph + " starting", "the pane is still launching; its row mark spins"},
-		{g.InboxGlyph + "N", "messages from another agent, held until this one is at rest"},
+		{g.InboxGlyph + " N", "messages from another agent, held until this one is at rest"},
 		{g.ReorderGrip, "drag handle; click, then use arrows to move, enter to drop"},
 		{g.BranchGlyph, "worktree branch or conversation fork"},
 		{g.GroupClosedGlyph + " / " + g.GroupOpenGlyph, "collapsed / expanded group"},
 		{glyphs.AfterTurnArchive + " / " + glyphs.AfterTurnKill, "the agent asked to be archived / killed once this turn ends"},
 	}
-	if filter := list.Binding(keybind.Filter).Text(" / ", mode.Effective() == presentation.GlyphModeAdvanced); filter != "" {
+	if filter := list.Binding(keybind.Filter).Text(" / ", mode.Effective() != presentation.GlyphModeBasic); filter != "" {
 		rows = append(rows, [2]string{"", filter + " filters the list down to the marks that need you"})
 	}
 	return rows
@@ -204,7 +204,7 @@ func helpSections(ctx Context) []helpSection {
 		}},
 		{title: titledWith("settings", list, mode, keybind.Settings), rows: [][2]string{
 			{presentation.NavigationLabel(mode, "↑↓ / wheel"), "pick a field"},
-			{presentation.NavigationLabel(mode, "←→"), "change the value, including Compatible / Advanced symbols"},
+			{presentation.NavigationLabel(mode, "←→"), "change the value, including the set of symbols"},
 			{"click", "pick a field, click it again to change or run it"},
 			{"click once", "the docs, saved prompts and the symbols preview"},
 			{"↵", "run the field's action, like saved prompts or the docs"},
@@ -302,7 +302,7 @@ func resizeHelp(mode presentation.GlyphMode) string {
 func titledWith(name string, list keybind.Table, mode presentation.GlyphMode, actions ...string) string {
 	var glyphs []string
 	for _, action := range actions {
-		if glyph := list.Binding(action).Text(" / ", mode.Effective() == presentation.GlyphModeAdvanced); glyph != "" {
+		if glyph := list.Binding(action).Text(" / ", mode.Effective() != presentation.GlyphModeBasic); glyph != "" {
 			glyphs = append(glyphs, glyph)
 		}
 	}

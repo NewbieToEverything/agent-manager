@@ -25,6 +25,9 @@ type Rule struct {
 
 type Tool struct {
 	Command string `toml:"command"`
+	// Icon is the CLI's one-cell mark in Nerd Fonts, empty when the font
+	// has none.
+	Icon string `toml:"icon"`
 	// MinimumVersion is the oldest release of the CLI the launch, revive,
 	// fork and catalog commands still work with. Empty skips the check.
 	MinimumVersion string `toml:"minimum_version"`

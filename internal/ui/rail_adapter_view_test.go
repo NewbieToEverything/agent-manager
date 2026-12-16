@@ -93,7 +93,8 @@ func TestSettingsTogglesListDensity(t *testing.T) {
 	if m.settingsCard().State().ComfortableRows {
 		t.Fatal("settings should open on compact by default")
 	}
-	for i := 0; i < uisettings.FieldDensity; i++ {
+	// The agent icons row waits for the Nerd Font symbols.
+	for range uisettings.FieldDensity - 1 {
 		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
 	}
 	if m.settingsCard().State().Field != uisettings.FieldDensity {
@@ -715,7 +716,7 @@ func TestInboxBadgeRidesTheRowWithMessages(t *testing.T) {
 
 		rows := railText(t, m)
 		badged := lineWith(t, rows, "add-rate-limiting")
-		if !strings.Contains(rows[badged], "✉2") {
+		if !strings.Contains(rows[badged], "✉ 2") {
 			t.Fatalf("comfortable=%v: row lost its badge: %q", comfortable, rows[badged])
 		}
 		for i, row := range rows {
@@ -738,7 +739,7 @@ func TestRowsWithoutMessagesRenderUnchanged(t *testing.T) {
 	if len(bare) != len(marked) {
 		t.Fatalf("badge changed the row count: %d then %d", len(bare), len(marked))
 	}
-	at := lineWith(t, marked, "✉2")
+	at := lineWith(t, marked, "✉ 2")
 	for i := range bare {
 		if i != at && bare[i] != marked[i] {
 			t.Errorf("line %d moved for a badge it does not carry:\n%q\n%q", i, bare[i], marked[i])
@@ -765,7 +766,7 @@ func TestInboxBadgeOutlivesTheRowMeta(t *testing.T) {
 			}
 		}
 		rows := railTextAt(m, width)
-		row := rows[lineWith(t, rows, "✉2")]
+		row := rows[lineWith(t, rows, "✉ 2")]
 		name := "add-rate-limiting"
 		if width < 36 {
 			name = "add-rate"
@@ -778,7 +779,7 @@ func TestInboxBadgeOutlivesTheRowMeta(t *testing.T) {
 	m := shotModel()
 	m.workspace.queuedMessages = map[string]int{"add-rate-limiting": 2}
 	rows := railTextAt(m, 30)
-	row := rows[lineWith(t, rows, "✉2")]
+	row := rows[lineWith(t, rows, "✉ 2")]
 	if strings.Contains(row, "ago") {
 		t.Fatalf("30 columns still fit the age, so the row shed nothing: %q", row)
 	}
@@ -1041,7 +1042,7 @@ func TestInboxBadgeOutlivesTheNameAndTheFocusBadge(t *testing.T) {
 		m.workspace.queuedMessages = map[string]int{"x": 2}
 
 		rows := railTextAt(m, width)
-		row := rows[lineWith(t, rows, "✉2")]
+		row := rows[lineWith(t, rows, "✉ 2")]
 		if strings.Contains(row, "FOCUS") {
 			t.Errorf("width %d: the focus badge outlived the name: %q", width, row)
 		}

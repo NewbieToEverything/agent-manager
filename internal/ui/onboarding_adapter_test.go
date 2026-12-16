@@ -288,6 +288,23 @@ func TestSetupScenesFitTheTerminal(t *testing.T) {
 	}
 }
 
+// The sample rail paints agent icons only where the live one does.
+func TestSetupPreviewFollowsTheAgentIconsSetting(t *testing.T) {
+	m := setupModel(t)
+	tool := m.services.cfg.Tools["claude"]
+	tool.Icon = "\uEC82"
+	m.services.cfg.Tools["claude"] = tool
+	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced, presentation.GlyphModeNerd} {
+		for _, on := range []bool{false, true} {
+			m.prefs.glyphMode, m.prefs.agentIcons = mode, on
+			want := on && mode == presentation.GlyphModeNerd
+			if got := strings.Contains(ansi.Strip(preparedView(m)), tool.Icon+" login redirect"); got != want {
+				t.Errorf("%s symbols, agent icons %v: preview shows the icon %v, want %v", mode, on, got, want)
+			}
+		}
+	}
+}
+
 func TestSetupImportStartsTheImportAgent(t *testing.T) {
 	m := setupModel(t)
 	for setupState(t, m).Step() != uionboarding.Import {
