@@ -157,6 +157,30 @@ func TestComputerDiskAvailable(t *testing.T) {
 	}
 }
 
+// Mem and swap keep their whole used/total, moved under the meter when it
+// does not fit beside it, the way disk does.
+func TestComputerMemAndSwapTotals(t *testing.T) {
+	r := Readings{
+		MemOK: true, MemPercent: 45, MemUsed: 7_408_779_264, MemTotal: 16_750_372_454,
+		SwapOK: true, SwapPercent: 44, SwapUsed: 7_623_527_628, SwapTotal: 17_179_869_184,
+		DiskOK: true, DiskPercent: 44, DiskAvailable: 263_900_000_000,
+	}
+	for _, width := range []int{29, 33, 40} {
+		lines := ComputerLines(r, Net{}, width, presentation.GlyphModeAdvanced)
+		plain := ansi.Strip(strings.Join(lines, "\n"))
+		for _, want := range []string{"6.9GB/15.6GB", "7.1GB/16.0GB"} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("width %d: readings miss %q:\n%s", width, want, plain)
+			}
+		}
+		for _, line := range lines {
+			if got := ansi.StringWidth(line); got > width {
+				t.Fatalf("width %d: line %q is %d wide:\n%s", width, ansi.Strip(line), got, plain)
+			}
+		}
+	}
+}
+
 // Full screen condenses the machine readings to one line.
 func TestFootLineCondensesEveryReading(t *testing.T) {
 	net := Net{Rates: true, Down: 1000, Up: 500}
