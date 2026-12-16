@@ -79,6 +79,26 @@ func IsolateGit() error {
 	return nil
 }
 
+// IsolateAgentHome points HOME at a fresh directory and unsets the variables
+// that move a CLI's files elsewhere, so no test reads or writes the
+// developer's own agent config. The returned cleanup removes the directory.
+func IsolateAgentHome() (cleanup func(), err error) {
+	home, err := os.MkdirTemp("", "agent-manager-home-")
+	if err != nil {
+		return nil, fmt.Errorf("test home: %w", err)
+	}
+	os.Setenv("HOME", home)
+	os.Setenv("USERPROFILE", home)
+	for _, key := range []string{
+		"CLAUDE_CONFIG_DIR", "CODEX_HOME", "CURSOR_CONFIG_DIR", "GEMINI_CLI_HOME", "GROK_HOME",
+		"HERMES_HOME", "OPENCODE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR",
+		"XDG_CONFIG_HOME", "XDG_DATA_HOME",
+	} {
+		os.Unsetenv(key)
+	}
+	return func() { os.RemoveAll(home) }, nil
+}
+
 // Must fails the test at the caller's line when err is not nil.
 func Must(t testing.TB, err error) {
 	t.Helper()
