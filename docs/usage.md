@@ -113,7 +113,7 @@ Both pickers start on the **default tool** row of Settings. A local session you 
 
 ## Saved prompts
 
-Settings (`s`), row **saved prompts**. `n` creates one, `enter` edits it, `d` deletes it. `tab` moves between the name and the text, `ctrl+s` saves, `esc` backs out. From a shell, `agent-manager prompts add`.
+Settings (`s`), row **saved prompts**. `n` creates one, `enter` edits it, `d` deletes it. `↑` on the first prompt goes to the last and `↓` on the last goes to the first. `tab` moves between the name and the text, `ctrl+s` saves, `esc` backs out. From a shell, `agent-manager prompts add`.
 
 On a new session, left and right pick one. `ctrl+o` or `enter` opens the list. In the list, `↑` on the first row goes to the last and `↓` on the last goes to the first. The text is placed in front of the task. In the quick prompt, `ctrl+o` drops a chip that becomes that text when you send. In a focused session, `f4` pastes it and does not send. `f4` can be changed with the other session keys.
 
