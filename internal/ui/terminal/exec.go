@@ -35,6 +35,10 @@ func execProcess(cmd *exec.Cmd, fn tea.ExecCallback, stdin *os.File, terminal bo
 // to the active guard; it is a hook so this package stays free of the guard.
 var ResetInput = func() {}
 
+// Stderr is the terminal's error stream while the process's own goes to a log,
+// and nil when stderr was left where it is.
+var Stderr io.Writer
+
 // pinStdin hands the child the terminal only when that is where the manager
 // reads input; a redirected stdin stays unset, so Bubble Tea's /dev/tty wins.
 func pinStdin(cmd *exec.Cmd, stdin *os.File, terminal bool) {
@@ -58,6 +62,13 @@ func Exec(c tea.ExecCommand, fn tea.ExecCallback) tea.Cmd {
 }
 
 type schemeReportsPaused struct{ tea.ExecCommand }
+
+func (c schemeReportsPaused) SetStderr(w io.Writer) {
+	if Stderr != nil {
+		w = Stderr
+	}
+	c.ExecCommand.SetStderr(w)
+}
 
 func (c schemeReportsPaused) Run() error {
 	// Bubble Tea has stopped its reader and released the terminal by the time

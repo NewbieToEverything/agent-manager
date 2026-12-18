@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/hooks"
+	"github.com/YoanWai/agent-manager/internal/stderrlog"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 
 	"github.com/YoanWai/agent-manager/internal/testenv"
@@ -96,5 +97,69 @@ func TestCallerSessionTrustsThePaneThatStartedTheProcess(t *testing.T) {
 	}
 	if string(got) != id {
 		t.Fatalf("callerSession in the pane with another session's variable = %q, want %q", got, id)
+	}
+}
+
+// The child inherits descriptor 2 the way a fork does before it execs, which
+// no exec.Cmd field changes.
+func TestStderrStaysOffTheScreenWhileTheUIRuns(t *testing.T) {
+	if done := os.Getenv("AGENT_MANAGER_STDERR_DONE"); done != "" {
+		os.Args = []string{"agent-manager"}
+		go func() {
+			time.Sleep(2 * time.Second)
+			child := exec.Command("sh", "-c", "echo stray-child-line >&2")
+			child.Stderr = os.Stderr
+			if err := child.Run(); err != nil {
+				panic(err)
+			}
+			if err := os.WriteFile(done, nil, 0o600); err != nil {
+				panic(err)
+			}
+			testenv.WaitFor(time.Minute, func() bool { _, err := os.Stat(done); return err != nil })
+			_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+		}()
+		main()
+		_, _ = syscall.Write(2, []byte("stderr-is-back\n"))
+		return
+	}
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
+	isolateTmux(t)
+	env, configDir := nonInteractiveConfigDir(t.TempDir())
+	done := filepath.Join(t.TempDir(), "done")
+	socket := filepath.Join(os.Getenv("TMUX_TMPDIR"), "screen")
+	run := func(args ...string) string {
+		t.Helper()
+		command := exec.Command("tmux", append([]string{"-S", socket, "-f", os.DevNull}, args...)...)
+		command.Env = replaceEnv(os.Environ(), append(env, "AGENT_MANAGER_STDERR_DONE", done, "HTTPS_PROXY", "http://127.0.0.1:1")...)
+		out, err := command.CombinedOutput()
+		if err != nil {
+			t.Fatalf("tmux %v: %v: %s", args, err, out)
+		}
+		return string(out)
+	}
+	run("new-session", "-d", "-x", "110", "-y", "30",
+		tmux.ShellQuote(os.Args[0])+" -test.run='^"+t.Name()+"$'; sleep 60")
+	t.Cleanup(func() { run("kill-server") })
+
+	if !testenv.WaitFor(20*time.Second, func() bool { _, err := os.Stat(done); return err == nil }) {
+		t.Fatalf("the child never wrote:\n%s", run("capture-pane", "-p"))
+	}
+	time.Sleep(200 * time.Millisecond)
+	if alternate := strings.TrimSpace(run("display-message", "-p", "#{alternate_on}")); alternate != "1" {
+		t.Fatalf("the UI was not up when the child wrote:\n%s", run("capture-pane", "-p"))
+	}
+	if screen := run("capture-pane", "-p"); strings.Contains(screen, "stray-child-line") {
+		t.Errorf("stderr painted over the UI:\n%s", screen)
+	}
+	logged, err := os.ReadFile(filepath.Join(configDir, stderrlog.FileName))
+	if err != nil || string(logged) != "stray-child-line\n" {
+		t.Errorf("stderr.log = %q, %v", logged, err)
+	}
+
+	testenv.Must(t, os.Remove(done))
+	if !testenv.WaitFor(20*time.Second, func() bool { return strings.Contains(run("capture-pane", "-p"), "stderr-is-back") }) {
+		t.Errorf("stderr did not return to the terminal:\n%s", run("capture-pane", "-p"))
 	}
 }

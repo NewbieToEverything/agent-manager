@@ -313,3 +313,24 @@ func TestExecProcessPinsStdout(t *testing.T) {
 		t.Fatal("ExecProcess did not pin stdout to the terminal")
 	}
 }
+
+func TestHandoffGivesTheChildTheTerminalStderr(t *testing.T) {
+	terminal, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		Stderr = nil
+		_ = terminal.Close()
+	})
+	for _, want := range []*os.File{os.Stderr, terminal} {
+		if want == terminal {
+			Stderr = terminal
+		}
+		cmd := exec.Command("true")
+		schemeReportsPaused{processCommand{cmd}}.SetStderr(os.Stderr)
+		if cmd.Stderr != want {
+			t.Fatalf("child stderr = %v, want %v", cmd.Stderr, want)
+		}
+	}
+}

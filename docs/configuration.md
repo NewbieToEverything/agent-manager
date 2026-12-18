@@ -4,6 +4,10 @@ Everything you can change lives in Settings (`s` by default): the keys, the edit
 
 The **editor** row picks the command `o` opens a directory in (see [Opening the editor](usage.md#opening-the-editor)), and the **keybindings** row opens the [key picker](#key-bindings). Panes are polled every two seconds for status, preview, and stats.
 
+## Stderr log
+
+While the manager is on screen, its stderr goes to `stderr.log` in the config directory, mode 0600, so a message from the operating system or a library does not paint over the interface. The log restarts once it passes 256 KiB, checked every minute. A terminal editor, an attached session and a package manager's upgrade still get the terminal. A fatal error prints its trace to the terminal as well as the log, and when the interface stops on an error the manager prints the log's path. A stderr you redirect yourself, as in `agent-manager 2>errors.txt`, is left alone. `serve`, `mcp` and the other commands keep their normal stderr.
+
 ## Crash reports
 
 Crash reporting is strictly opt-in and off by default. The **crash reports** row

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -25,10 +26,12 @@ import (
 	"github.com/YoanWai/agent-manager/internal/mcpserver"
 	"github.com/YoanWai/agent-manager/internal/notify"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
+	"github.com/YoanWai/agent-manager/internal/stderrlog"
 	"github.com/YoanWai/agent-manager/internal/systheme"
 	"github.com/YoanWai/agent-manager/internal/termseq"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/YoanWai/agent-manager/internal/ui"
+	uiterminal "github.com/YoanWai/agent-manager/internal/ui/terminal"
 	"github.com/YoanWai/agent-manager/internal/update"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/term"
@@ -352,6 +355,29 @@ func programFilter(_ tea.Model, msg tea.Msg) tea.Msg {
 	return ui.ReadColorScheme(ui.ReadExtendedKey(msg))
 }
 
+// runProgram keeps stderr in a log while the program draws. A stderr the user
+// already redirected paints nothing, so it stays where they sent it.
+func runProgram(program *tea.Program, dir string) (final tea.Model, resultErr error) {
+	if !term.IsTerminal(os.Stderr.Fd()) {
+		return program.Run()
+	}
+	logPath := filepath.Join(dir, stderrlog.FileName)
+	terminal, restore, err := stderrlog.Redirect(logPath)
+	if err != nil {
+		return nil, fmt.Errorf("open the stderr log: %w", err)
+	}
+	uiterminal.Stderr = terminal
+	defer func() {
+		uiterminal.Stderr = nil
+		resultErr = errors.Join(resultErr, restore())
+	}()
+	final, err = program.Run()
+	if err != nil {
+		err = fmt.Errorf("%w; its stderr output is in %s", err, logPath)
+	}
+	return final, err
+}
+
 func run(reporter *crashreport.Reporter) (resultErr error) {
 	dir, err := config.Dir()
 	if err != nil {
@@ -421,7 +447,7 @@ func run(reporter *crashreport.Reporter) (resultErr error) {
 		})
 	}
 	defer stopRuntime()
-	final, runErr := program.Run()
+	final, runErr := runProgram(program, dir)
 	if errors.Is(runErr, tea.ErrProgramPanic) {
 		reporter.Capture()
 	}
