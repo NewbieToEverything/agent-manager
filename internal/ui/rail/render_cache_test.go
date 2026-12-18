@@ -78,6 +78,7 @@ func TestRenderCacheWarmAndMutableInputs(t *testing.T) {
 		"mouse":             func(_ *Model, c *RenderContext) { c.MouseDisabled = true },
 		"focus":             func(_ *Model, c *RenderContext) { c.Focused = true; c.EnterFocuses = true },
 		"theme":             func(_ *Model, c *RenderContext) { c.Theme = theme.Palettes[1] },
+		"agent-icons":       func(_ *Model, c *RenderContext) { c.AgentIcons = map[string]string{"codex": "\uEC82"} },
 		"glyph":             func(_ *Model, c *RenderContext) { c.GlyphMode = presentation.GlyphModeBasic },
 		"phase": func(m *Model, c *RenderContext) {
 			m.snapshot.Sessions[0].Status = "starting"
@@ -253,7 +254,7 @@ func TestRenderCacheNamesEveryInputField(t *testing.T) {
 		fields string
 	}{
 		{Model{}, "snapshot rows cursor reorder menu lifts listClickAt listClickKey clickFocusKey showArchived hideEmptyGroups filter collapsed hostFolds search searching"},
-		{RenderContext{}, "GlyphMode Width Height TerminalWidth TerminalHeight BodyOriginY Theme ListKeys ComfortableRows MouseDisabled Focused EnterFocuses StartupPhase CursorMarker Rename Foot"},
+		{RenderContext{}, "GlyphMode AgentIcons Width Height TerminalWidth TerminalHeight BodyOriginY Theme ListKeys ComfortableRows MouseDisabled Focused EnterFocuses StartupPhase CursorMarker Rename Foot"},
 		{Snapshot{}, "Sessions Groups ArchivedGroups Hosts"},
 		{Host{}, "Name State Err Trouble Groups ArchivedGroups Sessions"},
 		{reorderState{}, "active lift key dragging moved offset drop autoscroll"},

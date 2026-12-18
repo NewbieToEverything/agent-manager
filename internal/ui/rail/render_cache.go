@@ -71,8 +71,13 @@ func (c *RenderCache) renderAt(m Model, ctx RenderContext, previous Frame, now t
 		drop := *m.reorder.drop
 		c.model.reorder.drop = &drop
 	}
-	foot := c.ctx.Foot
+	foot, icons := c.ctx.Foot, c.ctx.AgentIcons
 	c.ctx = ctx
+	if !c.valid || !maps.Equal(icons, ctx.AgentIcons) {
+		c.ctx.AgentIcons = maps.Clone(ctx.AgentIcons)
+	} else {
+		c.ctx.AgentIcons = icons
+	}
 	if !c.valid || !slices.Equal(foot, ctx.Foot) {
 		c.ctx.Foot = slices.Clone(ctx.Foot)
 	} else {
@@ -109,6 +114,7 @@ func renderContextEqual(a, b RenderContext) bool {
 		a.BodyOriginY == b.BodyOriginY && a.Theme == b.Theme && a.ComfortableRows == b.ComfortableRows &&
 		a.MouseDisabled == b.MouseDisabled && a.Focused == b.Focused && a.EnterFocuses == b.EnterFocuses &&
 		a.StartupPhase == b.StartupPhase && a.CursorMarker == b.CursorMarker && a.Rename == b.Rename &&
+		maps.Equal(a.AgentIcons, b.AgentIcons) &&
 		slices.Equal(a.Foot, b.Foot)
 }
 
