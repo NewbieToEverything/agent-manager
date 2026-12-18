@@ -193,7 +193,7 @@ func (d *Driver) Panes() (map[string]Pane, error) {
 	if err != nil {
 		// A server with no session in it, as the startup list-keys leaves
 		// for a moment, answers "no current target".
-		if noServer(string(out)) || strings.Contains(string(out), "no current target") {
+		if noServer(string(out)) || strings.TrimSpace(string(out)) == "no current target" {
 			return map[string]Pane{}, nil
 		}
 		return nil, fmt.Errorf("tmux list-panes: %w: %s", err, strings.TrimSpace(string(out)))

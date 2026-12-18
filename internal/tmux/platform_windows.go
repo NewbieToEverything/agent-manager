@@ -292,7 +292,7 @@ func recordRootBindings(keys []string) [][]string {
 func (d *Driver) eachServer(fn func(id string) error) error {
 	out, err := d.run("list-sessions", "-F", "#{session_name}")
 	if err != nil {
-		if noServer(err.Error()) {
+		if noServer(commandOutput(err)) {
 			return nil
 		}
 		return err
