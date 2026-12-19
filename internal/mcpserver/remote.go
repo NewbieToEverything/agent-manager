@@ -375,11 +375,11 @@ func (h *remoteHosts) kill(ctx context.Context, ref remote.Ref) (sessioncmd.Sess
 	return qualifySession(ref.Host, killed), err
 }
 
-func (h *remoteHosts) revive(ctx context.Context, ref remote.Ref) (sessioncmd.Session, error) {
+func (h *remoteHosts) revive(ctx context.Context, ref remote.Ref, resume string) (sessioncmd.Session, error) {
 	if _, err := h.ready(); err != nil {
 		return sessioncmd.Session{}, err
 	}
-	revived, err := h.client.Revive(ctx, ref)
+	revived, err := h.client.ReviveConversation(ctx, ref, resume)
 	return qualifySession(ref.Host, revived), err
 }
 

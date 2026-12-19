@@ -24,6 +24,7 @@ import (
 // fakeSessions records what a subcommand asked the layer for, so the tests
 // exercise argument parsing and output without a tmux socket or a store.
 type fakeSessions struct {
+	resume    string
 	callerID  string
 	targetID  string
 	message   string
@@ -141,6 +142,11 @@ func (f *fakeSessions) Delete(sessionID, targetID string) (sessioncmd.Deletion, 
 func (f *fakeSessions) Revive(sessionID, targetID string) (sessioncmd.Session, error) {
 	f.callerID, f.targetID = sessionID, targetID
 	return f.session, f.failWith
+}
+
+func (f *fakeSessions) ReviveConversation(sessionID, targetID, resume string) (sessioncmd.Session, error) {
+	f.resume = resume
+	return f.Revive(sessionID, targetID)
 }
 
 // The row an archive returns carries the state it landed in, which is what

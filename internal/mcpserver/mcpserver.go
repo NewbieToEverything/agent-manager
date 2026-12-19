@@ -76,6 +76,11 @@ type sessionTargetArgs struct {
 	SessionID string `json:"session_id" jsonschema:"session id returned by list_sessions or create_session"`
 }
 
+type reviveSessionArgs struct {
+	SessionID string `json:"session_id" jsonschema:"session id returned by list_sessions or create_session"`
+	Resume    string `json:"resume,omitempty" jsonschema:"conversation id to resume instead of the one the session holds; later revives keep it"`
+}
+
 type sendSessionArgs struct {
 	SessionID string `json:"session_id" jsonschema:"session id returned by list_sessions or create_session"`
 	Message   string `json:"message,omitempty" jsonschema:"message typed into that agent's prompt as its next turn; write it as a full instruction, since the other agent does not see this conversation; omit it to send only the saved prompt"`
@@ -202,6 +207,7 @@ type sessionCommands interface {
 	Read(sessionID, targetID string) (sessioncmd.SessionScreen, error)
 	Focus(targetID string, enter bool) (sessioncmd.Session, error)
 	Revive(sessionID, targetID string) (sessioncmd.Session, error)
+	ReviveConversation(sessionID, targetID, resume string) (sessioncmd.Session, error)
 	Kill(sessionID, targetID string) (sessioncmd.Session, error)
 	Delete(sessionID, targetID string) (sessioncmd.Deletion, error)
 	Archive(sessionID, targetID string, archived bool) (sessioncmd.Session, error)
@@ -523,12 +529,15 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 		Name: "revive_session",
 		Description: "Bring a dead session back on its old row, resuming the conversation it held where its CLI supports that. " +
 			"An agent that quit while its window stayed open comes back inside that same pane. " +
+			"Pass resume to bring it back on another conversation its CLI saved, such as the one /background or /fork moved it to; later revives keep that conversation. " +
 			"Call when list_sessions or send_session reports a session is not running and its work should continue.",
 		Annotations: toolAnnotations(false, false, true),
-	}, func(ctx context.Context, req *mcp.CallToolRequest, args sessionTargetArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
-		revive := func() (sessioncmd.Session, error) { return sessions.Revive(sessionID, args.SessionID) }
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args reviveSessionArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
+		revive := func() (sessioncmd.Session, error) {
+			return sessions.ReviveConversation(sessionID, args.SessionID, args.Resume)
+		}
 		if ref, ok := remote.ParseRef(args.SessionID); ok {
-			revive = func() (sessioncmd.Session, error) { return remotes.revive(ctx, ref) }
+			revive = func() (sessioncmd.Session, error) { return remotes.revive(ctx, ref, args.Resume) }
 		}
 		revived, err := revive()
 		if err != nil {
