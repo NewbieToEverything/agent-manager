@@ -153,6 +153,36 @@ func TestCodex0179FullTurnTextKeepsFinalReplyAfterSummary(t *testing.T) {
 	}
 }
 
+func TestCodex0179FullTurnTextPromptAbsentKeepsPreSummaryProse(t *testing.T) {
+	engine := defaultEngine(t)
+	pane := codex0179Pane("• Ran make test\n\n" +
+		"▸ Worked for 5s • 13:55\n\n" +
+		"• All checks passed.")
+	got, bounded, ok := engine.FullTurnText("codex", pane)
+	if !ok || bounded || got != "• Ran make test\n\n• All checks passed." {
+		t.Fatalf("FullTurnText = %q bounded=%v ok=%v; want full turn prose without summary chrome", got, bounded, ok)
+	}
+}
+
+func TestCodex0179FullTurnTextPromptAbsentLegacySummaryStillBoundsTurn(t *testing.T) {
+	engine := defaultEngine(t)
+	cases := map[string]string{
+		"bare rule":               "────────",
+		"worked-for closing line": "─── Worked for 2s ───",
+	}
+	for name, boundary := range cases {
+		t.Run(name, func(t *testing.T) {
+			pane := codex0179Pane("• First answer.\n\n" +
+				boundary + "\n\n" +
+				"• Second answer.")
+			got, bounded, ok := engine.FullTurnText("codex", pane)
+			if !ok || !bounded || got != "• Second answer." {
+				t.Fatalf("FullTurnText = %q bounded=%v ok=%v; want newest turn after legacy summary", got, bounded, ok)
+			}
+		})
+	}
+}
+
 func TestCodex0179IdlePaneWithComposerRule(t *testing.T) {
 	engine := defaultEngine(t)
 	pane := codex0179Pane("" +
