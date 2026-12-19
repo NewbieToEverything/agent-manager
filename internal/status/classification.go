@@ -259,11 +259,10 @@ func composerFramed(cutoffTail string) bool {
 // with rules while its turn_end accepts a bare rule; left in the activity
 // region, the top border would read as the newest turn_end and cut the active
 // status row above it out of the match scope and turn-state check. A rule
-// directly above the input row is the top border; with blank rows between
-// them, the matching bottom border below the input row tells the two apart
-// from an older bare-rule turn_end standing above the composer.
+// directly above the input row is the top border; the matching bottom border
+// below the input row distinguishes it from an older bare-rule turn_end.
 func (tr toolRules) withoutComposerRule(region, cutoffTail string) string {
-	if tr.turnEnd == nil || !strings.HasSuffix(region, "\n") {
+	if !strings.HasSuffix(region, "\n") {
 		return region
 	}
 	lines := strings.Split(region[:len(region)-1], "\n")
@@ -274,7 +273,7 @@ func (tr toolRules) withoutComposerRule(region, cutoffTail string) string {
 	if end == 0 || !composerRule(lines[end-1]) || !tr.turnEnd.MatchString(strings.TrimSpace(lines[end-1])) {
 		return region
 	}
-	if end < len(lines) && !composerFramed(cutoffTail) {
+	if !composerFramed(cutoffTail) {
 		return region
 	}
 	offset := 0
@@ -290,7 +289,7 @@ func (tr toolRules) withoutComposerRule(region, cutoffTail string) string {
 // before any prompt row. Older layouts keep the summary below the reply it
 // closes, and markers there are not chrome.
 func (tr toolRules) turnEndHeadsReply(lines []string, end int) bool {
-	if end < 0 || tr.messageStart == nil || tr.chromeLine == nil {
+	if tr.messageStart == nil || tr.chromeLine == nil {
 		return false
 	}
 	marker := strings.TrimRight(lines[end], " \t")
@@ -359,14 +358,17 @@ func (tr toolRules) turnState(pane string) (string, bool) {
 	}
 	lines := strings.Split(tr.withoutComposerRule(region, pane[len(region):]), "\n")
 	last := lastContentIndex(lines, len(lines)-1, tr.chromeLine)
+	lastEnd := tr.lastTurnEndIndex(lines)
 	if last < 0 {
+		if lastEnd >= 0 && !composerRule(strings.TrimSpace(lines[lastEnd])) {
+			return Finished, true
+		}
 		return "", false
 	}
 	if tr.blockedLine != nil && tr.blockedLine.MatchString(lines[last]) {
 		return Waiting, true
 	}
 
-	lastEnd := tr.lastTurnEndIndex(lines)
 	if lastEnd < 0 {
 		return "", false
 	}

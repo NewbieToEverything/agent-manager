@@ -123,6 +123,9 @@ func (tr toolRules) contentRows(body []string, trimPrompt bool) []string {
 			// A turn_end closes the turn, so a notice printed below it
 			// belongs to no reply.
 			if tr.turnEnd != nil && tr.turnEnd.MatchString(line) {
+				if tr.turnEndHeadsReply(body, i) {
+					continue
+				}
 				break
 			}
 			continue

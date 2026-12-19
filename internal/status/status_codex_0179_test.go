@@ -122,6 +122,37 @@ func TestCodex0179FinishedTurnWithSummaryAndComposerRule(t *testing.T) {
 	}
 }
 
+func TestCodex0179SummaryOnlyTurnIsFinished(t *testing.T) {
+	engine := defaultEngine(t)
+	pane := codex0179Pane("▸ Worked for 39s • 13:55")
+	if got, matched := engine.Match("codex", pane); got != Finished || !matched {
+		t.Fatalf("Match = %q, %v; want %q, true", got, matched, Finished)
+	}
+	if hold := engine.TypingHold("codex", pane); hold != "" {
+		t.Fatalf("TypingHold = %q; want none", hold)
+	}
+}
+
+func TestCodex0179LegacyAdjacentRuleStillEndsTurn(t *testing.T) {
+	engine := defaultEngine(t)
+	pane := "• Fixed.\n────────\n› Ask Codex to do anything\n  GPT-6-Luna low · /workspace/demo"
+	if got, matched := engine.Match("codex", pane); got != Finished || !matched {
+		t.Fatalf("Match = %q, %v; want %q, true", got, matched, Finished)
+	}
+}
+
+func TestCodex0179FullTurnTextKeepsFinalReplyAfterSummary(t *testing.T) {
+	engine := defaultEngine(t)
+	pane := codex0179Pane("› run the checks\n\n" +
+		"• Ran make test\n\n" +
+		"▸ Worked for 39s • 13:55\n\n" +
+		"• All checks passed.")
+	got, _, ok := engine.FullTurnText("codex", pane)
+	if !ok || got != "• Ran make test\n\n• All checks passed." {
+		t.Fatalf("FullTurnText = %q, %v; want final reply without summary chrome", got, ok)
+	}
+}
+
 func TestCodex0179IdlePaneWithComposerRule(t *testing.T) {
 	engine := defaultEngine(t)
 	pane := codex0179Pane("" +
