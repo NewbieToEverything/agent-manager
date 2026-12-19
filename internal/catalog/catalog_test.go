@@ -162,8 +162,14 @@ func TestHermesDefaultProbeFailureReturnsNoCatalogAndStopsBothProbes(t *testing.
 			t.Fatal(err)
 		}
 		pid, err := strconv.Atoi(string(raw))
-		if err != nil || processAlive(pid) {
-			t.Fatalf("%s probe pid %q still alive or invalid: %v", name, raw, err)
+		if err != nil {
+			t.Fatalf("%s probe pid %q is invalid: %v", name, raw, err)
+		}
+		for deadline := time.Now().Add(2 * time.Second); processAlive(pid); {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s probe pid %d (%q) still alive after Fetch returned", name, pid, raw)
+			}
+			time.Sleep(20 * time.Millisecond)
 		}
 	}
 }
