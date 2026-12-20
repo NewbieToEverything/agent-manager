@@ -1,12 +1,15 @@
 package ui
 
 import (
+	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/execution"
 	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
+	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 )
 
@@ -43,5 +46,30 @@ func TestRefreshStoresHookNoticesBeforeItDropsAStaleListing(t *testing.T) {
 	sources := m.noticeSources()
 	if sources.HooksConfigError != m.notices.HooksConfigError || sources.NotifyFailed != "permission denied" || len(sources.HookFailures) != 1 || filepath.Base(sources.HooksLog) != lifecyclehook.LogFile {
 		t.Fatalf("sources = %+v", sources)
+	}
+}
+
+func TestPollMessageAndRefreshPreserveSnapshotWithDeliveryErr(t *testing.T) {
+	deliveryErr := errors.New("dropped an unconfirmed message to bravo from alpha")
+	msg := pollMessage(execution.Result{Snapshot: execution.Snapshot{
+		ListedAt:    time.Unix(10, 0),
+		Sessions:    []store.Session{{ID: "sess-a", Name: "alpha", Tool: "claude", Status: status.Working}},
+		DeliveryErr: deliveryErr,
+	}})
+	refresh, ok := msg.(refreshMsg)
+	if !ok {
+		t.Fatalf("message = %T, want refreshMsg", msg)
+	}
+	if !errors.Is(refresh.deliveryErr, deliveryErr) {
+		t.Fatalf("refresh.deliveryErr = %v, want %v", refresh.deliveryErr, deliveryErr)
+	}
+
+	m := buildModel(t)
+	m.routeRefreshMsg(refresh)
+	if len(m.workspace.sessions) != 1 || m.workspace.sessions[0].Status != status.Working {
+		t.Fatalf("workspace.sessions = %+v, want sess-a working", m.workspace.sessions)
+	}
+	if !strings.Contains(m.errBar.text, "dropped an unconfirmed message") {
+		t.Fatalf("errBar.text = %q, want delivery error text", m.errBar.text)
 	}
 }

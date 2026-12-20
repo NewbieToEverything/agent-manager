@@ -39,6 +39,9 @@ func (l *Local) Serve(ctx context.Context, errs io.Writer) {
 			fmt.Fprintln(errs, "agent-manager serve:", result.Err)
 			continue
 		}
+		if result.Snapshot.DeliveryErr != nil {
+			fmt.Fprintln(errs, "agent-manager serve:", result.Snapshot.DeliveryErr)
+		}
 		for _, id := range result.Snapshot.TurnsEnded {
 			if _, err := l.Lifecycle.EndAfterTurn(id); err != nil {
 				fmt.Fprintf(errs, "agent-manager serve: end session %s after its turn: %v\n", id, err)

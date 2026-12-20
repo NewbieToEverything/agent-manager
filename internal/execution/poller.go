@@ -406,6 +406,7 @@ func (p *Runner) step(ctx context.Context) Result {
 	paneLastLines := make(map[string]string, len(sessions))
 	panePrompts := make(map[string]string, len(sessions))
 	followFailures := make(map[string]error, len(sessions))
+	var deliveryErrs []error
 	var turnsEnded []string
 	for i, sess := range sessions {
 		if sess.Archived || held[sess.ID] {
@@ -519,7 +520,7 @@ func (p *Runner) step(ctx context.Context) Result {
 				}
 				sent, err := p.maybeSendPendingInputWhenReady(sess, pane, newStatus, agentAlive)
 				if err != nil {
-					return Result{Err: err}
+					deliveryErrs = append(deliveryErrs, err)
 				}
 				if sent {
 					if prompt := launch.DeliveredPrompt(sess.PendingInputs[0]); prompt != "" {
@@ -540,7 +541,7 @@ func (p *Runner) step(ctx context.Context) Result {
 				if fresh && !sent && len(sessions[i].PendingInputs) == 0 {
 					delivered, err = p.maybeDeliverInbox(sess, pane, derived, agentAlive)
 					if err != nil {
-						return Result{Err: err}
+						deliveryErrs = append(deliveryErrs, err)
 					}
 					// Typing it in starts a turn only the next capture can show.
 					if delivered {
@@ -696,6 +697,7 @@ func (p *Runner) step(ctx context.Context) Result {
 		Panes:          panes,
 		TurnsEnded:     turnsEnded,
 		FollowWarning:  followWarning,
+		DeliveryErr:    errors.Join(deliveryErrs...),
 	}
 	if p.takeFocus != nil {
 		if id, ok := p.takeFocus(); ok {

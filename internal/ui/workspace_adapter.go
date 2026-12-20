@@ -109,7 +109,7 @@ func pollMessage(result execution.Result) tea.Msg {
 		groupWorktrees: s.GroupWorktrees, groupBases: s.GroupBases, groupEnvs: s.GroupEnvs, envProfiles: s.EnvProfiles, envKeys: s.EnvKeys, archivedGroups: s.ArchivedGroups, snap: s.Snap, snapOK: s.SnapOK,
 		proc: s.Proc, procFor: s.ProcFor, preview: s.Preview, agents: agentStats{count: s.Agents.Count, cpu: s.Agents.CPU, ram: s.Agents.RAM, rss: s.Agents.RSS},
 		queuedMessages: s.QueuedMessages, paneLines: s.PaneLines, panePrompts: s.PanePrompts, panes: s.Panes,
-		tmuxSocket: s.TmuxSocket, leadingManager: s.LeadingManager, focusID: s.FocusID, turnsEnded: s.TurnsEnded, followWarning: s.FollowWarning,
+		tmuxSocket: s.TmuxSocket, leadingManager: s.LeadingManager, focusID: s.FocusID, turnsEnded: s.TurnsEnded, followWarning: s.FollowWarning, deliveryErr: s.DeliveryErr,
 		hookFailures: s.HookFailures, hooksConfigError: s.HooksConfigError, notifyNotCarried: s.NotifyNotCarried, notifyFailed: s.NotifyFailed}
 }
 
@@ -185,7 +185,9 @@ type refreshMsg struct {
 	turnsEnded []string
 	// followWarning reports a session whose conversation the pass could not
 	// follow, the first time it fails that way.
-	followWarning    string
+	followWarning string
+	// deliveryErr carries non-fatal per-session delivery errors from this pass.
+	deliveryErr      error
 	hookFailures     []store.HookFailure
 	hooksConfigError string
 	notifyNotCarried string
@@ -340,6 +342,9 @@ func (m *Model) routeRefreshMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.ageError()
 		if msg.followWarning != "" {
 			m.reportWarn(msg.followWarning)
+		}
+		if msg.deliveryErr != nil {
+			m.reportErr(msg.deliveryErr.Error())
 		}
 		var focusExit tea.Cmd
 		if !staleListing {

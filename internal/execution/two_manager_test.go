@@ -187,11 +187,14 @@ func TestStaleClaimFromABlockedManagerIsRetiredNotRedelivered(t *testing.T) {
 	// B delivers only once a poll reads the agent idle, which a slow psmux
 	// pane can take a few ticks to show.
 	deadline := time.Now().Add(10 * time.Second)
-	for res = p.runnerB.Step(); res.Err == nil && time.Now().Before(deadline); res = p.runnerB.Step() {
+	for res = p.runnerB.Step(); res.Err == nil && res.Snapshot.DeliveryErr == nil && time.Now().Before(deadline); res = p.runnerB.Step() {
 		time.Sleep(100 * time.Millisecond)
 	}
-	if res.Err == nil || !strings.Contains(res.Err.Error(), "dropped an unconfirmed message") {
-		t.Fatalf("B step = %v, want the stale claim retired with a drop report", res.Err)
+	if res.Err != nil {
+		t.Fatalf("B step returned fatal err: %v", res.Err)
+	}
+	if res.Snapshot.DeliveryErr == nil || !strings.Contains(res.Snapshot.DeliveryErr.Error(), "dropped an unconfirmed message") {
+		t.Fatalf("B step DeliveryErr = %v, want the stale claim retired with a drop report", res.Snapshot.DeliveryErr)
 	}
 	state, err := p.store.Message(id, "sender01")
 	testenv.Must(t, err)

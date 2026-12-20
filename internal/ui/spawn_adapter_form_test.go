@@ -829,9 +829,9 @@ func TestSendModeReconcilesAmbiguousDeliveryWithoutResending(t *testing.T) {
 	m.poller = newPoller(m.services.store, m.services.tmux, m.services.engine, m.services.hooks, m.services.gitDrv,
 		old.options.StatusSources, old.options.SessionStores, old.options.MCPStyles, old.options.ReportStyles, old.options.ShellTools, old.options.Binaries, old.options.Interval)
 	msg := m.poller.refreshOnce()
-	gotErr, ok := msg.(errMsg)
-	if !ok || !strings.Contains(gotErr.err.Error(), "ambiguous pending input") {
-		t.Fatalf("refresh result = %#v, want ambiguous-delivery error", msg)
+	gotRefresh, ok := msg.(refreshMsg)
+	if !ok || gotRefresh.deliveryErr == nil || !strings.Contains(gotRefresh.deliveryErr.Error(), "ambiguous pending input") {
+		t.Fatalf("refresh result = %#v, want refreshMsg with ambiguous-delivery error", msg)
 	}
 	if inputs := sessionPendingInputs(t, m, sess.ID); len(inputs) != 0 {
 		t.Fatalf("ambiguous input was not reconciled: %q", inputs)

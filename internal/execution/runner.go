@@ -74,6 +74,10 @@ type Snapshot struct {
 	// FollowWarning reports a session whose conversation the pass could not
 	// follow, the first time it fails that way.
 	FollowWarning string
+	// DeliveryErr carries per-session pending input or inbox delivery errors
+	// from this pass so a single failed delivery does not abort the remaining
+	// sessions or discard the snapshot.
+	DeliveryErr error
 	// HookFailures and HooksConfigError are the messages panel's hook
 	// notices for this pass.
 	HookFailures     []store.HookFailure

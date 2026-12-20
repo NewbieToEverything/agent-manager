@@ -910,3 +910,49 @@ func pollUntilQueued(t *testing.T, m *harness, sessionID string, want int) {
 		t.Fatalf("queue held %d messages, want %d\n%s", queued, want, inboxStall(t, m, sessionID))
 	}
 }
+
+func TestPollerIsolatesDeliveryErrorAndKeepsSnapshot(t *testing.T) {
+	m := buildModel(t)
+	socket := m.tmux.SocketPath()
+	// A and C have no live pane and transition from idle to dead in this pass.
+	testenv.Must(t, m.store.CreateSession(store.Session{ID: "sess-a", Name: "alpha", Tool: "claude", Cwd: t.TempDir(), Status: status.Idle, TmuxSocket: socket}))
+	// B is live at a resting prompt with an expired inbox claim, which makes
+	// maybeDeliverInbox return a dropped-message error inside Runner.step.
+	if err := m.spawnSession("collapsing-tool", "bravo", t.TempDir(), "", "", false, false); err != nil {
+		t.Fatalf("spawn bravo: %v", err)
+	}
+	bravo, err := m.store.Get(m.sessionRows()[0].ID)
+	testenv.Must(t, err)
+	settledPane(t, m, bravo.ID, "❯")
+	for _, pending := range bravo.PendingInputs {
+		_, err = m.store.ClaimPendingInput(bravo.ID, pending)
+		testenv.Must(t, err)
+		_, err = m.store.ConsumeClaimedPendingInput(bravo.ID, pending)
+		testenv.Must(t, err)
+	}
+	msgID := queueMessage(t, m, bravo.ID, "stale task")
+	claimed, err := m.store.ClaimMessage(msgID, time.Now().Add(-inboxClaimGrace-time.Second))
+	testenv.Must(t, err)
+	if !claimed {
+		t.Fatal("failed to claim test message")
+	}
+	testenv.Must(t, m.store.CreateSession(store.Session{ID: "sess-c", Name: "charlie", Tool: "claude", Cwd: t.TempDir(), Status: status.Idle, TmuxSocket: socket}))
+
+	result := m.poller.Step()
+	if result.Err != nil {
+		t.Fatalf("Step returned fatal err: %v", result.Err)
+	}
+	if result.Snapshot.DeliveryErr == nil || !strings.Contains(result.Snapshot.DeliveryErr.Error(), "dropped an unconfirmed message") {
+		t.Fatalf("DeliveryErr = %v (sessions=%+v), want dropped unconfirmed message error", result.Snapshot.DeliveryErr, result.Snapshot.Sessions)
+	}
+	gotStatus := make(map[string]string, len(result.Snapshot.Sessions))
+	for _, s := range result.Snapshot.Sessions {
+		gotStatus[s.ID] = s.Status
+	}
+	if gotStatus["sess-a"] != status.Dead || gotStatus["sess-c"] != status.Dead {
+		t.Fatalf("snapshot statuses = %v, want sess-a and sess-c dead", gotStatus)
+	}
+	if _, ok := gotStatus[bravo.ID]; !ok {
+		t.Fatalf("snapshot missing bravo (%s): %v", bravo.ID, gotStatus)
+	}
+}
