@@ -466,7 +466,7 @@ Each session's tmux pane is polled (default every 2s) to derive a status:
 | `!` | `!` | `errored` | The tool reported an error |
 | `○` | `.` | `idle` | Nothing running |
 | `✕` | `x` | `dead` | The tmux session is gone |
-| `◌` | `~` | `starting` | The pane is still launching |
+| `◌` | `~` | `starting` | The agent is launching, or has not started on its first prompt yet |
 
 Every row carries its mark, and each state has its own color from the active theme, so a glance down the rail tells you who needs you. The key map (`?`) lists the marks under "the mark on a session row".
 

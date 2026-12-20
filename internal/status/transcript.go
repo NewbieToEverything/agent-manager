@@ -52,6 +52,29 @@ func (e *Engine) FullTurnText(tool, pane string) (text string, bounded, ok bool)
 	return text, opening >= 0 && !fromPane, true
 }
 
+// AwaitsReply reports a resting pane whose newest prompt, once sent, has no
+// reply yet. A tool that closes its turns on a summary would have matched it,
+// and one that opens its replies on a marker shows it under the prompt, or has
+// scrolled the prompt away. The rest leave nothing to tell by.
+func (e *Engine) AwaitsReply(tool, pane string) bool {
+	tr, ok := e.tools[tool]
+	if !ok {
+		return false
+	}
+	if tr.turnEnd != nil {
+		return true
+	}
+	if tr.messageStart == nil {
+		return false
+	}
+	region, ok := tr.activityRegion(pane)
+	if !ok {
+		return true
+	}
+	body, _, afterEcho := tr.newestTurn(strings.Split(region, "\n"))
+	return afterEcho && tr.firstMessageIndex(body) < 0
+}
+
 // paneAboveComposer is the pane without the composer its tool draws at the
 // bottom: everything above the last row of the tool's own frame. It is the
 // fallback for a tool whose activity region holds no content of its own.

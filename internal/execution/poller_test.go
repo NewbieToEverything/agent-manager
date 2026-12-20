@@ -1839,6 +1839,202 @@ func TestPendingInputLandsOnAnErroredPane(t *testing.T) {
 	settledPane(t, m, sess.ID, "agent-manager rename")
 }
 
+func launchReadyTool(t *testing.T, m *harness, prompt string, at time.Time) store.Session {
+	t.Helper()
+	sess := store.Session{
+		ID: "launch01", Name: "agent", Tool: "ready-tool", Cwd: t.TempDir(),
+		Status: status.Starting, CreatedAt: at, LaunchPrompt: prompt, TmuxSocket: m.tmux.SocketPath(),
+	}
+	testenv.Must(t, m.tmux.Create(sess.ID, sess.Cwd, m.cfg.Tools[sess.Tool].Command, nil, 160, 30))
+	testenv.Must(t, m.store.CreateSession(sess))
+	return sess
+}
+
+// An agent paints its empty composer seconds before it takes the prompt it was
+// launched with, and that frame reads idle.
+func TestLaunchWithAPromptStaysStartingUntilItsTurn(t *testing.T) {
+	cases := map[string]struct {
+		prompt  string
+		age     time.Duration
+		revived bool
+		want    string
+	}{
+		"prompt not taken yet":     {prompt: "fix the bug", want: status.Starting},
+		"no prompt":                {want: status.Idle},
+		"prompt never taken":       {prompt: "fix the bug", age: startingGrace + time.Second, want: status.Idle},
+		"revived after its prompt": {prompt: "fix the bug", revived: true, want: status.Idle},
+	}
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			m := buildModel(t)
+			sess := launchReadyTool(t, m, test.prompt, time.Now().Add(-test.age))
+			if test.revived {
+				testenv.Must(t, m.store.SetAgentLaunchedAt(sess.ID, time.Now()))
+			}
+			settledPane(t, m, sess.ID, "❯")
+			for range 2 {
+				m.applyCmd(t, m.refreshCmd())
+				current, err := m.store.Get(sess.ID)
+				testenv.Must(t, err)
+				if current.Status != test.want {
+					t.Fatalf("status = %q, want %q", current.Status, test.want)
+				}
+			}
+		})
+	}
+}
+
+// launchShowing launches ready-tool on a prompt with screen already drawn.
+func launchShowing(t *testing.T, marker, screen string) (*harness, store.Session) {
+	t.Helper()
+	m := buildModel(t)
+	tool := m.cfg.Tools["ready-tool"]
+	tool.Command = `sh -c 'printf "` + screen + `"; while IFS= read -r line; do :; done'`
+	if runtime.GOOS == "windows" {
+		tool.Command = testfixture.ModeCommand(`prompt-loop --first '` + screen + `'`)
+	}
+	tool.UserEcho, tool.MessageStart = "^> ", marker
+	m.cfg.Tools["ready-tool"] = tool
+	engine, err := status.NewEngine(m.cfg)
+	testenv.Must(t, err)
+	m.poller.engine = engine
+	sess := launchReadyTool(t, m, "fix the bug", time.Now())
+	settledPane(t, m, sess.ID, "❯")
+	return m, sess
+}
+
+func TestLaunchPromptEchoedUnderASplashIsStillStarting(t *testing.T) {
+	m, sess := launchShowing(t, `^\* `, `Welcome to the tool\n> fix the bug\n❯ `)
+	for range 2 {
+		m.applyCmd(t, m.refreshCmd())
+		current, err := m.store.Get(sess.ID)
+		testenv.Must(t, err)
+		if current.Status != status.Starting {
+			t.Fatalf("status = %q with no reply yet, want starting", current.Status)
+		}
+	}
+}
+
+func TestLaunchTurnThatEndedBeforeTheFirstPollFinishes(t *testing.T) {
+	long := strings.Repeat(`and more\n`, 40)
+	for name, test := range map[string]struct{ marker, screen string }{
+		"marked reply":               {`^\* `, `> fix the bug\n* done\n❯ `},
+		"unmarked reply":             {"", `> fix the bug\n* done\n❯ `},
+		"prompt scrolled off screen": {`^\* `, `> fix the bug\n* done\n` + long + `❯ `},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, sess := launchShowing(t, test.marker, test.screen)
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				m.applyCmd(t, m.refreshCmd())
+				current, err := m.store.Get(sess.ID)
+				testenv.Must(t, err)
+				if current.Status == status.Finished {
+					return
+				}
+				if current.Status != status.Working {
+					t.Fatalf("status = %q with the reply on screen, want working until it settles", current.Status)
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the turn never settled to finished")
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+		})
+	}
+}
+
+// Pi and Oh My Pi rest on finished, before their first turn as well as after.
+func TestLaunchRestingOnFinishedWaitsForItsPrompt(t *testing.T) {
+	m := buildModel(t)
+	tool := m.cfg.Tools["ready-tool"]
+	tool.DefaultStatus = status.Finished
+	tool.ActivityCutoff = `(?ms)\A.*^❯`
+	m.cfg.Tools["ready-tool"] = tool
+	engine, err := status.NewEngine(m.cfg)
+	testenv.Must(t, err)
+	m.poller.engine = engine
+	prompted := store.Session{Tool: "ready-tool", LaunchPrompt: "fix the bug"}
+	resumed := store.Session{Tool: "ready-tool", LastPrompt: "say where we left off"}
+	queued := store.Session{Tool: "ready-tool", PendingInputs: []string{"fix the bug"}}
+	for _, test := range []struct {
+		name, pane, want string
+		sess             store.Session
+	}{
+		{"splash", "Welcome\n❯ ", status.Starting, prompted},
+		{"prompt taken", "fix the bug\ndone\n❯ ", status.Working, prompted},
+		{"resumed reply", "fix the bug\ndone\n❯ ", status.Starting, resumed},
+		{"prompt still queued", "fix the bug\ndone\n❯ ", status.Starting, queued},
+	} {
+		if got := m.poller.holdLaunch(test.sess, test.pane, "", status.Finished, false); got != test.want {
+			t.Errorf("%s: status = %q, want %q", test.name, got, test.want)
+		}
+	}
+}
+
+// Cursor marks neither its prompts nor its replies.
+func TestLaunchOnAToolWithoutMarkersGoesByItsPrompt(t *testing.T) {
+	m := buildModel(t)
+	sess := store.Session{Tool: "ready-tool", LaunchPrompt: "fix the bug"}
+	for pane, want := range map[string]string{
+		"Welcome\n❯ ":                    status.Starting,
+		"Welcome\n❯ fix the bug":         status.Starting,
+		"Welcome\nfix the bug\ndone\n❯ ": status.Working,
+	} {
+		if got := m.poller.holdLaunch(sess, pane, "", status.Idle, false); got != want {
+			t.Errorf("pane %q: status = %q, want %q", pane, got, want)
+		}
+	}
+	sess.LaunchPrompt, sess.LastPrompt = "", "say where we left off"
+	if got := m.poller.holdLaunch(sess, "fix the bug\ndone\n❯ ", "", status.Idle, false); got != status.Starting {
+		t.Errorf("resumed reply: status = %q, want starting", got)
+	}
+	if got := m.poller.holdLaunch(sess, "long reply\n❯ ", "say where we left off", status.Idle, false); got != status.Working {
+		t.Errorf("prompt scrolled away: status = %q, want working", got)
+	}
+	if got := m.poller.holdLaunch(sess, "say where we left off\ndone\n❯ ", "", status.Idle, true); got != status.Starting {
+		t.Errorf("same prompt typed again: status = %q, want starting", got)
+	}
+}
+
+func TestResumedReplyIsNotTheTypedPromptsTurn(t *testing.T) {
+	m, sess := launchShowing(t, `^\* `, `> fix the bug\n* done\n❯ `)
+	sess.PendingInputs, sess.LaunchPrompt = []string{"say where we left off"}, ""
+	testenv.Must(t, m.store.Delete(sess.ID))
+	testenv.Must(t, m.store.CreateSession(sess))
+	m.applyCmd(t, m.refreshCmd())
+	current, err := m.store.Get(sess.ID)
+	testenv.Must(t, err)
+	if current.Status != status.Starting {
+		t.Fatalf("status = %q on the resumed conversation's reply, want starting", current.Status)
+	}
+}
+
+func TestTypedLaunchPromptGoesFromStartingToWorking(t *testing.T) {
+	m := buildModel(t)
+	testenv.Must(t, m.spawnSession("send-tool", "send-tool-abcd", t.TempDir(), "", "fix the bug", false, false))
+	sess := m.sessionRows()[0]
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		m.applyCmd(t, m.refreshCmd())
+		current, err := m.store.Get(sess.ID)
+		testenv.Must(t, err)
+		if current.Status == status.Working {
+			break
+		}
+		if current.Status != status.Starting {
+			t.Fatalf("status = %q before the turn began, want starting", current.Status)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the typed prompt never read as working")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if pending := sessionPendingInputs(t, m, sess.ID); len(pending) != 0 {
+		t.Fatalf("working with the prompt still untyped: %q", pending)
+	}
+}
+
 // A prompt that never reaches the pane, because it scrolled out or the agent
 // never drew it, must not hold pending input past the grace.
 func TestLaunchPromptTakenGivesUpAfterTheGrace(t *testing.T) {

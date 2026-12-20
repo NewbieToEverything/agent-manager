@@ -157,6 +157,24 @@ func TestFullTurnText(t *testing.T) {
 	}
 }
 
+func TestAwaitsReply(t *testing.T) {
+	engine := defaultEngine(t)
+	for _, test := range []struct {
+		name, tool, pane string
+		want             bool
+	}{
+		{"splash above an unanswered prompt", "muse", "Muse Code\n❯ fix the bug\n❯ ", true},
+		{"earlier reply above an unanswered prompt", "muse", "❯ hi\n◆ hello\n❯ fix the bug\n❯ ", true},
+		{"answered prompt", "muse", "❯ fix the bug\n◆ done\n❯ ", false},
+		{"reply before its turn summary", "claude", "❯ fix the bug\n⏺ done\n❯ ", true},
+		{"tool without a message marker", "cursor", "fix the bug\n→ ", false},
+	} {
+		if got := engine.AwaitsReply(test.tool, test.pane); got != test.want {
+			t.Errorf("%s: AwaitsReply = %v, want %v", test.name, got, test.want)
+		}
+	}
+}
+
 // A pane holding two exchanges yields only the newest one's prose.
 func TestFullTurnTextStopsAtPreviousTurn(t *testing.T) {
 	engine := defaultEngine(t)
