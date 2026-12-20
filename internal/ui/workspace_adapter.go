@@ -340,10 +340,12 @@ func (m *Model) routeRefreshMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		}
 		m.startup.Booting = false
 		m.ageError()
-		if msg.followWarning != "" {
+		switch {
+		case msg.followWarning != "" && msg.deliveryErr != nil:
+			m.reportErr(msg.deliveryErr.Error() + "; " + msg.followWarning)
+		case msg.followWarning != "":
 			m.reportWarn(msg.followWarning)
-		}
-		if msg.deliveryErr != nil {
+		case msg.deliveryErr != nil:
 			m.reportErr(msg.deliveryErr.Error())
 		}
 		var focusExit tea.Cmd

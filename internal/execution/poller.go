@@ -234,6 +234,8 @@ func (p *Runner) run(ctx context.Context, step func() Result) <-chan Result {
 				case unread := <-results:
 					if unread.Err != nil {
 						result = unread
+					} else if unread.Snapshot.DeliveryErr != nil {
+						result.Snapshot.DeliveryErr = errors.Join(unread.Snapshot.DeliveryErr, result.Snapshot.DeliveryErr)
 					}
 				default:
 				}
@@ -523,11 +525,13 @@ func (p *Runner) step(ctx context.Context) Result {
 					deliveryErrs = append(deliveryErrs, err)
 				}
 				if sent {
-					if prompt := launch.DeliveredPrompt(sess.PendingInputs[0]); prompt != "" {
-						if err := ignoreDeletedSession(p.store.SetLastPrompt(sess.ID, prompt)); err != nil {
-							return Result{Err: err}
+					if err == nil {
+						if prompt := launch.DeliveredPrompt(sess.PendingInputs[0]); prompt != "" {
+							if err := ignoreDeletedSession(p.store.SetLastPrompt(sess.ID, prompt)); err != nil {
+								return Result{Err: err}
+							}
+							sessions[i].LastPrompt = prompt
 						}
-						sessions[i].LastPrompt = prompt
 					}
 					sessions[i].PendingInputs = sessions[i].PendingInputs[1:]
 				}
@@ -546,6 +550,7 @@ func (p *Runner) step(ctx context.Context) Result {
 					// Typing it in starts a turn only the next capture can show.
 					if delivered {
 						newStatus = status.Working
+						observed = false
 					}
 				}
 				// Any real transition re-arms the finished alert.

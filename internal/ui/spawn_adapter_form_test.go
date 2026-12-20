@@ -833,6 +833,9 @@ func TestSendModeReconcilesAmbiguousDeliveryWithoutResending(t *testing.T) {
 	if !ok || gotRefresh.deliveryErr == nil || !strings.Contains(gotRefresh.deliveryErr.Error(), "ambiguous pending input") {
 		t.Fatalf("refresh result = %#v, want refreshMsg with ambiguous-delivery error", msg)
 	}
+	if len(gotRefresh.sessions) != 1 || gotRefresh.sessions[0].LastPrompt != "" {
+		t.Fatalf("retired ambiguous input wrote LastPrompt: %+v", gotRefresh.sessions)
+	}
 	if inputs := sessionPendingInputs(t, m, sess.ID); len(inputs) != 0 {
 		t.Fatalf("ambiguous input was not reconciled: %q", inputs)
 	}

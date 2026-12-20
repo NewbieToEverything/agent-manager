@@ -73,3 +73,15 @@ func TestPollMessageAndRefreshPreserveSnapshotWithDeliveryErr(t *testing.T) {
 		t.Fatalf("errBar.text = %q, want delivery error text", m.errBar.text)
 	}
 }
+
+func TestRefreshCombinesFollowWarningAndDeliveryErr(t *testing.T) {
+	m := buildModel(t)
+	m.routeRefreshMsg(refreshMsg{
+		listedAt:      time.Unix(10, 0),
+		followWarning: "follow failed for alpha",
+		deliveryErr:   errors.New("dropped an unconfirmed message to bravo"),
+	})
+	if !strings.Contains(m.errBar.text, "dropped an unconfirmed message to bravo") || !strings.Contains(m.errBar.text, "follow failed for alpha") {
+		t.Fatalf("errBar.text = %q, want both delivery error and follow warning", m.errBar.text)
+	}
+}
