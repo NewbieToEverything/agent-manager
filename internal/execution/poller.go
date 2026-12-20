@@ -523,19 +523,23 @@ func (p *Runner) step(ctx context.Context) Result {
 				sent, err := p.maybeSendPendingInputWhenReady(sess, pane, newStatus, agentAlive)
 				if err != nil {
 					deliveryErrs = append(deliveryErrs, err)
+					observed = false
 				}
 				if sent {
 					if err == nil {
 						if prompt := launch.DeliveredPrompt(sess.PendingInputs[0]); prompt != "" {
 							if err := ignoreDeletedSession(p.store.SetLastPrompt(sess.ID, prompt)); err != nil {
-								return Result{Err: err}
+								deliveryErrs = append(deliveryErrs, err)
+							} else {
+								sessions[i].LastPrompt = prompt
 							}
-							sessions[i].LastPrompt = prompt
 						}
 					}
 					sessions[i].PendingInputs = sessions[i].PendingInputs[1:]
 				}
-				observed = !sent
+				if err == nil {
+					observed = !sent
+				}
 				// Launch inputs open the conversation, so they go first; a
 				// message from another agent waits its turn behind them.
 				// A launch input sent this tick leaves pane and derived
@@ -546,6 +550,7 @@ func (p *Runner) step(ctx context.Context) Result {
 					delivered, err = p.maybeDeliverInbox(sess, pane, derived, agentAlive)
 					if err != nil {
 						deliveryErrs = append(deliveryErrs, err)
+						observed = false
 					}
 					// Typing it in starts a turn only the next capture can show.
 					if delivered {

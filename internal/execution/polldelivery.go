@@ -87,7 +87,7 @@ func (p *Runner) maybeSendPendingInput(sess store.Session, pane string, agentAli
 	}
 	consumed, err := p.store.ConsumeClaimedPendingInput(sess.ID, input)
 	if err != nil {
-		return true, fmt.Errorf("record pending input delivery for %s: %w", sess.Name, err)
+		return false, fmt.Errorf("record pending input delivery for %s: %w", sess.Name, err)
 	}
 	return consumed, nil
 }
@@ -224,7 +224,7 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 		}
 	}
 	if err := ignoreDeletedSession(p.store.SetLastPrompt(sess.ID, msg.Body)); err != nil {
-		return true, err
+		return false, err
 	}
 	return true, p.store.MarkDelivered(msg.ID, time.Now())
 }
