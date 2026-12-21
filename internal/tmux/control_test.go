@@ -877,7 +877,10 @@ case "$*" in
 	echo leaving >> CALLS
 	released leave
 	echo left >> CALLS ;;
-*) [ "$3" = -f ] && shift 2; echo "$3" >> CALLS ;;
+*) shift 2
+   [ "$1" = -u ] && shift
+   [ "$1" = -f ] && shift 2
+   echo "$1" >> CALLS ;;
 esac
 `)
 	stub := filepath.Join(dir, "tmux")

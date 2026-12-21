@@ -131,7 +131,7 @@ func TestPendingRenameLabelsThePaneWithTheGroupAsStoredNow(t *testing.T) {
 	if err := m.poller.applyPendingRename(&sess); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
-	out, err := exec.Command(tmux.Binary, "-L", m.tmux.SocketName(), "show-options", "-v", "-t", "am_"+sess.ID, "status-left").CombinedOutput()
+	out, err := exec.Command(tmux.Binary, tmux.SocketArgs(m.tmux.SocketName(), "show-options", "-v", "-t", "am_"+sess.ID, "status-left")...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("status-left: %v: %s", err, out)
 	}
