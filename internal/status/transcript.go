@@ -146,6 +146,9 @@ func (tr toolRules) contentRows(body []string, trimPrompt bool) []string {
 			// A turn_end closes the turn, so a notice printed below it
 			// belongs to no reply.
 			if tr.turnEnd != nil && tr.turnEnd.MatchString(line) {
+				if tr.turnEndHeadsReply(body, i) {
+					continue
+				}
 				break
 			}
 			continue
@@ -203,7 +206,9 @@ func (tr toolRules) echoEnd(lines []string, i int) int {
 // keeps none, or a prompt the capture cut off or a status rule
 // claimed. A running turn has drawn no summary of its own yet, so the
 // last one is that boundary; once it ends, the last summary is its own
-// and the one above it opens the turn. -1 when neither is in frame.
+// and the one above it opens the turn. A summary header that introduces
+// a reply is part of that turn, not a boundary. -1 when neither is in
+// frame.
 func (tr toolRules) previousTurnEndIndex(lines []string) int {
 	if tr.turnEnd == nil {
 		return -1
@@ -213,6 +218,9 @@ func (tr toolRules) previousTurnEndIndex(lines []string) int {
 	for i, raw := range lines {
 		line := strings.TrimRight(raw, " \t")
 		if tr.turnEnd.MatchString(line) {
+			if tr.turnEndHeadsReply(lines, i) {
+				continue
+			}
 			previous, last, contentBelow = last, i, false
 			continue
 		}
