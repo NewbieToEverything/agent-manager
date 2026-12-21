@@ -342,3 +342,31 @@ func claudeFrame(t *testing.T, name string) string {
 	testenv.Must(t, err)
 	return string(raw)
 }
+
+// Compaction fires no turn hook, and a draft in the composer hides the
+// "esc to interrupt" footer, which leaves the spinner row as the only sign
+// of work. Unread, its ticking timer flapped the session and re-notified.
+func TestCompactionWithADraftStaysWorking(t *testing.T) {
+	m := buildModel(t)
+	defaultEngine(t, m)
+	m.poller.statusSources["claude"] = hooks.StatusSourceClaude
+	sess := store.Session{ID: "hooked-compacting", Tool: "claude", Status: status.Finished}
+	writeHookStatus(t, m, sess.ID, status.Finished)
+
+	// real captures, Claude Code 2.1.353
+	for _, spinner := range []string{
+		"✳ Running PreCompact hooks… (running PreCompact hook · 0s)",
+		"✽ Compacting conversation… (0s)",
+		"✽ Compacting conversation… (23s · ↓ 1.6k tokens)",
+	} {
+		pane := "❯ Get ready to compact.\n⏺ Ready.\n\n✻ Crunched for 2s · done 6:50 PM\n\n❯ /compact\n\n" + spinner +
+			"\n  ⎿  Tip: Use /voice for push-to-talk dictation\n\n────\n❯ fix the gaps\n────\n  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+		if got := deriveStatus(t, m, sess, pane, true); got != status.Working {
+			t.Errorf("%s = %q, want working", spinner, got)
+		}
+	}
+	done := "∷ Conversation compacted (ctrl+o to see the summary)\n\n❯ /compact\n  ⎿  Compacted (ctrl+o to see full summary)\n\n────\n❯ fix the gaps\n────"
+	if got := deriveStatus(t, m, sess, done, true); got != status.Finished {
+		t.Errorf("compacted = %q, want finished", got)
+	}
+}
