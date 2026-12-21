@@ -625,6 +625,8 @@ func (m *Model) applyRailEffect(result uirailpersist.Result, request uirailpersi
 		case uirail.SwapGroup:
 			m.materializeGroupsLocal(mutation.GroupSiblings)
 			m.swapGroupInventory(mutation.Path, mutation.TargetPath)
+		case uirail.SwapConnection:
+			m.ssh.AdoptOrder(result.Connections)
 		case uirail.MoveGroup:
 			m.renameGroupLocally(mutation.Path, result.NewPath, request.Dir, request.Worktree, request.Base, request.Env)
 		}
@@ -645,10 +647,30 @@ func (m *Model) applyRailEffect(result uirailpersist.Result, request uirailpersi
 		}
 		m.effects.Main.Pending = pending
 	}
-	follow := m.rail.ApplyMutation(mutation, err)
+	var follow uirail.Decision
+	if err == nil && mutation.Kind == uirail.SwapConnection {
+		follow = m.rail.ApplyConnectionOrder(mutation, m.ssh.RailHosts())
+	} else {
+		follow = m.rail.ApplyMutation(mutation, err)
+	}
 	m.queueRail(follow.Mutations, chain, true)
 	follow.Mutations = nil
+	// The deferred undo joins the lift's chain as a follow-up before any
+	// dispatch below can quit, so a quit asked for meanwhile still waits
+	// for it instead of refusing it as new work.
+	var cancel uirail.Decision
+	settledCancel := false
+	if !m.railMutationPending() {
+		if cancel, settledCancel = m.rail.SettleCancel(); settledCancel {
+			m.queueRail(cancel.Mutations, chain, true)
+			cancel.Mutations = nil
+		}
+	}
 	_, cmd := m.applyRailDecision(follow)
+	if settledCancel {
+		_, settled := m.applyRailDecision(cancel)
+		cmd = tea.Batch(cmd, settled)
+	}
 	if result.Warning != nil {
 		m.reportErr(result.Warning.Error())
 	}
