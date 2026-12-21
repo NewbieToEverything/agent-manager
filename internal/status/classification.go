@@ -248,10 +248,17 @@ func composerRule(line string) bool {
 }
 
 // composerFramed reports whether the input row opening cutoffTail is closed
-// by a horizontal rule, the way Codex 0.179 frames its composer.
+// by a horizontal rule, the way Codex 0.179 frames its composer. A draft
+// wraps onto indented rows, with blank rows before the closing rule.
 func composerFramed(cutoffTail string) bool {
 	lines := strings.Split(cutoffTail, "\n")
-	return len(lines) > 1 && composerRule(lines[1])
+	for _, line := range lines[1:] {
+		if wrapsAbove(line) {
+			continue
+		}
+		return composerRule(line)
+	}
+	return false
 }
 
 // withoutComposerRule drops a bare horizontal rule between the content and

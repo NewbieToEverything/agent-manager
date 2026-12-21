@@ -70,6 +70,36 @@ func TestCodex0179ActiveTurnAboveComposerRuleIsWorking(t *testing.T) {
 	})
 }
 
+func TestCodex0179ActiveTurnWithMultiLineDraftIsWorking(t *testing.T) {
+	engine := defaultEngine(t)
+	rule := strings.Repeat("─", 80)
+	body := "› run the checks and report\n\n" +
+		"• Running make test\n" +
+		"  └ ok\n\n" +
+		"◦ Working (12s • esc to interrupt)"
+	cases := map[string]string{
+		"continuation directly above bottom rule": "› rename the flag and update the docs\n" +
+			"  then fix the example in the README\n",
+		"blank row above bottom rule": "› rename the flag and update the docs\n" +
+			"  then fix the example in the README\n\n",
+	}
+	for name, draft := range cases {
+		t.Run(name, func(t *testing.T) {
+			pane := body + "\n" +
+				rule + "\n" +
+				draft +
+				rule + "\n" +
+				"  GPT-6-Luna low · /workspace/demo"
+			if got, matched := engine.Match("codex", pane); got != Working || !matched {
+				t.Fatalf("Match = %q, %v; want %q, true", got, matched, Working)
+			}
+			if hold := engine.TypingHold("codex", pane); hold != Working {
+				t.Fatalf("TypingHold = %q; want %q", hold, Working)
+			}
+		})
+	}
+}
+
 func TestCodex0179FinishedTurnWithSummaryAndComposerRule(t *testing.T) {
 	engine := defaultEngine(t)
 	cases := map[string]struct {
