@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"syscall"
 	"testing"
@@ -341,10 +342,27 @@ func runFake(name string) error {
 			os.Exit(1)
 		}
 		return printFixture(os.Stdout, "opencode_models.txt")
-	case "hermes", "hermes-work":
+	case "hermes", "hermes-full", "hermes-work", "hermes-default-probe-fails":
 		parts := fixture("hermes_serve.json")
-		if name == "hermes-work" {
+		if name != "hermes" {
 			addWorkProfile(parts)
+		}
+		args := os.Args[1:]
+		defaultProbe := len(args) >= 2 && args[0] == "-p" && args[1] == "default"
+		probe := "active"
+		if defaultProbe {
+			probe = "default"
+			if !slices.Equal(args, []string{"-p", "default", "serve", "--skip-build", "--port", "0", "--isolated"}) {
+				return fmt.Errorf("unexpected default probe arguments: %v", args)
+			}
+		} else if name == "hermes-work" || name == "hermes-default-probe-fails" {
+			parts["profiles"] = json.RawMessage(`{"profiles":[{"name":"work","model":"claude-opus-5","provider":"anthropic"}]}`)
+			parts["options:default"], parts["options"] = parts["options"], parts["options:work"]
+		}
+		if dir := os.Getenv("CATALOG_HERMES_PROBES"); dir != "" {
+			if err := os.WriteFile(filepath.Join(dir, probe), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+				return err
+			}
 		}
 		token := os.Getenv("HERMES_DASHBOARD_SESSION_TOKEN")
 		announce := func(address string) string {
@@ -358,8 +376,16 @@ func runFake(name string) error {
 			}
 			switch r.URL.Path {
 			case "/api/profiles":
+				if defaultProbe && name == "hermes-default-probe-fails" {
+					http.Error(w, "profile list unavailable", http.StatusServiceUnavailable)
+					return
+				}
 				_, _ = w.Write(parts["profiles"])
 			case "/api/model/options":
+				if defaultProbe {
+					http.Error(w, "default probe is for profile enumeration only", http.StatusBadRequest)
+					return
+				}
 				if options, ok := parts["options:"+r.URL.Query().Get("profile")]; ok {
 					_, _ = w.Write(options)
 					return
