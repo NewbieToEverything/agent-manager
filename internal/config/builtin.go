@@ -57,6 +57,10 @@ trailing_note = "^※"
 # is what tells the two apart; on the free-text row vim mode leads it with
 # the editor mode ("-- INSERT -- · Enter to select")
 dialog_footer = "(?m)^(?:.* · )?Enter to select\\b"
+# the composer is a ❯ row at the left edge right under its top border; every
+# dialog, the transcript view and the startup screens draw something else
+# there, and so does shell mode (!), which would run a message as a command
+input_box = "(?m)^[─q]{4,}.*\\n❯"
 # a permission ask replaces the composer and indents its selected option
 # one column, so the prompt echo stays the newest cutoff and the question
 # sits below it; the trust dialog asks before any composer exists and

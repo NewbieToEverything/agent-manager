@@ -15,6 +15,8 @@ import (
 // question the agent left on screen: that trips no rule. Only those two rule
 // states hold, since a tool whose rules also classify resting frames (pi
 // marks a resumed session idle) would otherwise never take anything again.
+// A tool that names its input box also waits while that box is gone, which
+// is how a dialog its rules do not know yet shows.
 func (e *Engine) TypingHold(tool, pane string) string {
 	state, matched := e.RuleMatch(tool, pane)
 	// A dialog may replace the input line entirely. Its specific waiting
@@ -24,6 +26,9 @@ func (e *Engine) TypingHold(tool, pane string) string {
 	}
 	if _, ready := e.ActivityRegion(tool, pane); !ready {
 		return Working
+	}
+	if e.InputHidden(tool, pane) {
+		return Waiting
 	}
 	if !matched {
 		if e.tools[tool].footerBusy(pane) {

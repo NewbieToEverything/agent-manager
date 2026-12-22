@@ -79,6 +79,14 @@ func (e *Engine) InputPrefix(tool, row string) (string, bool) {
 	return row[:loc[1]], true
 }
 
+// InputHidden reports a pane without the input box its tool declares, so
+// something else, a dialog or a view, has the keyboard. A tool that
+// declares none never reports one.
+func (e *Engine) InputHidden(tool, pane string) bool {
+	box := e.tools[tool].inputBox
+	return box != nil && !box.MatchString(pane)
+}
+
 // MatchesActivityCutoff reports whether a single row opens with the tool's
 // activity cutoff, i.e. is one of the rows that bound its input box. The
 // arrow-step head check skips such rows when reading context above the

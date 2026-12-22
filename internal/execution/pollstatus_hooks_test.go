@@ -222,6 +222,47 @@ func TestHookWaitingHoldsOverRedrawnClaudeDialogs(t *testing.T) {
 	}
 }
 
+// A redesign can draw a dialog no rule knows. It still replaces the input
+// box, so a waiting hook holds and nothing is typed into it. Shell mode
+// keeps the box but runs whatever it is handed, so it holds typing too,
+// empty or not.
+func TestHookWaitingHoldsWhileTheInputBoxIsGone(t *testing.T) {
+	m := buildModel(t)
+	defaultEngine(t, m)
+	m.poller.statusSources["claude"] = hooks.StatusSourceClaude
+	sess := store.Session{ID: "hooked-unknown", Tool: "claude", Status: status.Waiting}
+	writeHookStatus(t, m, sess.ID, status.Waiting)
+
+	// real captures, Claude Code 2.1.347
+	turn := "❯ Check the shell.\n● Run ! echo hi.\n! echo hi\n  ⎿  hi\n● The shell check ran and printed hi.\n✻ Worked for 2s · done 22:09\n"
+	for name, pane := range map[string]string{
+		"model picker": turn + "▔▔▔▔\n  Select model\n  Your pick is the default for new sessions.\n" +
+			"    1.  Default (recommended)  Opus 5.5\n  ❯ 5.  Haiku 5.5 ✔            Fastest for quick answers\n" +
+			"  ◐ Medium effort (default) ←/→ to adjust\n  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel",
+		"transcript view": turn + "────\n  Showing detailed transcript · ctrl+o to toggle · ? for shortcuts      verbose",
+	} {
+		if got := deriveStatus(t, m, sess, pane, true); got != status.Waiting {
+			t.Errorf("%s = %q, want waiting", name, got)
+		}
+		if got := m.poller.engine.TypingHold("claude", pane); got != status.Waiting {
+			t.Errorf("%s holds typing as %q, want waiting", name, got)
+		}
+	}
+	for name, row := range map[string]string{"empty": `! Try "refactor <filepath>"`, "drafted": "! git p"} {
+		pane := turn + "────\n" + row + "\n────\n  -- INSERT -- ! for shell mode"
+		if got := m.poller.engine.TypingHold("claude", pane); got == "" {
+			t.Errorf("%s shell mode composer takes typing", name)
+		}
+	}
+	composer := turn + "────\n❯ \n────\n  -- INSERT -- ⏸ manual mode on"
+	if got := deriveStatus(t, m, sess, composer, true); got != status.Idle {
+		t.Errorf("composer back = %q, want idle", got)
+	}
+	if got := m.poller.engine.TypingHold("claude", composer); got != "" {
+		t.Errorf("composer back holds typing as %q", got)
+	}
+}
+
 // A reply quoting a dialog sits at the dialog's own indent, but under its
 // bullet rather than the dialog's top border, so the turn still runs.
 func TestQuotedDialogIsNoDialog(t *testing.T) {

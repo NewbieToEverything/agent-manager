@@ -73,7 +73,7 @@ func TestWriteSettingsWritesValidHookJSON(t *testing.T) {
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		t.Fatalf("settings is not valid JSON: %v", err)
 	}
-	events := []string{"UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "Stop", "StopFailure", "SessionStart", "SessionEnd"}
+	events := []string{"UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Notification", "Stop", "StopFailure", "SessionStart", "SessionEnd"}
 	if len(parsed.Hooks) != len(events) {
 		t.Fatalf("hooks has %d events, want %d: %v", len(parsed.Hooks), len(events), parsed.Hooks)
 	}
@@ -813,4 +813,67 @@ func TestStopFailureWritesErroredForEveryErrorType(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A background agent keeps using tools while a dialog waits on the user, and
+// the Notification that follows its own prompt does not name it. Its tool
+// hooks leave a waiting alone unless that agent's own prompt raised it.
+func TestBackgroundAgentToolUseLeavesAnotherDialogWaiting(t *testing.T) {
+	manager := NewManager(t.TempDir())
+	path, err := manager.WriteSettings("agent123", "0", "")
+	if err != nil {
+		t.Fatalf("WriteSettings: %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read settings: %v", err)
+	}
+	var parsed settingsFile
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("settings is not valid JSON: %v", err)
+	}
+	fire := func(event, agent string) {
+		t.Helper()
+		// the order Claude Code 2.1.353 writes, one line; a tool's own input
+		// may hold or quote a field of the same name
+		input := `{"session_id":"s",`
+		if agent != "" {
+			input += `"agent_id":"` + agent + `","agent_type":"general-purpose",`
+		}
+		input += `"hook_event_name":"` + event + `","tool_name":"mcp__crm__update","tool_input":{"agent_id":"record-7","note":"{\"agent_id\":\"x\"}"}}`
+		command := parsed.Hooks[event][0].Hooks[0].Command
+		cmd := exec.Command("sh", "-c", command)
+		if runtime.GOOS == "windows" {
+			args := strings.Fields(command)
+			cmd = exec.Command(args[0], args[1:]...)
+		}
+		cmd.Env = append(os.Environ(), EnvStatusFile+"="+manager.StatusFile("agent123"))
+		cmd.Stdin = strings.NewReader(input)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("run %s hook: %v: %s", event, err, out)
+		}
+	}
+	expect := func(step, want string) {
+		t.Helper()
+		if got, ok := manager.Read("agent123"); !ok || got.State != want {
+			t.Fatalf("%s: status = %q, %v, want %s", step, got.State, ok, want)
+		}
+	}
+	fire("PermissionRequest", "")
+	fire("PreToolUse", "a1")
+	expect("an agent's tool use behind the main agent's question", status.Waiting)
+	fire("PostToolUse", "")
+	expect("the main agent's tool use once it was answered", status.Working)
+
+	fire("PermissionRequest", "a1")
+	fire("Notification", "")
+	fire("PostToolUse", "a2")
+	expect("another agent's tool use behind a1's prompt", status.Waiting)
+	fire("PostToolUse", "a1")
+	expect("a1's tool use once its prompt was answered", status.Working)
+
+	fire("Notification", "")
+	expect("a notice with no hook before it", status.Waiting)
+	fire("PostToolUse", "")
+	expect("the main agent's tool use after that notice", status.Working)
 }

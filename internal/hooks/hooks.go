@@ -82,18 +82,22 @@ type settingsFile struct {
 const blockingNotifications = "permission_prompt|elicitation_dialog"
 
 func settingsContent(sessionID, launch, statusFile, trackCommand string) ([]byte, error) {
-	report := func(matcher, state string) []hookMatcher {
-		return []hookMatcher{{Matcher: matcher, Hooks: []hookCommand{{Type: "command", Command: statusCommand(state)}}}}
+	hook := func(matcher, command string) []hookMatcher {
+		return []hookMatcher{{Matcher: matcher, Hooks: []hookCommand{{Type: "command", Command: command}}}}
 	}
+	report := func(matcher, state string) []hookMatcher { return hook(matcher, statusCommand(state)) }
 	content := settingsFile{
 		// /background and the agent view rerun the conversation in Claude Code's daemon, under another session's environment.
 		Env: map[string]string{EnvSessionID: sessionID, EnvLaunch: launch, EnvStatusFile: statusFile},
 		Hooks: map[string][]hookMatcher{
 			"UserPromptSubmit": report("", Submitted),
-			"PreToolUse":       report("*", status.Working),
-			"PostToolUse":      report("*", status.Working),
-			"Notification":     report(blockingNotifications, status.Waiting),
-			"Stop":             report("", status.Finished),
+			// a background agent's tool use runs behind a dialog it did not open
+			"PreToolUse":  hook("*", toolCommand()),
+			"PostToolUse": hook("*", toolCommand()),
+			// fires as a question, permission or plan prompt opens; Notification only seconds later, and without the agent
+			"PermissionRequest": hook("*", askCommand()),
+			"Notification":      hook(blockingNotifications, noticeCommand()),
+			"Stop":              report("", status.Finished),
 			// every error type ends the turn without Stop: a usage limit, a signed-out or unpaid account, a failed request
 			"StopFailure": report("", status.Errored),
 			// compact fires SessionStart in the middle of an active turn
@@ -230,7 +234,8 @@ func (m *Manager) Read(id string) (Report, bool) {
 	if err != nil {
 		return Report{}, false
 	}
-	state := strings.TrimSpace(string(raw))
+	// a background agent's waiting carries its id after the state
+	state, _, _ := strings.Cut(strings.TrimSpace(string(raw)), " ")
 	switch state {
 	case Submitted, status.Working, status.Waiting, status.Finished, status.Idle, status.Errored:
 		return Report{State: state, At: info.ModTime()}, true
