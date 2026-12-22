@@ -323,6 +323,19 @@ func TestCaptureUnknownStore(t *testing.T) {
 	}
 }
 
+func TestOpenReadOnlyPreservesLiteralPath(t *testing.T) {
+	path := writeHermesStoreAt(t, filepath.Join(t.TempDir(), "sessions %20 #1.db"))
+	db, err := openReadOnly(path)
+	testenv.Must(t, err)
+	defer db.Close()
+
+	var count int
+	testenv.Must(t, db.QueryRow("SELECT count(*) FROM sessions").Scan(&count))
+	if _, err := db.Exec("DELETE FROM sessions"); err == nil || !strings.Contains(err.Error(), "readonly") {
+		t.Fatalf("DELETE: got %v, want a read-only database error", err)
+	}
+}
+
 func TestCaptureHermesPicksSessionAfterLaunchInCwd(t *testing.T) {
 	launch := time.Now()
 	path := writeHermesStore(t,

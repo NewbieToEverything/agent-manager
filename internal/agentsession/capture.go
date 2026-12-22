@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +22,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/YoanWai/agent-manager/internal/sqliteuri"
 	"github.com/charmbracelet/x/ansi"
 	_ "modernc.org/sqlite"
 )
@@ -321,17 +321,7 @@ func openReadOnly(path string) (*sql.DB, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, err
 	}
-	// A Windows path (C:/...) needs a leading slash, or SQLite reads the drive
-	// as the URI authority (file://C:/...) and refuses to open it.
-	dbPath := filepath.ToSlash(path)
-	if filepath.VolumeName(path) != "" && !strings.HasPrefix(dbPath, "/") {
-		dbPath = "/" + dbPath
-	}
-	dsn := url.URL{Scheme: "file", Path: dbPath}
-	query := dsn.Query()
-	query.Set("mode", "ro")
-	dsn.RawQuery = query.Encode()
-	db, err := sql.Open("sqlite", dsn.String())
+	db, err := sql.Open("sqlite", sqliteuri.ReadOnly(path))
 	if err != nil {
 		return nil, err
 	}
