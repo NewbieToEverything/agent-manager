@@ -286,7 +286,11 @@ func (p *Runner) run(ctx context.Context, step func() Result) <-chan Result {
 					if unread.Err != nil {
 						result = unread
 					} else if unread.Snapshot.DeliveryErr != nil {
-						result.Snapshot.DeliveryErr = errors.Join(unread.Snapshot.DeliveryErr, result.Snapshot.DeliveryErr)
+						if result.Snapshot.DeliveryErr == nil {
+							result.Snapshot.DeliveryErr = unread.Snapshot.DeliveryErr
+						} else {
+							result.Snapshot.DeliveryErr = errors.Join(unread.Snapshot.DeliveryErr, result.Snapshot.DeliveryErr)
+						}
 					}
 				default:
 				}
@@ -567,10 +571,12 @@ func (p *Runner) step(ctx context.Context) Result {
 				if launching && !paneBooted(pane) {
 					newStatus = status.Starting
 				}
+				deliveryFailed := false
 				sent, err := p.maybeSendPendingInputWhenReady(sess, pane, newStatus, agentAlive)
 				if err != nil {
 					deliveryErrs = append(deliveryErrs, err)
 					observed = false
+					deliveryFailed = true
 				}
 				if sent {
 					if err == nil {
@@ -601,6 +607,7 @@ func (p *Runner) step(ctx context.Context) Result {
 					if err != nil {
 						deliveryErrs = append(deliveryErrs, err)
 						observed = false
+						deliveryFailed = true
 					}
 					// Typing it in starts a turn only the next capture can show.
 					if delivered {
@@ -618,7 +625,7 @@ func (p *Runner) step(ctx context.Context) Result {
 				if sess.ID == selectedID {
 					preview = pane
 				}
-				if sent || delivered {
+				if sent || delivered || deliveryFailed {
 					readAhead, histories = false, nil
 				}
 			}

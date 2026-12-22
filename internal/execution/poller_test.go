@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2447,5 +2448,94 @@ func TestEmptyReflowStillExecutesGroupWork(t *testing.T) {
 	testenv.Must(t, runner.ReflowSessions(nil, func() { ran = true }))
 	if !ran {
 		t.Fatal("empty group work was skipped")
+	}
+}
+
+func TestBlockedSubscriberDoesNotNestQuietDeliveryErr(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	runner := New(Dependencies{}, Options{Interval: time.Hour})
+	started := make(chan struct{})
+	steps := make(chan Result)
+	results := runner.run(ctx, func() Result {
+		select {
+		case started <- struct{}{}:
+		case <-ctx.Done():
+			return Result{}
+		}
+		select {
+		case result := <-steps:
+			return result
+		case <-ctx.Done():
+			return Result{}
+		}
+	})
+	defer func() {
+		cancel()
+		for range results {
+		}
+	}()
+	orig := errors.New("delivery failed once")
+	for _, result := range []Result{
+		{Snapshot: Snapshot{Agents: AgentStats{Count: 1}, DeliveryErr: orig}},
+		{Snapshot: Snapshot{Agents: AgentStats{Count: 2}}},
+		{Snapshot: Snapshot{Agents: AgentStats{Count: 3}}},
+		{Snapshot: Snapshot{Agents: AgentStats{Count: 4}}},
+	} {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("runtime stopped stepping")
+		}
+		steps <- result
+		runner.RequestRefresh()
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("runtime stopped stepping")
+	}
+	result := <-results
+	if result.Snapshot.Agents.Count != 4 {
+		t.Fatalf("snapshot count = %d, want newest snapshot (4)", result.Snapshot.Agents.Count)
+	}
+	if result.Snapshot.DeliveryErr != orig {
+		t.Fatalf("DeliveryErr = %#v, want original unwrapped error %#v", result.Snapshot.DeliveryErr, orig)
+	}
+}
+
+func TestDeliveryFailureContinuesWithoutStaleReadAhead(t *testing.T) {
+	m := buildModel(t)
+	if err := m.spawnSession("collapsing-tool", "bravo", t.TempDir(), "", "", false, false); err != nil {
+		t.Fatalf("spawn bravo: %v", err)
+	}
+	bravo, err := m.store.Get(m.sessionRows()[0].ID)
+	testenv.Must(t, err)
+	settledPane(t, m, bravo.ID, "❯")
+	for _, pending := range bravo.PendingInputs {
+		_, err = m.store.ClaimPendingInput(bravo.ID, pending)
+		testenv.Must(t, err)
+		_, err = m.store.ConsumeClaimedPendingInput(bravo.ID, pending)
+		testenv.Must(t, err)
+	}
+	msgID := queueMessage(t, m, bravo.ID, "stale task")
+	claimed, err := m.store.ClaimMessage(msgID, time.Now().Add(-inboxClaimGrace-time.Second))
+	testenv.Must(t, err)
+	if !claimed {
+		t.Fatal("failed to claim test message")
+	}
+	testenv.Must(t, m.store.CreateSession(store.Session{
+		ID: "sess-after", Name: "charlie", Tool: "claude", Cwd: t.TempDir(), Status: status.Idle, TmuxSocket: m.tmux.SocketPath(),
+	}))
+	result := m.poller.Step()
+	if result.Err != nil {
+		t.Fatalf("Step returned fatal err: %v", result.Err)
+	}
+	if result.Snapshot.DeliveryErr == nil || !strings.Contains(result.Snapshot.DeliveryErr.Error(), "dropped an unconfirmed message") {
+		t.Fatalf("DeliveryErr = %v, want dropped unconfirmed message error", result.Snapshot.DeliveryErr)
+	}
+	after, err := m.store.Get("sess-after")
+	testenv.Must(t, err)
+	if after.Status != status.Dead {
+		t.Fatalf("charlie status = %q, want dead", after.Status)
 	}
 }
