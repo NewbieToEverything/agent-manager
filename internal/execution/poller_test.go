@@ -2523,9 +2523,20 @@ func TestDeliveryFailureContinuesWithoutStaleReadAhead(t *testing.T) {
 	if !claimed {
 		t.Fatal("failed to claim test message")
 	}
-	testenv.Must(t, m.store.CreateSession(store.Session{
-		ID: "sess-after", Name: "charlie", Tool: "claude", Cwd: t.TempDir(), Status: status.Idle, TmuxSocket: m.tmux.SocketPath(),
-	}))
+	if err := m.spawnSession("collapsing-tool", "charlie", t.TempDir(), "", "", false, false); err != nil {
+		t.Fatalf("spawn charlie: %v", err)
+	}
+	var charlie store.Session
+	for _, s := range m.sessionRows() {
+		if s.ID != bravo.ID {
+			charlie = s
+			break
+		}
+	}
+	if charlie.ID == "" {
+		t.Fatal("charlie session not found")
+	}
+	settledPane(t, m, charlie.ID, "❯")
 	result := m.poller.Step()
 	if result.Err != nil {
 		t.Fatalf("Step returned fatal err: %v", result.Err)
@@ -2533,9 +2544,12 @@ func TestDeliveryFailureContinuesWithoutStaleReadAhead(t *testing.T) {
 	if result.Snapshot.DeliveryErr == nil || !strings.Contains(result.Snapshot.DeliveryErr.Error(), "dropped an unconfirmed message") {
 		t.Fatalf("DeliveryErr = %v, want dropped unconfirmed message error", result.Snapshot.DeliveryErr)
 	}
-	after, err := m.store.Get("sess-after")
+	after, err := m.store.Get(charlie.ID)
 	testenv.Must(t, err)
-	if after.Status != status.Dead {
-		t.Fatalf("charlie status = %q, want dead", after.Status)
+	if after.Status != status.Idle {
+		t.Fatalf("charlie status = %q, want idle from fresh live pane capture", after.Status)
+	}
+	if _, ok := result.Snapshot.PaneLines[charlie.ID]; !ok {
+		t.Fatalf("snapshot missing live capture line for charlie (%s)", charlie.ID)
 	}
 }
