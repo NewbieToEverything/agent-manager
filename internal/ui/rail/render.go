@@ -460,6 +460,12 @@ func (r renderer) renderSession(row treeRow, selected bool, width int, pad, guid
 	}
 	lead := pad + guides + r.sessionGlyph(session) + " "
 	handle := r.rowHandle(row, selected)
+	// Archived rows are all drawn as dead, so dimming them would grey the whole view.
+	if session.Status == "dead" && session.Pending == "" && !session.Archived && !selected {
+		dim := r.ctx.Theme.Subtle
+		r.ctx.Theme.Accent, r.ctx.Theme.Dim, r.palette.theme.Errored = dim, dim, dim
+		nameStyle, r.palette.muted = r.palette.subtle, r.palette.subtle
+	}
 	icon := r.ctx.AgentIcons[session.Tool]
 	if icon != "" {
 		icon = r.palette.muted.Render(icon) + " "
