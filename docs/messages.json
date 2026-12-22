@@ -1,5 +1,51 @@
 [
   {
+    "id": "v0510-faster-screens",
+    "banner": "Faster typing, a copy menu and Nerd Font icons",
+    "title": "v0.51.0: faster typing with less CPU, a copy menu on y and Nerd Font icons",
+    "body": [
+      "• Typing in a focused session is faster and uses less CPU, and startup does less work too.",
+      "• Moving fast through the list no longer crashes tmux before 3.7, and tmux 3.2 to 3.5a stops leaking memory.",
+      "• Claude no longer stays on working after background agents end, and queued messages wait behind a dialog.",
+      "• y opens a copy menu. yy copies the newest reply, n, i, d, b and c copy name, id, folder, branch or chat.",
+      "• Set symbols to Nerd Font in Settings, then turn on agent icons to show each CLI's icon before the name.",
+      "• agent-manager focus and focus_session, --channel nightly, K/J SSH order, Shift+Up/Down, revive --resume.",
+      "Thanks @ipl31, @subbeh, @taziksh, @calsmith1-nokia, @ManasDasri, @NewbieToEverything and @pandysp.",
+      "Press Enter for the full v0.51.0 release notes."
+    ],
+    "url": "https://github.com/wainmann/agent-manager/releases/tag/v0.51.0",
+    "min_version": "0.40.0",
+    "max_version": "0.51.0",
+    "accent": [
+      "faster",
+      "copy menu",
+      "Nerd Font",
+      "agent-manager focus",
+      "--channel nightly"
+    ]
+  },
+  {
+    "id": "v0510-quick-prompt",
+    "kind": "heads-up",
+    "banner": "Quick prompt works differently in v0.51.0",
+    "title": "v0.51.0: alt+enter sends and keeps the text, and quick_prompt_close is gone",
+    "body": [
+      "• Enter sends and clears the bar. alt+enter sends and keeps the text, so the next session can get it too.",
+      "• Terminal.app and iTerm2 may send Option+Enter as plain Enter. A click on alt+enter in the footer keeps it.",
+      "• The bar always stays open after a send. esc, or Enter on an empty prompt, closes it.",
+      "• quick_prompt_close and its Settings row are gone. If you had it set to close, the bar now stays open.",
+      "Press Enter for the full v0.51.0 release notes."
+    ],
+    "url": "https://github.com/wainmann/agent-manager/releases/tag/v0.51.0",
+    "min_version": "0.40.0",
+    "max_version": "0.51.0",
+    "accent": [
+      "alt+enter",
+      "Option+Enter",
+      "quick_prompt_close"
+    ]
+  },
+  {
     "id": "v0500-lifecycle-hooks",
     "banner": "Lifecycle hooks are here",
     "title": "v0.50.0: lifecycle hooks, and more you can do over SSH",
