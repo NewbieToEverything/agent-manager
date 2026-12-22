@@ -13,6 +13,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/execution"
 	"github.com/YoanWai/agent-manager/internal/feed"
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
+	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/sysstat"
 	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
@@ -26,6 +28,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func noticeStore(t *testing.T) *store.Store {
@@ -189,9 +193,7 @@ func TestUpdateNoticeSummarizesEverySkippedRelease(t *testing.T) {
 
 func TestPostUpdateNoticeUsesPersistedStartingVersion(t *testing.T) {
 	st := noticeStore(t)
-	if err := st.SetSetting(uirelease.LastSeenSetting, "v0.1.0"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetSetting(uirelease.LastSeenSetting, "v0.1.0"))
 	m := noticeModel(st, "v0.5.0")
 	m.layout.width, m.layout.height = 100, 34
 	m.release.Checked = true
@@ -225,9 +227,7 @@ func TestPostUpdateNoticeUsesPersistedStartingVersion(t *testing.T) {
 
 func TestVersionDowngradeDoesNotClaimAnUpdate(t *testing.T) {
 	st := noticeStore(t)
-	if err := st.SetSetting(uirelease.LastSeenSetting, "v0.5.0"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetSetting(uirelease.LastSeenSetting, "v0.5.0"))
 	m := noticeModel(st, "v0.4.0")
 	if got := m.startupGreeting(); got != "" {
 		t.Fatalf("downgrade should not open what's new, got %q", got)
@@ -264,9 +264,7 @@ func TestStartupNoticeFirstLaunch(t *testing.T) {
 
 func TestStartupNoticeVersionChange(t *testing.T) {
 	st := noticeStore(t)
-	if err := st.SetSetting(uirelease.LastSeenSetting, "v0.1.0"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetSetting(uirelease.LastSeenSetting, "v0.1.0"))
 	m := noticeModel(st, "v0.2.0")
 	got := m.startupGreeting()
 	if got != "whatsnew-v0.2.0" {
@@ -282,9 +280,7 @@ func TestStartupNoticeVersionChange(t *testing.T) {
 
 func TestWhatsNewSurvivesRestartUntilDismissed(t *testing.T) {
 	st := noticeStore(t)
-	if err := st.SetSetting(uirelease.LastSeenSetting, "v0.1.0"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetSetting(uirelease.LastSeenSetting, "v0.1.0"))
 	m := noticeModel(st, "v0.2.0")
 	if m.startupGreeting() == "" {
 		t.Fatal("want an auto-opened notice")
@@ -608,9 +604,7 @@ func TestNoticesEscCloses(t *testing.T) {
 func TestDevBuildNeverGreets(t *testing.T) {
 	for _, version := range []string{"dev", "v0.2.0-10-g1656b508-dirty"} {
 		st := noticeStore(t)
-		if err := st.SetSetting(uirelease.LastSeenSetting, "v0.1.0"); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, st.SetSetting(uirelease.LastSeenSetting, "v0.1.0"))
 		m := noticeModel(st, version)
 		m.openStartupGreeting()
 		if !m.listClear() {
@@ -922,9 +916,7 @@ func TestNewerReleaseOpensNoticesModal(t *testing.T) {
 func TestFeedArrivingDuringSetupWaitsForTheList(t *testing.T) {
 	m := footModel(t)
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	m.services.cfg = cfg
 	m.layout.width, m.layout.height = 100, 34
 	m.openStartupGreeting()
@@ -1729,7 +1721,7 @@ func TestOpenPanelSaysTheFeedCheckHasNotLanded(t *testing.T) {
 func TestNoticesCloseFollowsSavedBinding(t *testing.T) {
 	m := noticeModel(noticeStore(t), "v0.2.0")
 	m.openNotices("")
-	m.services.listKeys = m.services.listKeys.With(keybind.Messages, bindingOf(t, "N", "f2"))
+	m.services.listKeys = m.services.listKeys.With(keybind.Messages, keybindtest.Binding(t, "N", "f2"))
 	m.handleKey(key("M"))
 	if !m.noticesOpen() {
 		t.Fatal("old messages binding closed dialog")
@@ -1739,7 +1731,7 @@ func TestNoticesCloseFollowsSavedBinding(t *testing.T) {
 		t.Fatal("saved messages binding did not close dialog")
 	}
 	m.openNotices("")
-	m.services.listKeys = m.services.listKeys.With(keybind.Messages, bindingOf(t))
+	m.services.listKeys = m.services.listKeys.With(keybind.Messages, keybindtest.Binding(t))
 	m.handleKey(key("M"))
 	if !m.noticesOpen() {
 		t.Fatal("disabled messages binding retained old alias")
@@ -1753,7 +1745,7 @@ func TestNoticesCloseFollowsSavedBinding(t *testing.T) {
 func TestNoticesToggleDoesNotOverrideRefresh(t *testing.T) {
 	m := noticeModel(noticeStore(t), "v0.2.0")
 	m.openNotices("")
-	m.services.listKeys = m.services.listKeys.With(keybind.Messages, bindingOf(t, "r"))
+	m.services.listKeys = m.services.listKeys.With(keybind.Messages, keybindtest.Binding(t, "r"))
 	_, cmd := m.handleKey(key("r"))
 	if !m.noticesOpen() || cmd == nil || !m.release.Refreshing {
 		t.Fatal("toggle stole local refresh action")
@@ -1887,5 +1879,44 @@ func TestMovingAnOpenPanelMarksItsNoticeSeen(t *testing.T) {
 	m.drainEffects(t)
 	if got := unreadIDs(m.activeNotices()); got != nil {
 		t.Fatalf("unread after the open panel moved to the news = %v, want none", got)
+	}
+}
+
+func runCmd(cmd tea.Cmd) {
+	if cmd == nil {
+		return
+	}
+	if batch, ok := cmd().(tea.BatchMsg); ok {
+		for _, c := range batch {
+			runCmd(c)
+		}
+	}
+}
+
+func TestSuccessfulReleaseCheckEmitsUpdateAvailableOncePerVersion(t *testing.T) {
+	m := buildModel(t)
+	rec := &lifecyclehook.Recorder{}
+	m.services.events = rec
+	m.release.Version = "v0.1.0"
+	route := func(msg uirelease.UpdateMsg) {
+		_, cmd, ok := m.routeNoticesMsg(msg)
+		if !ok {
+			t.Fatal("update message was not routed")
+		}
+		runCmd(cmd)
+	}
+	found := uirelease.UpdateMsg{Latest: "v0.2.0", URL: "https://github.com/YoanWai/agent-manager/releases/tag/v0.2.0"}
+	route(found)
+	route(found)
+	route(uirelease.UpdateMsg{})
+	route(uirelease.UpdateMsg{Latest: "v0.3.0", Failed: true, Err: errors.New("offline")})
+	got := rec.Events()
+	if len(got) != 1 || got[0].Name != lifecyclehook.EventUpdateAvailable || got[0].Session.ID != "" ||
+		*got[0].Update != (lifecyclehook.UpdateInfo{Current: "v0.1.0", Latest: "v0.2.0", URL: found.URL}) {
+		t.Fatalf("events = %+v", got)
+	}
+	route(uirelease.UpdateMsg{Latest: "v0.3.0", URL: "u"})
+	if got := rec.Events(); len(got) != 2 || got[1].Update.Latest != "v0.3.0" {
+		t.Fatalf("events = %+v", got)
 	}
 }

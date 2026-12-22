@@ -13,6 +13,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // piPane paints pi's composer, a bare row between two rules, holding draft,
@@ -29,16 +31,12 @@ func piPane(t *testing.T, driver *tmux.Driver, st *store.Store, id, draft string
 	if err := st.CreateSession(store.Session{ID: id, Name: id, Tool: "pi", Cwd: "/tmp", Status: "idle", CreatedAt: time.Now(), LastStatusAt: time.Now()}); err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		out, _ := driver.CapturePane(id)
-		if strings.Count(out, rule) == 2 {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pane never painted the composer: %q", out)
-		}
-		time.Sleep(20 * time.Millisecond)
+	var out string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		out, _ = driver.CapturePane(id)
+		return strings.Count(out, rule) == 2
+	}) {
+		t.Fatalf("pane never painted the composer: %q", out)
 	}
 }
 
@@ -50,15 +48,11 @@ func TestPromptHeadReadsTheAttachedPane(t *testing.T) {
 		t.Skip("tmux not installed")
 	}
 	driver, err := tmux.NewWithSocket("amapphead")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { exec.Command(tmux.Binary, "-L", "amapphead", "kill-server").Run() })
 	profile := t.TempDir()
 	st, err := store.Open(filepath.Join(profile, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { st.Close() })
 	piPane(t, driver, st, "aa01", "")
 	piPane(t, driver, st, "aa02", "draft")
@@ -66,9 +60,7 @@ func TestPromptHeadReadsTheAttachedPane(t *testing.T) {
 	if err := PromptHead(profile, driver, []string{"am_aa01"}); !errors.Is(err, ErrNotAtPromptHead) {
 		t.Fatalf("arrow step unset: %v, want ErrNotAtPromptHead", err)
 	}
-	if err := st.SetSetting(store.ArrowStepSetting, store.ArrowStepAttach); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetSetting(store.ArrowStepSetting, store.ArrowStepAttach))
 	if err := PromptHead(profile, driver, []string{"am_aa01"}); err != nil {
 		t.Fatalf("pi's empty prompt: %v, want the caret at its head", err)
 	}
@@ -81,9 +73,7 @@ func TestPromptHeadReadsTheAttachedPane(t *testing.T) {
 		}
 	}
 	for _, value := range []string{"on", "off"} {
-		if err := st.SetSetting(store.ArrowStepSetting, value); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, st.SetSetting(store.ArrowStepSetting, value))
 		if err := PromptHead(profile, driver, []string{"am_aa01"}); !errors.Is(err, ErrNotAtPromptHead) {
 			t.Fatalf("arrow step %s: %v, want ErrNotAtPromptHead", value, err)
 		}

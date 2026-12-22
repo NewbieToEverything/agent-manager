@@ -64,6 +64,9 @@ func OpenLocal(profileDir, version string, driver *tmux.Driver) (*Local, error) 
 		Version:   version,
 		Show:      notify.ShowCommand,
 	})
+	// The TUI and serve both start here, so one of them reports a new
+	// version when several start together.
+	lifecyclehook.LogAnnounceError(profileDir, lifecyclehook.EventUpgraded, lifecyclehook.AnnounceUpgrade(st, events, version))
 	runtime := sessioncmd.Runtime{
 		Config: cfg, Store: st, Driver: driver, Hooks: hooks.NewManager(profileDir),
 		Git: optionalGitDriver, Snapshot: st.SetSnapshot, Events: events,

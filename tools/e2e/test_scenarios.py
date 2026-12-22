@@ -60,6 +60,14 @@ class SelectionTests(unittest.TestCase):
             scenarios.spawn_form(self.sandbox, 'fixagent')
         self.assertIsNone(next(frames, None))
 
+    def test_settings_close_is_acknowledged_before_navigation(self):
+        frames = iter(['Settings', 'Settings', 'A G E N T'])
+        with patch.object(scenarios, 'capture', side_effect=lambda _: next(frames)), \
+                patch.object(scenarios, 'key') as key:
+            scenarios.close_settings(self.sandbox, 'settings-closed')
+        key.assert_called_once_with(self.sandbox, 'Escape')
+        self.assertIsNone(next(frames, None))
+
     def test_selected_remote_preview_does_not_receive_a_navigation_key(self):
         selected = preview('remote-agent on box')
         with patch.object(ssh_scenarios, 'capture', return_value=selected), \
@@ -113,6 +121,13 @@ class SelectionTests(unittest.TestCase):
                 patch.object(ssh_scenarios, 'select', side_effect=select) as selected:
             ssh_scenarios.select_archived_agent(self.sandbox)
         selected.assert_called_once()
+
+    def test_preview_box_counts_the_rows_under_the_detail_rule(self):
+        rule = '─' * 6
+        frame = '\n'.join([preview('header'), preview(rule), preview('detail'), preview(rule),
+                           preview('pane'), preview(''), preview(rule), preview('footer')])
+        self.assertEqual(scenarios.preview_box(frame), '6x2')
+        self.assertEqual(scenarios.preview_box(preview('Settings')), '')
 
     def test_rail_visibility_does_not_prove_selected_row(self):
         frame = 'wanted'.ljust(scenarios.RAIL_WIDTH) + 'other agent'

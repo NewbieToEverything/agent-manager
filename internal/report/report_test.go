@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // fakeCommands answers the commands a report shells out to, keyed by the
@@ -332,9 +334,7 @@ func TestWithoutGHTheBrowserRouteHandsBackThePrefilledForm(t *testing.T) {
 func TestFormURLFillsTheTemplateFields(t *testing.T) {
 	gathered := Context{Version: "0.31.0", OS: "macOS", Tmux: "tmux 3.5a", Tool: "Claude Code", ToolVersion: "2.4.1"}
 	parsed, err := url.Parse(formURL(bugDraft(), gathered))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if parsed.Path != "/"+repo+"/issues/new" {
 		t.Fatalf("path = %q", parsed.Path)
 	}
@@ -356,9 +356,7 @@ func TestFormURLFillsTheTemplateFields(t *testing.T) {
 
 	feature := Draft{Kind: Feature, Title: "Show overlapping files", Body: "I keep several agents on one repo."}
 	parsed, err = url.Parse(formURL(feature, Context{Version: "0.31.0", OS: "Linux"}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	query = parsed.Query()
 	for field, want := range map[string]string{
 		"template": "feature_request.yml",
@@ -460,9 +458,7 @@ func TestAToolThatAnswersNoVersionLeavesTheFieldBlank(t *testing.T) {
 func TestTheOperatingSystemIsSpelledLikeTheFormDropdown(t *testing.T) {
 	swapSeams(t, loggedIn())
 	wsl := filepath.Join(t.TempDir(), "version")
-	if err := os.WriteFile(wsl, []byte("Linux version 5.15.167.4-microsoft-standard-WSL2"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(wsl, []byte("Linux version 5.15.167.4-microsoft-standard-WSL2"), 0o644))
 	for _, platform := range []struct {
 		goos, proc, want string
 	}{
@@ -494,9 +490,7 @@ func TestToolLabelsMatchTheFormDropdown(t *testing.T) {
 		}
 	}
 	form, err := os.ReadFile(filepath.Join("..", "..", ".github", "ISSUE_TEMPLATE", "bug_report.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	// A Windows checkout with core.autocrlf holds the form with CRLF endings.
 	options := strings.ReplaceAll(string(form), "\r\n", "\n")
 	for _, label := range []string{"Claude Code", "Codex", "OpenCode", "Grok Build", "Gemini CLI", "Antigravity CLI", "Pi", "Hermes Agent", "Command Code", "Cursor CLI", "Kiro CLI", "GitHub Copilot CLI", "Not tool specific"} {

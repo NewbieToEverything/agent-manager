@@ -21,6 +21,8 @@ import (
 	uisurface "github.com/YoanWai/agent-manager/internal/ui/surface"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // A session whose cwd is an umbrella of several repos opens review on the
@@ -28,9 +30,7 @@ import (
 func TestReviewPicksRepoUnderUmbrella(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, dirtyName := umbrellaWithTwoRepos(t)
 	openReviewOn(t, m, "umbrella", umbrella)
 
@@ -60,9 +60,7 @@ func TestReviewPicksRepoUnderUmbrella(t *testing.T) {
 func TestRepoPickerFiltersAndSelects(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, dirtyName := umbrellaWithTwoRepos(t)
 	openReviewOn(t, m, "picker", umbrella)
 	if filepath.Base(m.review.Snapshot().RepoSelected) != dirtyName {
@@ -93,9 +91,7 @@ func TestRepoPickerFiltersAndSelects(t *testing.T) {
 func TestRepoPickerEscapeKeepsRepo(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, dirtyName := umbrellaWithTwoRepos(t)
 	openReviewOn(t, m, "escpick", umbrella)
 	before := m.review.Snapshot().RepoSelected
@@ -114,9 +110,7 @@ func TestRepoPickerEscapeKeepsRepo(t *testing.T) {
 func TestBranchPickerListsWorktreesAndSwitches(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, _ := umbrellaWithTwoRepos(t)
 	alpha := filepath.Join(umbrella, "alpha")
 	outside := filepath.Join(t.TempDir(), "wt-feature")
@@ -155,16 +149,12 @@ func TestBranchPickerListsWorktreesAndSwitches(t *testing.T) {
 func TestBranchPickerSeedsCursorForSymlinkedWorktree(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, _ := umbrellaWithTwoRepos(t)
 	alpha := filepath.Join(umbrella, "alpha")
 
 	linkedParent, err := os.MkdirTemp(os.TempDir(), "am-p2-symlink-seed-*")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { os.RemoveAll(linkedParent) })
 	if resolved, _ := filepath.EvalSymlinks(linkedParent); resolved == linkedParent {
 		t.Skip("the temp dir does not resolve to a different path on this system")
@@ -183,9 +173,7 @@ func TestBranchPickerSeedsCursorForSymlinkedWorktree(t *testing.T) {
 	createSession(t, m, "symseed", umbrella, "")
 	m.selectSessionRow(t, "symseed")
 	sess, _ := m.selected()
-	if err := m.services.store.SetReviewRepo(sess.ID, rawWorktree); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetReviewRepo(sess.ID, rawWorktree))
 	m.drainCmds(t, m.openDiff())
 	if m.errBar.text != "" {
 		t.Fatalf("declared worktree must not be reported missing, err = %q", m.errBar.text)
@@ -221,9 +209,7 @@ func TestBranchPickerSeedsCursorForSymlinkedWorktree(t *testing.T) {
 func TestReviewOpensOnDeclaredRepo(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, dirtyName := umbrellaWithTwoRepos(t)
 	createSession(t, m, "declared", umbrella, "")
 	m.selectSessionRow(t, "declared")
@@ -231,9 +217,7 @@ func TestReviewOpensOnDeclaredRepo(t *testing.T) {
 	if !ok {
 		t.Fatal("no selected session")
 	}
-	if err := m.services.store.SetReviewRepo(sess.ID, filepath.Join(umbrella, "alpha")); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetReviewRepo(sess.ID, filepath.Join(umbrella, "alpha")))
 	m.drainCmds(t, m.openDiff())
 	if got := filepath.Base(m.review.Snapshot().RepoSelected); got != "alpha" {
 		t.Fatalf("review should open on the declared repo, got %q (ranking prefers %q)", got, dirtyName)
@@ -245,9 +229,7 @@ func TestReviewOpensOnDeclaredRepo(t *testing.T) {
 func TestHandPickedRepoOutlivesReopen(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, _ := umbrellaWithTwoRepos(t)
 	createSession(t, m, "picked", umbrella, "")
 	m.selectSessionRow(t, "picked")
@@ -255,9 +237,7 @@ func TestHandPickedRepoOutlivesReopen(t *testing.T) {
 	if !ok {
 		t.Fatal("no selected session")
 	}
-	if err := m.services.store.SetReviewRepo(sess.ID, filepath.Join(umbrella, "alpha")); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetReviewRepo(sess.ID, filepath.Join(umbrella, "alpha")))
 	m.drainCmds(t, m.openDiff())
 	if got := filepath.Base(m.review.Snapshot().RepoSelected); got != "alpha" {
 		t.Fatalf("review should open on the declared repo, got %q", got)
@@ -285,9 +265,7 @@ func TestHandPickedRepoOutlivesReopen(t *testing.T) {
 func TestVanishedHandPickedRepoIsReportedAndForgotten(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, _ := umbrellaWithTwoRepos(t)
 	addDirtyRepo(t, umbrella, "charlie")
 	createSession(t, m, "vanish", umbrella, "")
@@ -296,18 +274,14 @@ func TestVanishedHandPickedRepoIsReportedAndForgotten(t *testing.T) {
 	if !ok {
 		t.Fatal("no selected session")
 	}
-	if err := m.services.store.SetReviewRepo(sess.ID, filepath.Join(umbrella, "alpha")); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetReviewRepo(sess.ID, filepath.Join(umbrella, "alpha")))
 	m.drainCmds(t, m.openDiff())
 	m.pickRepo(t, "bravo")
 	if got := filepath.Base(m.review.Snapshot().RepoSelected); got != "bravo" {
 		t.Fatalf("picking bravo should load it, got %q", got)
 	}
 
-	if err := os.RemoveAll(filepath.Join(umbrella, "bravo")); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.RemoveAll(filepath.Join(umbrella, "bravo")))
 	m.errBar.text = ""
 	request, accepted := m.review.SelectRepo(m.review.Snapshot().RepoSelected)
 	if !accepted {
@@ -337,9 +311,7 @@ func TestVanishedHandPickedRepoIsReportedAndForgotten(t *testing.T) {
 func TestDeclaredWorktreeOutsideCwdIsAccepted(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, _ := umbrellaWithTwoRepos(t)
 	outside := filepath.Join(t.TempDir(), "wt-out")
 	runGit := func(dir string, args ...string) {
@@ -354,9 +326,7 @@ func TestDeclaredWorktreeOutsideCwdIsAccepted(t *testing.T) {
 	createSession(t, m, "wtdecl", umbrella, "")
 	m.selectSessionRow(t, "wtdecl")
 	sess, _ := m.selected()
-	if err := m.services.store.SetReviewRepo(sess.ID, outside); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetReviewRepo(sess.ID, outside))
 	m.drainCmds(t, m.openDiff())
 	if m.errBar.text != "" {
 		t.Fatalf("declared worktree must not be reported missing, err = %q", m.errBar.text)
@@ -382,9 +352,7 @@ func TestDeclaredWorktreeOutsideCwdIsAccepted(t *testing.T) {
 func TestDeclaredRepoOutsideCwdIsReported(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, _ := umbrellaWithTwoRepos(t)
 	createSession(t, m, "elsewhere", umbrella, "")
 	m.selectSessionRow(t, "elsewhere")
@@ -392,9 +360,7 @@ func TestDeclaredRepoOutsideCwdIsReported(t *testing.T) {
 	if !ok {
 		t.Fatal("no selected session")
 	}
-	if err := m.services.store.SetReviewRepo(sess.ID, filepath.Join(t.TempDir(), "somewhere-else")); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetReviewRepo(sess.ID, filepath.Join(t.TempDir(), "somewhere-else")))
 	m.drainCmds(t, m.openDiff())
 
 	if m.errBar.text == "" {
@@ -413,9 +379,7 @@ func TestDeclaredRepoOutsideCwdIsReported(t *testing.T) {
 func TestRepoPickerReportsMissingSession(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, _ := umbrellaWithTwoRepos(t)
 	openReviewOn(t, m, "gone", umbrella)
 	before := m.review.Snapshot().RepoSelected
@@ -463,9 +427,7 @@ func TestRepoPickerReportsMissingSession(t *testing.T) {
 func TestRepoPickerSurvivesShrinkingRootList(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, _ := umbrellaWithTwoRepos(t)
 	openReviewOn(t, m, "shrink", umbrella)
 
@@ -551,9 +513,7 @@ func TestRepoPickerFitsTerminalHeight(t *testing.T) {
 func TestBasePickerPersistsSwitchesScopeAndClears(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitRepoWithSecondBranch(t)
 	openReviewOn(t, m, "base", dir)
 	sess, ok := m.diffSession()
@@ -584,29 +544,21 @@ func TestBasePickerPersistsSwitchesScopeAndClears(t *testing.T) {
 		t.Errorf("picking a base should switch scope to vs target, got %v", m.review.Snapshot().Scope)
 	}
 	got, err := m.services.store.ReviewBase(sess.ID, m.review.Snapshot().RepoSelected)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got != "feature" {
 		t.Errorf("stored base = %q, want feature", got)
 	}
 	// Genuine per-repo round trip: a base stored for a second repo must read
 	// back independently, and repo A's base must stay put.
 	repoB := gitRepoWithSecondBranch(t)
-	if err := m.services.store.SetReviewBase(sess.ID, repoB, "main"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetReviewBase(sess.ID, repoB, "main"))
 	baseA, err := m.services.store.ReviewBase(sess.ID, m.review.Snapshot().RepoSelected)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if baseA != "feature" {
 		t.Errorf("repo A base = %q, want feature", baseA)
 	}
 	baseB, err := m.services.store.ReviewBase(sess.ID, repoB)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if baseB != "main" {
 		t.Errorf("repo B base = %q, want main", baseB)
 	}
@@ -617,9 +569,7 @@ func TestBasePickerPersistsSwitchesScopeAndClears(t *testing.T) {
 	}
 	m.typeAndEnter(t, "auto")
 	cleared, err := m.services.store.ReviewBase(sess.ID, m.review.Snapshot().RepoSelected)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if cleared != "" {
 		t.Errorf("auto should clear the stored base, got %q", cleared)
 	}
@@ -632,9 +582,7 @@ func TestBasePickerPersistsSwitchesScopeAndClears(t *testing.T) {
 func TestInvalidStoredBaseStillOpensPickerAndRecovers(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitRepoWithSecondBranch(t)
 	openReviewOn(t, m, "invalidbase", dir)
 	sess, ok := m.diffSession()
@@ -642,9 +590,7 @@ func TestInvalidStoredBaseStillOpensPickerAndRecovers(t *testing.T) {
 		t.Fatal("no diff session")
 	}
 
-	if err := m.services.store.SetReviewBase(sess.ID, m.review.Snapshot().RepoSelected, "gone-ref"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetReviewBase(sess.ID, m.review.Snapshot().RepoSelected, "gone-ref"))
 	for m.review.Snapshot().Scope != git.ScopeBranch {
 		request, accepted := m.review.CycleScope()
 		if !accepted {
@@ -673,9 +619,7 @@ func TestInvalidStoredBaseStillOpensPickerAndRecovers(t *testing.T) {
 
 	m.typeAndEnter(t, "auto")
 	base, err := m.services.store.ReviewBase(sess.ID, m.review.Snapshot().RepoSelected)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if base != "" {
 		t.Fatalf("auto should clear the bad base, got %q", base)
 	}
@@ -967,9 +911,7 @@ func TestReviewBaseSaveFailureSurfacesAfterNavigation(t *testing.T) {
 func TestReviewBaseSaveCompletesBehindReviewHelp(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	repo := gitRepoWithSecondBranch(t)
 	openReviewOn(t, m, "base-help", repo)
 	session, ok := m.diffSession()
@@ -1015,9 +957,7 @@ func TestReviewBaseSaveCompletesBehindReviewHelp(t *testing.T) {
 func TestReviewBaseSaveCompletesBehindBranchPicker(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	repo := gitRepoWithSecondBranch(t)
 	openReviewOn(t, m, "base-branch-picker", repo)
 	m.drainCmds(t, m.openBasePick())
@@ -1286,9 +1226,7 @@ func bigEditedFile(t *testing.T) diff.FileDiff {
 func TestReviewHeaderShowsRepoBranchAndBase(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitRepoWithTwoChangedFiles(t)
 	openReviewOn(t, m, "hdr", dir)
 
@@ -1317,9 +1255,7 @@ func TestReviewHeaderShowsRepoBranchAndBase(t *testing.T) {
 func TestReviewHeaderTargetLabelCleanAndKeyed(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitRepoWithSecondBranch(t)
 	openReviewOn(t, m, "hdr", dir)
 	sess, ok := m.diffSession()
@@ -1341,9 +1277,7 @@ func TestReviewHeaderTargetLabelCleanAndKeyed(t *testing.T) {
 		t.Fatalf("auto-detected target should be marked, got %q", header)
 	}
 
-	if err := m.services.store.SetReviewBase(sess.ID, m.review.Snapshot().RepoSelected, "feature"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetReviewBase(sess.ID, m.review.Snapshot().RepoSelected, "feature"))
 	request, accepted := m.review.SelectBase("feature")
 	if !accepted {
 		t.Fatal("explicit base request was rejected")
@@ -1365,9 +1299,7 @@ func TestReviewHeaderTargetLabelCleanAndKeyed(t *testing.T) {
 func TestReviewHeaderShowsCodeOnlyFilter(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "hdr", gitRepoWithLockFileBetweenTextFiles(t))
 
 	header := ansi.Strip(m.viewDiffHeader("hdr"))
@@ -1475,9 +1407,7 @@ func TestHeaderMarksUncountedFile(t *testing.T) {
 		t.Skip("root reads any file regardless of mode")
 	}
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitRepoWithTwoChangedFiles(t)
 	openReviewOn(t, m, "counted", dir)
 	if strings.Contains(m.viewDiffHeader("counted"), "?") {
@@ -1485,18 +1415,12 @@ func TestHeaderMarksUncountedFile(t *testing.T) {
 	}
 
 	locked := filepath.Join(dir, "locked.go")
-	if err := os.WriteFile(locked, []byte("package a\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(locked, 0o000); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(locked, []byte("package a\n"), 0o644))
+	testenv.Must(t, os.Chmod(locked, 0o000))
 	t.Cleanup(func() { os.Chmod(locked, 0o644) })
 
 	set, err := diff.BuildSet(m.services.gitDrv, dir, git.ScopeUncommitted, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	state := m.review.Snapshot()
 	m.review.ApplyLoad(uireview.LoadResult{
 		TargetID: state.SessionID, Scope: state.Scope, Generation: state.Generation,
@@ -1581,17 +1505,13 @@ func gitRepoWithManyFiles(t *testing.T, n int) string {
 	run("config", "user.name", "t")
 	for i := 0; i < n; i++ {
 		path := filepath.Join(dir, fmt.Sprintf("file-%02d.txt", i))
-		if err := os.WriteFile(path, []byte("seed\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(path, []byte("seed\n"), 0o644))
 	}
 	run("add", "-A")
 	run("commit", "-m", "init")
 	for i := 0; i < n; i++ {
 		path := filepath.Join(dir, fmt.Sprintf("file-%02d.txt", i))
-		if err := os.WriteFile(path, []byte("seed\nchanged\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(path, []byte("seed\nchanged\n"), 0o644))
 	}
 	return dir
 }

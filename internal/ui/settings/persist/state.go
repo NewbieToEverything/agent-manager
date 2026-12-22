@@ -92,7 +92,8 @@ func ReadKeys(reader Reader, keys []string) []uisettings.Readback {
 	for _, key := range keys {
 		value, err := reader.Setting(key)
 		if err == nil && key == uisettings.GlyphModeSetting && value != "" &&
-			value != string(presentation.GlyphModeBasic) && value != string(presentation.GlyphModeAdvanced) {
+			value != string(presentation.GlyphModeBasic) && value != string(presentation.GlyphModeAdvanced) &&
+			value != string(presentation.GlyphModeNerd) {
 			err = fmt.Errorf("unknown symbols setting: %s", value)
 		}
 		values = append(values, uisettings.Readback{Key: key, Value: value, Err: err})

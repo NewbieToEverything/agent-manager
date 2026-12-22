@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -12,6 +13,7 @@ import (
 // the rows and the wheel answer for it, and a pair naming a gesture presses
 // nothing.
 func LegendKey(label string) (tea.KeyMsg, bool) {
+	label = presentation.PlainKeyLabel(label)
 	if strings.ContainsAny(label, "↑↓←→") || strings.Contains(label, "pgup") {
 		return tea.KeyMsg{}, false
 	}

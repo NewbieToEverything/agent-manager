@@ -19,6 +19,8 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 var fiveLevels = []string{"low", "medium", "high", "xhigh", "max"}
@@ -109,9 +111,7 @@ func TestFormSpawnsOnTheChoice(t *testing.T) {
 		t.Fatalf("submit: %q", m.errBar.text)
 	}
 	stored, err := m.services.store.Get(m.sessionRows()[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if want := (config.Choice{Model: "opus", Effort: "high"}); stored.Choice != want {
 		t.Fatalf("choice = %+v, want %+v", stored.Choice, want)
 	}
@@ -170,9 +170,7 @@ func TestFormProfileScopesModelsAndTypedEffort(t *testing.T) {
 		t.Fatalf("typed effort row:\n%s", body)
 	}
 	picked, err := m.form().Choice().Launch(m.spawnHost(), "claude", m.form().Choice().FilterValue())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if want := (config.Choice{Provider: "xai-oauth", Model: "grok-4.6", Effort: "high", Profile: "work"}); config.Choice(picked) != want {
 		t.Fatalf("choice = %+v, want %+v", picked, want)
 	}
@@ -221,9 +219,7 @@ func TestQuickPromptSpawnsOnItsChoice(t *testing.T) {
 	m := buildModel(t)
 	answered(m, claudeLike, claudeAnswer)
 	dir := t.TempDir()
-	if err := m.services.store.CreateGroup("work", dir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", dir))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
@@ -261,9 +257,7 @@ func TestQuickPromptSpawnsOnItsChoice(t *testing.T) {
 	var spawned []config.Choice
 	for _, sess := range m.sessionRows() {
 		stored, err := m.services.store.Get(sess.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		spawned = append(spawned, stored.Choice)
 	}
 	if !slices.Contains(spawned, config.Choice{Model: "opus", Effort: "medium"}) {
@@ -276,9 +270,7 @@ func TestQuickPromptSpawnsOnItsChoice(t *testing.T) {
 func TestQuickPromptClicks(t *testing.T) {
 	m := buildModel(t)
 	answered(m, claudeLike, claudeAnswer)
-	if err := m.services.store.CreateGroup("work", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", t.TempDir()))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
@@ -349,9 +341,7 @@ func TestModelListShrinkingUnderTheHighlight(t *testing.T) {
 				Models:   claudeAnswer.Models,
 				Profiles: []catalog.Profile{{Name: "work", Models: []catalog.Model{{ID: "grok-4.6", Default: true}}}},
 			})
-		if err := m.services.store.CreateGroup("work", t.TempDir()); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.CreateGroup("work", t.TempDir()))
 		m.applyCmd(t, m.refreshCmd())
 		m.selectGroupRow(t, "work")
 		m.openQuickMode()
@@ -374,9 +364,7 @@ func TestModelListShrinkingUnderTheHighlight(t *testing.T) {
 func TestQuickModelListMovesOnOneArrow(t *testing.T) {
 	m := buildModel(t)
 	answered(m, claudeLike, claudeAnswer)
-	if err := m.services.store.CreateGroup("work", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", t.TempDir()))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
@@ -421,9 +409,7 @@ func TestQuickModelSheetFitsTheColumn(t *testing.T) {
 	}
 	answered(m, claudeLike, catalog.Catalog{Models: models})
 	keepSetting(t, m, "recent_models.claude", `["model-00","model-01","model-02"]`)
-	if err := m.services.store.CreateGroup("work", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", t.TempDir()))
 	m.applyCmd(t, m.refreshCmd())
 	m.layout.width, m.layout.height = 80, 20
 	m.selectGroupRow(t, "work")
@@ -575,9 +561,7 @@ func TestFormModelListOpensOnEveryModelWithThePickHighlighted(t *testing.T) {
 func TestQuickFooterKeepsShiftTabBesideTab(t *testing.T) {
 	m := buildModel(t)
 	answered(m, claudeLike, claudeAnswer)
-	if err := m.services.store.CreateGroup("work", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", t.TempDir()))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
@@ -597,9 +581,7 @@ func TestQuickFooterKeepsShiftTabBesideTab(t *testing.T) {
 func TestQuickSheetStepsEffortAndHandsThePromptBack(t *testing.T) {
 	m := buildModel(t)
 	answered(m, claudeLike, claudeAnswer)
-	if err := m.services.store.CreateGroup("work", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", t.TempDir()))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
@@ -648,9 +630,7 @@ func TestChoiceIsKeptPerCLI(t *testing.T) {
 	t.Run("quick prompt", func(t *testing.T) {
 		m := buildModel(t)
 		answered(m, claudeLike, claudeAnswer)
-		if err := m.services.store.CreateGroup("work", t.TempDir()); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.CreateGroup("work", t.TempDir()))
 		m.applyCmd(t, m.refreshCmd())
 		m.selectGroupRow(t, "work")
 		m.openQuickMode()
@@ -691,9 +671,7 @@ func TestChoiceIsKeptPerCLI(t *testing.T) {
 func TestQuickStatusRowLeavesOutWhatACLICannotPick(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if err := m.services.store.CreateGroup("work", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", t.TempDir()))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
@@ -747,8 +725,6 @@ func TestFormModelRowFocusesWithItsListShut(t *testing.T) {
 // settings load would, since the form and quick prompt read the cache.
 func keepSetting(t *testing.T, m *Model, key, value string) {
 	t.Helper()
-	if err := m.services.store.SetSetting(key, value); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetSetting(key, value))
 	m.settings.Cache.ApplyValues([]uisettings.Value{{Key: key, Value: value}})
 }

@@ -3,6 +3,7 @@ package ui
 import (
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+	"github.com/YoanWai/agent-manager/internal/testenv"
 	"github.com/YoanWai/agent-manager/internal/testfixture"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	tea "github.com/charmbracelet/bubbletea"
@@ -123,15 +124,15 @@ func argCaptureCommand(argsFile string) string {
 // comes back empty and would fail the assertion it was fetched for.
 func readWhenWritten(t *testing.T, path string) string {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if raw, err := os.ReadFile(path); err == nil && len(raw) > 0 {
-			return string(raw)
-		}
-		time.Sleep(20 * time.Millisecond)
+	var raw []byte
+	if !testenv.WaitFor(2*time.Second, func() bool {
+		var err error
+		raw, err = os.ReadFile(path)
+		return err == nil && len(raw) > 0
+	}) {
+		t.Fatalf("no launch arguments written to %s", path)
 	}
-	t.Fatalf("no launch arguments written to %s", path)
-	return ""
+	return string(raw)
 }
 
 func TestNewSessionShowsStartingImmediately(t *testing.T) {
@@ -167,16 +168,13 @@ func waitForPane(t *testing.T, m *Model, id, marker string) {
 	if err := m.services.tmux.SendText(id, marker); err != nil {
 		t.Fatalf("send text: %v", err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		pane, err := m.services.tmux.CapturePane(id)
-		if err == nil && strings.Contains(ansi.Strip(pane), marker) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pane never showed %q, last capture: %q", marker, pane)
-		}
-		time.Sleep(100 * time.Millisecond)
+	var pane string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var err error
+		pane, err = m.services.tmux.CapturePane(id)
+		return err == nil && strings.Contains(ansi.Strip(pane), marker)
+	}) {
+		t.Fatalf("pane never showed %q, last capture: %q", marker, pane)
 	}
 }
 

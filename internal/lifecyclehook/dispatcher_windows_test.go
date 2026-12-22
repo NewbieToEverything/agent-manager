@@ -14,6 +14,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/pwsh"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 const windowsHookWait = 60 * time.Second
@@ -49,9 +51,7 @@ func TestDispatcherRunsACmdHookAndRecordsItsExit(t *testing.T) {
 	out := filepath.Join(dir, "out")
 	hook := filepath.Join(t.TempDir(), "hook.cmd")
 	body := "@echo off\r\necho %AM_EVENT% %AM_SESSION_ID%> \"" + out + "\"\r\nexit /b 7\r\n"
-	if err := os.WriteFile(hook, []byte(body), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(hook, []byte(body), 0o700))
 	writeHooks(t, dir, EventSessionState, []string{hook}, "timeout = \"30s\"\n")
 	d, st := openDispatcher(t, dir)
 	d.Emit(sessionEvent("s", status.Errored))
@@ -60,9 +60,7 @@ func TestDispatcherRunsACmdHookAndRecordsItsExit(t *testing.T) {
 		t.Fatalf("hook wrote %q\n%s", got, hookFailureReport(t, st, dir))
 	}
 	failures, err := st.HookFailures()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(failures) != 1 || failures[0].Command != hook || failures[0].Reason != "exit status 7" {
 		t.Fatalf("failures = %+v", failures)
 	}
@@ -73,9 +71,7 @@ func TestDispatcherRunsAnAllHookForEveryEvent(t *testing.T) {
 	out := filepath.Join(dir, "out")
 	hook := filepath.Join(t.TempDir(), "all.cmd")
 	body := "@echo off\r\n>>\"" + out + "\" echo %AM_EVENT%,%AM_NOTIFY_KIND%\r\n"
-	if err := os.WriteFile(hook, []byte(body), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(hook, []byte(body), 0o700))
 	writeHooks(t, dir, AllEvents, []string{hook}, "timeout = \"30s\"\n")
 	d, st := openDispatcher(t, dir)
 	d.Emit(Event{Name: EventSessionStart, Reason: ReasonSpawn, Session: store.Session{ID: "s", Status: status.Starting}})
@@ -104,9 +100,7 @@ func TestDispatcherKillsTheHookTreeAtTheTimeout(t *testing.T) {
 		t.Fatalf("the child never started: %v\n%s", err, hookFailureReport(t, st, dir))
 	}
 	failures, err := st.HookFailures()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(failures) != 1 || failures[0].Reason != "timed out after 10s" {
 		t.Fatalf("failures = %+v", failures)
 	}
@@ -130,13 +124,9 @@ func TestDispatcherKillsTheHookTreeAtTheTimeout(t *testing.T) {
 func powerShellHook(t *testing.T, body string) []string {
 	t.Helper()
 	shell, err := pwsh.Path()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	path := filepath.Join(t.TempDir(), "hook.ps1")
-	if err := os.WriteFile(path, pwsh.ScriptFile(body), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, pwsh.ScriptFile(body), 0o700))
 	return []string{shell, "-NoProfile", "-NonInteractive", "-File", path}
 }
 

@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/deps"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestCheckInstalledAcceptsPresentBinary(t *testing.T) {
@@ -104,9 +106,7 @@ func installBinary(t *testing.T, name string) (dir, path string) {
 	t.Helper()
 	dir = t.TempDir()
 	path = filepath.Join(dir, name)
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755))
 	return dir, path
 }
 
@@ -192,9 +192,7 @@ func TestCheckInstalledOutsideWSLKeepsTheFirstHit(t *testing.T) {
 	t.Cleanup(func() { isWSL, onWindowsMount = originalWSL, originalMount })
 	t.Setenv("PATH", windows)
 
-	if err := CheckInstalled("claude"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, CheckInstalled("claude"))
 }
 
 // A command naming a path asked for that exact file, so a tool block
@@ -206,9 +204,7 @@ func TestCheckInstalledUnderWSLKeepsAnExplicitPath(t *testing.T) {
 	windows, path := installBinary(t, "claude")
 	stubWSL(t, windows)
 
-	if err := CheckInstalled(path + " --resume"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, CheckInstalled(path+" --resume"))
 }
 
 func TestCheckInstalledKeepsMountLookupErrors(t *testing.T) {

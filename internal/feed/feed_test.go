@@ -17,6 +17,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/atomicfile"
 	"github.com/YoanWai/agent-manager/internal/update"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func serve(t *testing.T, body string) *httptest.Server {
@@ -204,16 +206,12 @@ func TestFetchServesStaleCacheOnNetworkFailure(t *testing.T) {
 
 	cachePath := filepath.Join(dir, cacheFile)
 	raw, err := os.ReadFile(cachePath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	stale := regexp.MustCompile(`"checked_at":"\d{4}`).ReplaceAllString(string(raw), `"checked_at":"1999`)
 	if stale == string(raw) {
 		t.Fatal("failed to age the cache timestamp")
 	}
-	if err := os.WriteFile(cachePath, []byte(stale), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(cachePath, []byte(stale), 0o644))
 
 	messages := fetch(t, dir, "v0.14.2")
 	if len(messages) != 1 {

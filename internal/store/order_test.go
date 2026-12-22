@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func listIDs(t *testing.T, st *Store, includeArchived bool) []string {
@@ -209,9 +211,7 @@ func TestPlaceSessionBeforeLandsAheadOfItsNewSibling(t *testing.T) {
 		t.Fatalf("place: %v", err)
 	}
 	got, err := siblingOrder(st.db, "g2", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if want := []string{"a", "mover", "b", "c"}; !slices.Equal(got, want) {
 		t.Fatalf("order = %v, want %v", got, want)
 	}
@@ -228,9 +228,7 @@ func TestPlaceSessionBeforeReordersWithinItsOwnGroup(t *testing.T) {
 		t.Fatalf("place: %v", err)
 	}
 	got, err := siblingOrder(st.db, "g", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if want := []string{"c", "a", "b"}; !slices.Equal(got, want) {
 		t.Fatalf("order = %v, want %v", got, want)
 	}

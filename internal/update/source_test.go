@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func stubSourceSeams(t *testing.T, helpers map[string]string, owned bool) {
@@ -197,20 +199,12 @@ func TestDetectManagerFollowsSymlink(t *testing.T) {
 	stubSourceSeams(t, nil, false)
 	dir := t.TempDir()
 	caskroom := filepath.Join(dir, "Caskroom", "agent-manager", "0.19.0")
-	if err := os.MkdirAll(caskroom, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(caskroom, 0o755))
 	real := filepath.Join(caskroom, "agent-manager")
-	if err := os.WriteFile(real, []byte("cask build"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(real, []byte("cask build"), 0o755))
 	link := filepath.Join(dir, "bin", "agent-manager")
-	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(real, link); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(link), 0o755))
+	testenv.Must(t, os.Symlink(real, link))
 	manager := DetectManager(link)
 	if manager.String() != "brew upgrade --cask yoanwai/tap/agent-manager" {
 		t.Fatalf("symlink into Caskroom got %q", manager.String())
@@ -268,16 +262,10 @@ func TestDetectScoopManagerFollowsSymlink(t *testing.T) {
 	stubSourceSeams(t, nil, false)
 	dir := t.TempDir()
 	version := filepath.Join(dir, "scoop", "apps", "agent-manager", "0.43.0")
-	if err := os.MkdirAll(version, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(version, 0o755))
 	link := filepath.Join(dir, "scoop", "apps", "agent-manager", "current")
-	if err := os.Symlink(version, link); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(version, "agent-manager.exe"), []byte("Scoop build"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Symlink(version, link))
+	testenv.Must(t, os.WriteFile(filepath.Join(version, "agent-manager.exe"), []byte("Scoop build"), 0o755))
 	manager := DetectManager(filepath.Join(link, "agent-manager.exe"))
 	if manager.Name != "Scoop" || manager.Advice == "" || manager.Delegated() {
 		t.Fatalf("symlink into Scoop got %+v", manager)
@@ -289,27 +277,17 @@ func TestDetectScoopCustomRootFollowsSymlink(t *testing.T) {
 	base := t.TempDir()
 	real := filepath.Join(base, "My Tools")
 	rootLink := filepath.Join(base, "scoop-root")
-	if err := os.MkdirAll(real, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(real, rootLink); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(real, 0o755))
+	testenv.Must(t, os.Symlink(real, rootLink))
 	// SCOOP points at the link. The binary resolves through that link and
 	// through current, the way a Windows short path or junction does.
 	t.Setenv("SCOOP", rootLink)
 	t.Setenv("SCOOP_GLOBAL", "")
 	version := filepath.Join(real, "apps", "agent-manager", "0.43.0")
-	if err := os.MkdirAll(version, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(version, 0o755))
 	current := filepath.Join(real, "apps", "agent-manager", "current")
-	if err := os.Symlink(version, current); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(version, "agent-manager.exe"), []byte("Scoop build"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Symlink(version, current))
+	testenv.Must(t, os.WriteFile(filepath.Join(version, "agent-manager.exe"), []byte("Scoop build"), 0o755))
 	launch := filepath.Join(rootLink, "apps", "agent-manager", "current", "agent-manager.exe")
 	manager := DetectManager(launch)
 	if manager.Name != "Scoop" || manager.Advice == "" || manager.Delegated() {
@@ -345,20 +323,12 @@ func TestRestartTargetStaysWithTheOriginalInstall(t *testing.T) {
 func TestRestartTargetResolvesLinksBeforeTheVersionDirectoryIsRemoved(t *testing.T) {
 	prefix := t.TempDir()
 	old := filepath.Join(prefix, "Caskroom", "agent-manager", "0.47.1", "agent-manager")
-	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(old, nil, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(old), 0o755))
+	testenv.Must(t, os.WriteFile(old, nil, 0o755))
 	link := filepath.Join(prefix, "custom-link")
-	if err := os.Symlink(old, link); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Symlink(old, link))
 	resolved, err := filepath.EvalSymlinks(prefix)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got, want := RestartTarget(link), filepath.Join(resolved, "bin", "agent-manager"); got != want {
 		t.Fatalf("restart target = %q, want %q", got, want)
 	}

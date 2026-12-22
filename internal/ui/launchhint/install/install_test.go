@@ -10,6 +10,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/ui/composer"
 	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 type fakeRetry struct{}
@@ -54,9 +56,7 @@ func (r *fakeRoot) QueueRetry(retry Retry) { r.retries = append(r.retries, retry
 func tempImage(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "prompt.png")
-	if err := os.WriteFile(path, []byte("image"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte("image"), 0o600))
 	return path
 }
 

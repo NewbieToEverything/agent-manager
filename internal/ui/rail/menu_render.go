@@ -25,11 +25,15 @@ func (r *renderer) prepareMenu() {
 	for _, line := range menu {
 		width = max(width, ansi.StringWidth(line))
 	}
-	left := r.model.menu.anchorX + 1
-	if left+width > r.ctx.TerminalWidth {
-		left = max(r.model.menu.anchorX-width, 0)
+	anchorX, anchorY := r.model.menu.anchorX, r.model.menu.anchorY
+	if r.model.menu.atRow {
+		anchorX, anchorY = r.rowAnchor()
 	}
-	top := r.model.menu.anchorY
+	left := anchorX + 1
+	if left+width > r.ctx.TerminalWidth {
+		left = max(anchorX-width, 0)
+	}
+	top := anchorY
 	if top+len(menu) > r.ctx.TerminalHeight {
 		top = max(r.ctx.TerminalHeight-len(menu), 0)
 	}
@@ -37,16 +41,27 @@ func (r *renderer) prepareMenu() {
 	r.frame.MenuRect = Rect{Left: left, Top: top, Width: width, Height: len(menu)}
 }
 
+// rowAnchor is where the menu's row ends on screen, the spot a click on its
+// […] would have opened it from.
+func (r *renderer) rowAnchor() (int, int) {
+	for y, line := range r.frame.Lines {
+		if line.HitOK && line.Hit.key() == r.model.menu.key {
+			return r.ctx.Width - menuButtonWidth, r.ctx.BodyOriginY + y
+		}
+	}
+	return r.ctx.Width - menuButtonWidth, r.ctx.BodyOriginY
+}
+
 func (r renderer) renderMenu() []string {
 	glyphs := make([]string, len(r.model.menu.items))
 	need := menuMinWidth
 	for i, item := range r.model.menu.items {
-		glyphs[i] = r.menuGlyph(item.action)
+		glyphs[i] = r.menuGlyph(item)
 		need = max(need, ansi.StringWidth(item.label)+ansi.StringWidth(glyphs[i])+menuChrome+menuKeyGap)
 	}
 	width := min(need, menuMaxWidth, max(r.ctx.TerminalWidth, menuMinWidth))
 	inner := width - menuChrome
-	border := lipgloss.NewStyle().Foreground(lipgloss.Color(r.ctx.Theme.Border))
+	border := lipgloss.NewStyle().Foreground(colorOf(r.ctx.Theme.Border))
 	edge := border.Render("│")
 	background := mix(r.ctx.Theme.Bg, r.ctx.Theme.Surface, 0.35)
 	title := ansi.Truncate(r.model.menu.title, max(width-8, 1), "…")
@@ -60,15 +75,15 @@ func (r renderer) renderMenu() []string {
 		gap := strings.Repeat(" ", max(inner-ansi.StringWidth(item.label)-ansi.StringWidth(glyph), 1))
 		var line string
 		if i == r.model.menu.index {
-			ink := lipgloss.NewStyle().Foreground(lipgloss.Color(r.ctx.Theme.Bg)).Background(lipgloss.Color(r.ctx.Theme.Accent)).Bold(true)
+			ink := lipgloss.NewStyle().Foreground(colorOf(r.ctx.Theme.Bg)).Background(colorOf(r.ctx.Theme.Accent)).Bold(true)
 			if item.danger {
-				ink = ink.Background(lipgloss.Color(r.ctx.Theme.Errored))
+				ink = ink.Background(colorOf(r.ctx.Theme.Errored))
 			}
 			line = ink.Render(" " + item.label + gap + glyph + " ")
 		} else {
-			ink := lipgloss.NewStyle().Foreground(lipgloss.Color(r.ctx.Theme.Text))
+			ink := lipgloss.NewStyle().Foreground(colorOf(r.ctx.Theme.Text))
 			if item.danger {
-				ink = ink.Foreground(lipgloss.Color(r.ctx.Theme.Errored))
+				ink = ink.Foreground(colorOf(r.ctx.Theme.Errored))
 			}
 			line = " " + ink.Render(item.label) + gap + r.palette.subtle.Render(glyph) + " "
 		}
@@ -84,9 +99,12 @@ func cardTitleRow(width int, title string, border lipgloss.Style, mode presentat
 	return border.Render(left) + title + border.Render(right)
 }
 
-func (r renderer) menuGlyph(action ActionKind) string {
+func (r renderer) menuGlyph(item menuItem) string {
+	if item.key != "" {
+		return item.key
+	}
 	binding := ""
-	switch action {
+	switch item.action {
 	case Attach:
 		binding = keybind.Attach
 	case NewSession:
@@ -111,7 +129,7 @@ func (r renderer) menuGlyph(action ActionKind) string {
 		binding = keybind.Delete
 	case Prompt:
 		binding = keybind.Prompt
-	case CopyReply:
+	case CopyMenu:
 		binding = keybind.CopyReply
 	case NewTerminal:
 		binding = keybind.Terminal
@@ -131,5 +149,5 @@ func (r renderer) menuGlyph(action ActionKind) string {
 	if binding == "" {
 		return ""
 	}
-	return presentation.KeyLabel(r.ctx.GlyphMode, r.ctx.ListKeys.Binding(binding).Text("/", r.ctx.GlyphMode.Effective() == presentation.GlyphModeAdvanced))
+	return presentation.KeyLabel(r.ctx.GlyphMode, r.ctx.ListKeys.Binding(binding).Text("/", r.ctx.GlyphMode.Effective() != presentation.GlyphModeBasic))
 }

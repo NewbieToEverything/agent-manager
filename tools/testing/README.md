@@ -92,3 +92,11 @@ machine-specific elapsed-time threshold. Run correctness/race tests separately
 from profiling. This fixture complements the real-TUI harness: a claim that
 pauses or typing latency improved still needs a controlled live-pane replay
 with input-to-visible-echo measurements.
+
+## Nightly notes selectors
+
+`test_nightly_notes.py` extracts the jq selectors from `.github/workflows/nightly.yml` and runs them over `testdata/nightly-releases.json` and inline fixtures. It checks that the notes base ignores a nightly-shaped prerelease from any author other than `github-actions[bot]`, and that equal publication times order by release ID, then tag. CI runs it in the workflow lint job. It needs Python 3 and jq:
+
+```sh
+python3 tools/testing/test_nightly_notes.py
+```

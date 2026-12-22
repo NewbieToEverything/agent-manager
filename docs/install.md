@@ -79,7 +79,7 @@ Reads the GitHub release directly, so it needs no registry entry. Install tmux a
 go install github.com/YoanWai/agent-manager@latest
 ```
 
-Requires Go 1.27.4+, tmux 3.1+, and git; installs to `$(go env GOPATH)/bin`.
+Requires Go 1.27.5+, tmux 3.1+, and git; installs to `$(go env GOPATH)/bin`.
 
 ## Prebuilt binaries
 
@@ -230,11 +230,25 @@ Download the archive for the operating system and architecture, plus `checksums.
 Compare the archive's SHA-256 with its entry in `checksums.txt` using `sha256sum`
 on Linux, `shasum -a 256` on macOS, or `Get-FileHash -Algorithm SHA256` in PowerShell.
 Verify provenance with `gh attestation verify <archive> --repo wainmann/agent-manager --signer-workflow wainmann/agent-manager/.github/workflows/nightly.yml --source-ref refs/heads/main`.
-Extract into a separate directory and run that binary by its explicit path.
-Its version starts with `nightly-`. Automatic release updates and version-bounded
-feed messages are disabled for this version format. To return to stable, remove
-the separate binary and run the installed stable binary, or download a stable
-archive from the latest release. Package managers and install scripts track stable releases.
+For a direct install, opt in with `agent-manager update --channel nightly`.
+The installed binary's version selects the update channel. A `nightly-<8 hex>`
+build checks for newer published nightlies, and both `agent-manager update` and
+the TUI update action install them in place. A nightly counts as newer only when
+the release list still holds the running nightly and the candidate was published
+after it. When the running nightly has expired or been withdrawn, the release
+list can no longer prove a newer build, so neither path updates on its own. The
+messages panel says so and links here, and `agent-manager update` exits with the
+recovery command. `agent-manager update --channel nightly` then installs the latest
+published nightly, which can be older. Release highlights and
+version-bounded feed messages stay stable-only. Return to the newest stable
+release with `agent-manager update --channel stable`.
+
+For a package-manager install (Homebrew, Scoop, AUR, mise or Nix), extract a
+nightly archive into a separate directory and run that binary by its explicit
+path. `--channel nightly` refuses to replace a package manager's binary.
+Package managers and install scripts track stable releases. Remove the separate
+binary to return to the installed stable binary, or use
+`agent-manager update --channel stable` on the separate binary.
 
 ## Checking a download
 
@@ -310,7 +324,7 @@ $entries = @($userPath -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne $
 
 ### Settings and state
 
-Removing the binary keeps your settings, sessions and caches. They live in one directory. It is `AGENT_MANAGER_CONFIG_DIR` when that is set, otherwise `agent-manager` under `XDG_CONFIG_HOME` when that is set, otherwise `agent-manager` under your OS user config directory. It holds `state.db`, the release and message caches, and the generated hook and MCP files the launches load. On macOS it also holds the notification helper app. Delete it to remove everything:
+Removing the binary keeps your settings, sessions and caches. They live in one directory. It is `AGENT_MANAGER_CONFIG_DIR` when that is set, otherwise `agent-manager` under `XDG_CONFIG_HOME` when that is set (it must be an absolute path, and a relative value is an error), otherwise `agent-manager` under your OS user config directory. It holds `state.db`, the release and message caches, and the generated hook and MCP files the launches load. On macOS it also holds the notification helper app. Delete it to remove everything:
 
 ```bash
 rm -rf ~/Library/Application\ Support/agent-manager        # macOS

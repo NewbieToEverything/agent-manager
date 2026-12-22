@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/tmux"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // The record names the process the launch line execs into, which is the
@@ -26,9 +28,7 @@ func TestRecordCommandNamesTheProcessItExecsInto(t *testing.T) {
 		t.Fatalf("ReadAgent = %+v %v %v", agent, found, err)
 	}
 	pid, err := os.ReadFile(pidFile)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if strconv.Itoa(agent.PID)+"\n" != string(pid) || agent.Launch != 1700000000123 || agent.TTY == "" {
 		t.Fatalf("record = %+v, want pid %s and launch 1700000000123", agent, pid)
 	}

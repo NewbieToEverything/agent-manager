@@ -6,6 +6,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/store"
 	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func openStore(t *testing.T) *store.Store {
@@ -39,9 +41,7 @@ func TestSaveRequestRunsAgainstTheStore(t *testing.T) {
 // A removal runs the same way and reports the list without the row.
 func TestSaveRemoveRunReadsTheListBack(t *testing.T) {
 	st := openStore(t)
-	if err := st.AddConnection(store.Connection{Name: "box", Destination: "me@box"}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.AddConnection(store.Connection{Name: "box", Destination: "me@box"}))
 	result, err := SaveRequest{Op: SaveRemove, Name: "box"}.Run(Services{Store: st})
 	if err != nil {
 		t.Fatalf("run: %v", err)

@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/YoanWai/agent-manager/internal/ui/composer"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
@@ -25,6 +26,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // pasteQuickImage runs a full ctrl+v paste against a fake clipboard that
@@ -55,9 +58,7 @@ func pasteQuickImage(t *testing.T, m *Model, path string) int {
 func tempImage(t *testing.T, name string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, []byte("png-bytes"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte("png-bytes"), 0o644))
 	return path
 }
 
@@ -114,9 +115,7 @@ func TestOpenQuickModeDefersSettingsReadAndGuardsDefaults(t *testing.T) {
 		cmd := m.openQuickMode()
 		m.handleQuickKey(tea.KeyMsg{Type: tea.KeyTab})
 		chosen := m.quickTool()
-		if err := m.services.store.SetSetting("default_tool", "ready-tool"); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.SetSetting("default_tool", "ready-tool"))
 		m.applyTestMsg(t, cmd())
 		if got := m.quickTool(); got != chosen {
 			t.Fatalf("async defaults replaced local quick tool: got %q want %q", got, chosen)
@@ -127,9 +126,7 @@ func TestOpenQuickModeDefersSettingsReadAndGuardsDefaults(t *testing.T) {
 		m := buildModel(t)
 		cmd := m.openQuickMode()
 		generation := m.quick().Gen
-		if err := m.services.store.SetSetting("default_tool", "ready-tool"); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.SetSetting("default_tool", "ready-tool"))
 		loaded := cmd()
 		m.openQuickMode()
 		if m.quick().Gen == generation {
@@ -145,9 +142,7 @@ func TestOpenQuickModeDefersSettingsReadAndGuardsDefaults(t *testing.T) {
 func TestQuickPromptDeadSessionSetsError(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if err := m.services.store.SetKeys(m.services.listKeys.With(keybind.Revive, bindingOf(t, "U")).With(keybind.Restart, bindingOf(t))); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetKeys(m.services.listKeys.With(keybind.Revive, keybindtest.Binding(t, "U")).With(keybind.Restart, keybindtest.Binding(t))))
 	createSession(t, m, "gone", t.TempDir(), "")
 
 	sess := m.sessionRows()[0]
@@ -704,9 +699,7 @@ func TestQuickRemembersLastSpawnTool(t *testing.T) {
 
 func TestQuickRemembersLastSpawnWorktree(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(repo, 0o755))
 	initGitRepo(t, repo)
 	m := quickGroupModel(t, repo)
 	m.openQuickMode()
@@ -731,9 +724,7 @@ func TestQuickRemembersLastSpawnWorktree(t *testing.T) {
 
 func TestQuickHiddenLastToolFallsBackToSettings(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(repo, 0o755))
 	initGitRepo(t, repo)
 	m := quickGroupModel(t, repo)
 	m.openQuickMode()
@@ -749,9 +740,7 @@ func TestQuickHiddenLastToolFallsBackToSettings(t *testing.T) {
 	m.applyCmd(t, cmd)
 	closeQuick(m)
 
-	if err := m.services.store.SetHiddenTools(map[string]bool{m.ledger.spawner.LastSpawnTool: true}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetHiddenTools(map[string]bool{m.ledger.spawner.LastSpawnTool: true}))
 
 	m.applyTestMsg(t, m.openQuickMode()())
 	m.applyTestMsg(t, m.quickWorktreeProbeCmd(false)())
@@ -923,9 +912,7 @@ func TestQuickWorktreeGatedInNonRepoGroup(t *testing.T) {
 
 func TestQuickSpawnUsesGroupWorktreeDefault(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(repo, 0o755))
 	initGitRepo(t, repo)
 	m := quickGroupModel(t, repo)
 	if err := m.services.store.SetGroupWorktree("grp", "on"); err != nil {
@@ -955,9 +942,7 @@ func TestQuickSpawnUsesGroupWorktreeDefault(t *testing.T) {
 
 func TestQuickWorktreeToggleOverridesGroupDefault(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(repo, 0o755))
 	initGitRepo(t, repo)
 	m := quickGroupModel(t, repo)
 	if err := m.services.store.SetGroupWorktree("grp", "on"); err != nil {
@@ -1225,7 +1210,7 @@ func TestQuickPromptModeLeadsTheFooterAndNamesTheOpenBar(t *testing.T) {
 	if !strings.Contains(footer, uitheme.KeyCapLead("space", "quick prompt mode")) {
 		t.Fatalf("footer should carry the filled quick prompt mode binding:\n%q", footer)
 	}
-	m.services.listKeys = m.services.listKeys.With(keybind.Prompt, bindingOf(t))
+	m.services.listKeys = m.services.listKeys.With(keybind.Prompt, keybindtest.Binding(t))
 	if strings.Contains(m.listFooter(), "quick prompt mode") {
 		t.Fatalf("an unbound prompt key should leave the lead out:\n%s", ansi.Strip(m.listFooter()))
 	}
@@ -1314,9 +1299,7 @@ func TestQuickSendUncertainClearsAcceptedDraftWithoutRetry(t *testing.T) {
 		t.Fatalf("uncertain result = %q", m.errBar.text)
 	}
 	stored, err := m.services.store.Get(m.sessionRows()[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if stored.LastPrompt != "" {
 		t.Fatalf("uncertain send recorded confirmed prompt %q", stored.LastPrompt)
 	}
@@ -1327,9 +1310,7 @@ func TestQuickSendDoesNotFabricateMetadataWhenGuardLosesRace(t *testing.T) {
 	m := buildModel(t)
 	createSession(t, m, "target", t.TempDir(), "")
 	captured := m.sessionRows()[0]
-	if err := m.services.store.SetAcked(captured.ID, true); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAcked(captured.ID, true))
 	for i := range m.workspace.sessions {
 		if m.workspace.sessions[i].ID == captured.ID {
 			m.workspace.sessions[i].Acked = true
@@ -1340,9 +1321,7 @@ func TestQuickSendDoesNotFabricateMetadataWhenGuardLosesRace(t *testing.T) {
 	m.quick().Input.SetValue("race with relaunch")
 	m.services.quickSessionExists = func(*tmux.Driver, string) (bool, error) { return true, nil }
 	m.services.quickSendText = func(*tmux.Driver, string, string) (tmux.SendResult, error) {
-		if err := m.services.store.SetAgentLaunchedAt(captured.ID, time.Now().Add(time.Minute)); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.SetAgentLaunchedAt(captured.ID, time.Now().Add(time.Minute)))
 		return tmux.SendResult{Phase: tmux.SendPhaseSubmitted}, nil
 	}
 
@@ -1467,9 +1446,7 @@ func TestRetainedQuickPromptReadsTheCurrentGlyphMode(t *testing.T) {
 
 func TestQuickWorktreeMarkKeepsItsKeyboardAndMouseTarget(t *testing.T) {
 	m := buildModel(t)
-	if err := m.services.store.CreateGroup("work", gitTestRepo(t)); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", gitTestRepo(t)))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()

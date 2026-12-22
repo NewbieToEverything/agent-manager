@@ -169,3 +169,26 @@ func TestWindowDirectionsKeepBoundsAndInput(t *testing.T) {
 		}
 	}
 }
+
+// The sequence is kept per profile: a profile change mid-run must answer
+// with that profile's sequence, never the one worked out before.
+func TestColorSequenceFollowsTheProfile(t *testing.T) {
+	previous := lipgloss.ColorProfile()
+	t.Cleanup(func() { lipgloss.SetColorProfile(previous) })
+	for range 2 {
+		for _, profile := range []termenv.Profile{termenv.TrueColor, termenv.ANSI256, termenv.ANSI, termenv.Ascii} {
+			lipgloss.SetColorProfile(profile)
+			for _, hex := range []string{"#0f1115", "#c6ccd6", "#ffffff", "#7aa2f7"} {
+				for _, background := range []bool{false, true} {
+					want := ""
+					if sequence := profile.Color(hex).Sequence(background); sequence != "" {
+						want = "\x1b[" + sequence + "m"
+					}
+					if got := ColorSequence(hex, background); got != want {
+						t.Fatalf("%s %s background=%t: got %q, want %q", profile.Name(), hex, background, got, want)
+					}
+				}
+			}
+		}
+	}
+}

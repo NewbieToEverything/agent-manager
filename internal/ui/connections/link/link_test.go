@@ -13,6 +13,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/remote/remotetest"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/store"
+	"github.com/YoanWai/agent-manager/internal/testenv"
 	uiconnections "github.com/YoanWai/agent-manager/internal/ui/connections"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
@@ -77,7 +78,16 @@ func (f *ssh) taken() [][]string {
 
 func newClient(t *testing.T, fake *ssh) *remote.Client {
 	t.Helper()
-	return remote.New(t.TempDir(), remote.WithRunner(fake.run))
+	return testClient(t, remote.WithRunner(fake.run))
+}
+
+// testClient makes a client on a throwaway profile and removes the control
+// directory the first call creates under /tmp.
+func testClient(t *testing.T, opts ...remote.Option) *remote.Client {
+	t.Helper()
+	profile := t.TempDir()
+	testenv.RemoveIfNew(t, remote.ControlDir(profile))
+	return remote.New(profile, opts...)
 }
 
 func listedState(t *testing.T, fake *ssh) State {
@@ -169,6 +179,18 @@ func TestRailHostsNameTheTrouble(t *testing.T) {
 	}
 	if host.Err == "" {
 		t.Fatal("the host's error was dropped")
+	}
+}
+
+// A remote row's copy menu offers the branch and conversation id the host
+// reported.
+func TestRailHostsCarryTheCopyMenuValues(t *testing.T) {
+	state := listedState(t, &ssh{})
+	state.Refreshed("box", state.Gen(), Facts(remote.HostState{OK: true, Snapshot: sessioncmd.Snapshot{
+		Sessions: []sessioncmd.Session{{ID: "s1", Name: "api", Branch: "am/api", AgentSessionID: "conv-1"}},
+	}}))
+	if got := state.RailHosts()[0].Sessions[0]; got.Branch != "am/api" || got.AgentSessionID != "conv-1" {
+		t.Fatalf("rail session = %+v", got)
 	}
 }
 
@@ -318,3 +340,34 @@ type exitStatus int
 
 func (e exitStatus) Error() string { return "exit status" }
 func (e exitStatus) ExitCode() int { return int(e) }
+
+func TestPollLeavesAHostItJustRefreshedAlone(t *testing.T) {
+	fake := &ssh{snapshot: sessioncmd.Snapshot{Version: sessioncmd.SnapshotVersion, ManagerAwake: true}}
+	state := listedState(t, fake)
+	root := &recorder{}
+	state.Route(root, state.Poll()())
+	if again := state.Poll(); again != nil {
+		t.Fatal("the poll refreshed a host it refreshed a moment ago")
+	}
+	if state.PollHost("box") == nil {
+		t.Fatal("a refresh after an action waited for the poll")
+	}
+}
+
+func TestARefreshRefusedForOneInFlightStartsWhenItLands(t *testing.T) {
+	fake := &ssh{snapshot: sessioncmd.Snapshot{Version: sessioncmd.SnapshotVersion, ManagerAwake: true}}
+	state := listedState(t, fake)
+	root := &recorder{}
+	state.Route(root, state.Poll()())
+	timed := state.PollHost("box")
+	if state.PollHost("box") != nil {
+		t.Fatal("a second refresh started while the first was in flight")
+	}
+	owed, _ := state.Route(root, timed())
+	if owed == nil {
+		t.Fatal("the refresh an action asked for was dropped with the one in flight")
+	}
+	if again, _ := state.Route(root, owed()); again != nil {
+		t.Fatal("a landed refresh started another nobody asked for")
+	}
+}

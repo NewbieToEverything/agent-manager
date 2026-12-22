@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/pwsh"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // psmuxSession creates a managed session running command and waits for its
@@ -39,16 +41,19 @@ func prefixedID(prefix string) string {
 func waitForPaneLine(t *testing.T, driver *Driver, id, want string) {
 	t.Helper()
 	var pane string
-	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+	if testenv.WaitFor(15*time.Second, func() bool {
 		var err error
 		if pane, err = driver.CapturePane(id); err != nil {
 			t.Fatalf("CapturePane: %v", err)
 		}
 		for _, line := range strings.Split(stripANSI(pane), "\n") {
 			if strings.TrimSpace(line) == want {
-				return
+				return true
 			}
 		}
+		return false
+	}) {
+		return
 	}
 	t.Fatalf("pane never showed %q:\n%s", want, pane)
 }
@@ -234,18 +239,17 @@ func TestPsmuxRunInPaneDeliversALongCommand(t *testing.T) {
 	}
 	want := "abc123 " + payload
 	var got string
-	for deadline := time.Now().Add(15 * time.Second); got != want && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+	testenv.WaitFor(15*time.Second, func() bool {
 		data, _ := os.ReadFile(marker)
 		got = string(data)
-	}
+		return got == want
+	})
 	if got != want {
 		pane, _ := driver.CapturePane(id)
 		t.Fatalf("the pane wrote %d bytes, want the session env and the %d-byte payload; pane:\n%s", len(got), len(payload), pane)
 	}
 	left, err := filepath.Glob(filepath.Join(os.TempDir(), "am-relaunch-"+id+"*"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(left) != 0 {
 		t.Fatalf("relaunch scripts left behind: %v", left)
 	}
@@ -266,10 +270,11 @@ func TestPsmuxRunInPaneDropsAKeyTheProfileNoLongerHas(t *testing.T) {
 		t.Fatalf("RunInPane: %v", err)
 	}
 	var got string
-	for deadline := time.Now().Add(15 * time.Second); got == "" && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+	testenv.WaitFor(15*time.Second, func() bool {
 		data, _ := os.ReadFile(marker)
 		got = string(data)
-	}
+		return got != ""
+	})
 	if got != "True|two" {
 		pane, _ := driver.CapturePane(id)
 		t.Fatalf("relaunched agent saw %q, want the dropped key gone and the kept one updated; pane:\n%s", got, pane)
@@ -306,9 +311,10 @@ func TestPsmuxPromptWithQuotesStaysOneArgument(t *testing.T) {
 	}
 	t.Cleanup(func() { driver.Kill(id) })
 	var got []byte
-	for deadline := time.Now().Add(15 * time.Second); got == nil && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+	testenv.WaitFor(15*time.Second, func() bool {
 		got, _ = os.ReadFile(file)
-	}
+		return got != nil
+	})
 	if string(got) != prompt {
 		pane, _ := driver.CapturePane(id)
 		t.Fatalf("the agent got arguments %q, want the one argument %q; pane:\n%s", strings.Split(string(got), "\n"), prompt, pane)
@@ -341,6 +347,14 @@ func TestParsePsmuxVersion(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), tc.wantErr) {
 			t.Errorf("%s: error %q does not mention %q", tc.name, err, tc.wantErr)
+		}
+	}
+}
+
+func TestCapturePrintNeverLeaksOnPsmux(t *testing.T) {
+	for _, version := range []string{psmuxMinimum, "3.5a"} {
+		if capturePrintLeaks(version) {
+			t.Errorf("capturePrintLeaks(%q) = true on psmux, which is not tmux", version)
 		}
 	}
 }

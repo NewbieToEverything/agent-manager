@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
@@ -137,7 +138,7 @@ func TestContentUsesFreshStylesOnEveryRender(t *testing.T) {
 
 func TestContentFollowsCustomBindingLabels(t *testing.T) {
 	ctx := testContext(84)
-	ctx.ListKeys = ctx.ListKeys.With(keybind.NewSession, bindingOf(t, "N"))
+	ctx.ListKeys = ctx.ListKeys.With(keybind.NewSession, keybindtest.Binding(t, "N"))
 	body := ansi.Strip(strings.Join(New(Global).Content(ctx).Lines, "\n"))
 	found, stale := false, false
 	for _, line := range strings.Split(body, "\n") {

@@ -237,7 +237,9 @@ Pressing `r` in the messages modal bypasses both local cache ages and refreshes
 the release catalog and editorial feed from GitHub. Normal background checks do
 no network or parsing work on the render path. The release catalog and the
 editorial feed both check every 10 minutes with an HTTP ETag, independent of
-the installed version. Each is cached in a file of its own format,
+the installed version. The release list spans several pages, and each page
+keeps its own ETag, so an unchanged first page still revalidates the pages
+after it. Each is cached in a file of its own format,
 `release-catalog.json` and `feed-messages.json`, stamped with the parser that
 wrote it. A build that finds another parser's stamp downloads the whole list
 once. `update-check.json` belongs to versions before v0.40.0 and is read only

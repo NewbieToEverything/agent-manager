@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestAddContributorsDeduplicates(t *testing.T) {
@@ -20,9 +22,7 @@ func TestAddContributorsDeduplicates(t *testing.T) {
 func TestWriteContributorImage(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(outDir, 0o755))
 	red := image.NewNRGBA(image.Rect(0, 0, avatarSize, avatarSize))
 	blue := image.NewNRGBA(image.Rect(0, 0, avatarSize, avatarSize))
 	for y := range avatarSize {
@@ -31,18 +31,12 @@ func TestWriteContributorImage(t *testing.T) {
 			blue.SetNRGBA(x, y, color.NRGBA{B: 255, A: 255})
 		}
 	}
-	if err := writeContributorImage([]*image.NRGBA{red, blue}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, writeContributorImage([]*image.NRGBA{red, blue}))
 	file, err := os.Open(filepath.Join(outDir, "contributors.png"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer file.Close()
 	got, _, err := image.Decode(file)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.Bounds() != image.Rect(0, 0, avatarSize*2+avatarGap, avatarSize) {
 		t.Fatalf("image bounds = %v", got.Bounds())
 	}

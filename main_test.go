@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -27,6 +28,8 @@ import (
 	uifocus "github.com/YoanWai/agent-manager/internal/ui/focus"
 	uiterminal "github.com/YoanWai/agent-manager/internal/ui/terminal"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestMain(m *testing.M) {
@@ -146,9 +149,7 @@ func TestMainNonInteractiveStartDoesNotNeedMultiplexer(t *testing.T) {
 				"Path", empty,
 			)
 			devNull, err := os.Open(os.DevNull)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			t.Cleanup(func() { devNull.Close() })
 			cmd.Stdin = devNull
 			var stdout, stderr bytes.Buffer
@@ -190,12 +191,8 @@ func TestMainNonInteractiveStartReportsHelpFailures(t *testing.T) {
 	t.Run("state db", func(t *testing.T) {
 		root := t.TempDir()
 		env, configDir := nonInteractiveConfigDir(root)
-		if err := os.MkdirAll(configDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(configDir, "state.db"), []byte("not a database"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.MkdirAll(configDir, 0o755))
+		testenv.Must(t, os.WriteFile(filepath.Join(configDir, "state.db"), []byte("not a database"), 0o644))
 		// An empty AGENT_MANAGER_CONFIG_DIR makes the child test binary plant its own config dir.
 		assertNonInteractiveFailure(t, append(env, "AGENT_MANAGER_CONFIG_DIR", configDir), "not a database")
 	})
@@ -231,9 +228,7 @@ func assertNonInteractiveFailure(t *testing.T, env []string, wantErr string) {
 	empty := t.TempDir()
 	cmd.Env = replaceEnv(cmd.Env, append(env, "PATH", empty, "Path", empty)...)
 	devNull, err := os.Open(os.DevNull)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { devNull.Close() })
 	cmd.Stdin = devNull
 	var stdout, stderr bytes.Buffer
@@ -297,6 +292,46 @@ func TestMainDispatchesNonInteractiveCommands(t *testing.T) {
 				t.Fatalf("agent-manager %s output does not contain %q:\n%s", strings.Join(tt.args, " "), tt.want, out)
 			}
 		})
+	}
+}
+
+func TestRestartHandsOffArgumentsStreamsAndExitStatus(t *testing.T) {
+	const stage = "AGENT_MANAGER_RESTART_TEST"
+	const flag = "--literal-flag"
+	switch os.Getenv(stage) {
+	case "start":
+		t.Setenv(stage, "replacement")
+		exe, err := os.Executable()
+		testenv.Must(t, err)
+		t.Fatalf("restart returned to the old process: %v", restart(exe))
+	case "replacement":
+		if _, err := io.Copy(os.Stdout, os.Stdin); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Fprintln(os.Stdout, os.Args[len(os.Args)-2:]); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintln(os.Stderr, "replacement diagnostic")
+		os.Exit(23)
+	}
+	if os.Args[len(os.Args)-1] == flag {
+		t.Fatal("replacement process lost its environment")
+	}
+
+	cmd := mainTestCommand(t, "argument with spaces", flag)
+	cmd.Env = append(cmd.Env, stage+"=start")
+	cmd.Stdin = strings.NewReader("replacement input\n")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	var exitErr *exec.ExitError
+	if err := cmd.Run(); !errors.As(err, &exitErr) || exitErr.ExitCode() != 23 {
+		t.Fatalf("restart exit = %v, want status 23\nstdout: %s\nstderr: %s", err, &stdout, &stderr)
+	}
+	if want := "replacement input\n[argument with spaces --literal-flag]\n"; stdout.String() != want {
+		t.Errorf("replacement stdout = %q, want %q", stdout.String(), want)
+	}
+	if want := "replacement diagnostic\n"; stderr.String() != want {
+		t.Errorf("replacement stderr = %q, want %q", stderr.String(), want)
 	}
 }
 
@@ -595,6 +630,43 @@ func TestCallerSessionFallsBackToTheVariableOnlyWhenTheAncestryIsHidden(t *testi
 	}
 }
 
+func TestWithConfigDirResolvesCallerOnlyWhenAsked(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AGENT_MANAGER_CONFIG_DIR", dir)
+	savedAncestry := callerAncestry
+	t.Cleanup(func() { callerAncestry = savedAncestry })
+	var caller string
+	lookups := 0
+	callerAncestry = func() (string, bool) {
+		lookups++
+		return caller, true
+	}
+
+	command := withConfigDir(func(args []string, resolveCaller func() string, configDir string) error {
+		if configDir != dir {
+			t.Fatalf("config dir = %q, want %q", configDir, dir)
+		}
+		if args[0] == "global" {
+			return nil
+		}
+		for range 2 {
+			if got := resolveCaller(); got != args[0] {
+				t.Fatalf("caller = %q, want %q", got, args[0])
+			}
+		}
+		return nil
+	})
+	if err := command([]string{"global"}); err != nil || lookups != 0 {
+		t.Fatalf("global command: %v, caller lookups = %d, want 0", err, lookups)
+	}
+	for i, id := range []string{"ca11ab1e", "0a11ed00"} {
+		caller = id
+		if err := command([]string{id}); err != nil || lookups != i+1 {
+			t.Fatalf("command for %q: %v, caller lookups = %d, want %d", id, err, lookups, i+1)
+		}
+	}
+}
+
 // A subcommand run outside tmux, or on a machine without it, has no pane to
 // ask, and says which of the two ways to identify a caller failed.
 func TestCallerSessionOutsideTmuxLeavesTheCommandToExplainIt(t *testing.T) {
@@ -636,6 +708,23 @@ func TestServeExitsWhenAnotherServeHoldsTheProfile(t *testing.T) {
 	}
 }
 
+func TestServeReleasesProfileLockAfterStartupFailure(t *testing.T) {
+	dir := t.TempDir()
+	empty := t.TempDir()
+	t.Chdir(empty)
+	t.Setenv("PATH", empty)
+	previous := termseq.Out
+	t.Cleanup(func() { termseq.Out = previous })
+	if err := runServe(io.Discard, io.Discard, nil, dir, nil); !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("serve without %s = %v, want missing executable error", tmux.Binary, err)
+	}
+	release, acquired, err := app.LockServe(dir)
+	if err != nil || !acquired {
+		t.Fatalf("another serve could not lock the profile after startup failed: acquired=%v, err=%v", acquired, err)
+	}
+	defer release()
+}
+
 // The SSH client runs `serve --background` with no --json and reads the
 // line it prints as JSON.
 func TestServeBackgroundPrintsWhetherItStartedOne(t *testing.T) {
@@ -671,12 +760,8 @@ func TestServeSendsTerminalSequencesToStderr(t *testing.T) {
 	defer release()
 	out, errs := &bytes.Buffer{}, &bytes.Buffer{}
 	start := func([]string, string) (int, error) { t.Fatal("serve started a manager"); return 0, nil }
-	if err := runServe(out, errs, nil, dir, start); err != nil {
-		t.Fatal(err)
-	}
-	if err := termseq.Emit("\a"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, runServe(out, errs, nil, dir, start))
+	testenv.Must(t, termseq.Emit("\a"))
 	if strings.Contains(out.String(), "\a") || !strings.Contains(errs.String(), "\a") {
 		t.Fatalf("serve stdout %q, stderr %q: the bell belongs on stderr", out.String(), errs.String())
 	}
@@ -692,7 +777,5 @@ func TestACommandSendsTerminalSequencesToStderr(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 }

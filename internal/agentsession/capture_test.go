@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 type hermesRow struct {
@@ -27,13 +29,9 @@ func writeHermesStore(t *testing.T, rows ...hermesRow) string {
 
 func writeHermesStoreAt(t *testing.T, path string, rows ...hermesRow) string {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	if _, err := db.ExecContext(context.Background(), `CREATE TABLE sessions (
 		id TEXT PRIMARY KEY,
@@ -67,9 +65,7 @@ func writeHermesStoreAt(t *testing.T, path string, rows ...hermesRow) string {
 func setHermesActivity(t *testing.T, path, id string, at time.Time) {
 	t.Helper()
 	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer db.Close()
 	if _, err := db.ExecContext(context.Background(), `UPDATE sessions SET last_activity_at = ? WHERE id = ?`,
 		float64(at.UnixNano())/float64(time.Second), id); err != nil {
@@ -82,9 +78,7 @@ func setHermesActivity(t *testing.T, path, id string, at time.Time) {
 func addHermesMessage(t *testing.T, path, sessionID string, at time.Time) {
 	t.Helper()
 	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer db.Close()
 	if _, err := db.ExecContext(context.Background(), `INSERT INTO messages (session_id, timestamp) VALUES (?, ?)`,
 		sessionID, float64(at.UnixNano())/float64(time.Second)); err != nil {
@@ -94,15 +88,9 @@ func addHermesMessage(t *testing.T, path, sessionID string, at time.Time) {
 
 func writeFile(t *testing.T, path, content string, modTime time.Time) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(path, modTime, modTime); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	testenv.Must(t, os.WriteFile(path, []byte(content), 0o644))
+	testenv.Must(t, os.Chtimes(path, modTime, modTime))
 }
 
 // setHome points os.UserHomeDir at dir: it reads HOME on Unix and
@@ -322,9 +310,7 @@ func TestOpencodeListEntryDecodesTheCLIRow(t *testing.T) {
 	row := `[{"id":"ses_eb8192175ffea6gsra76daLse9","title":"Greeting","updated":1792207675880,` +
 		`"created":1792207675035,"projectId":"8a5b962fcf81bd76d3cda282b2b948a94f4c15be","directory":"/tmp/ocproj"}]`
 	var entries []opencodeListEntry
-	if err := json.Unmarshal([]byte(row), &entries); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal([]byte(row), &entries))
 	want := opencodeListEntry{ID: "ses_eb8192175ffea6gsra76daLse9", Directory: "/tmp/ocproj", Created: 1792207675035, Updated: 1792207675880}
 	if len(entries) != 1 || entries[0] != want {
 		t.Fatalf("decoded %+v, want %+v", entries, want)
@@ -377,9 +363,7 @@ func TestHermesStateDBFollowsHermesHome(t *testing.T) {
 func TestHermesStateDBFollowsStickyProfile(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HERMES_HOME", home)
-	if err := os.WriteFile(filepath.Join(home, "active_profile"), []byte("coder\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(home, "active_profile"), []byte("coder\n"), 0o644))
 	want := filepath.Join(home, "profiles", "coder", "state.db")
 	if got := hermesStateDB(managerEnv, ""); got != want {
 		t.Fatalf("hermesStateDB() = %q want %q", got, want)
@@ -609,9 +593,7 @@ func TestFileStoresRefuseAnUnreadableConversation(t *testing.T) {
 			if runtime.GOOS == "windows" {
 				t.Skip("chmod cannot deny reads on Windows")
 			}
-			if err := os.Chmod(unreadable, 0); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, os.Chmod(unreadable, 0))
 			if snapshot, ok := store.snapshot(root, cwd); ok {
 				t.Fatalf("snapshot = %v past an unreadable conversation; want unavailable", snapshot)
 			}
@@ -630,9 +612,7 @@ func TestFileStoresSkipAnOversizedRecord(t *testing.T) {
 			root, cwd := t.TempDir(), t.TempDir()
 			path := store.write(t, root, cwd, "first", time.Now())
 			oversized := strings.Repeat("x", 1024*1024+1) + "\n"
-			if err := os.WriteFile(path, []byte(oversized), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, os.WriteFile(path, []byte(oversized), 0o644))
 			if snapshot, ok := store.snapshot(root, cwd); !ok || len(snapshot) != 0 {
 				t.Fatalf("snapshot = %v, %v; want empty, true", snapshot, ok)
 			}

@@ -6,6 +6,7 @@ package presentation
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -31,12 +32,43 @@ func PadRight(s string, width int) string {
 // foreground under the live color profile, so a 256-color terminal gets an
 // indexed sequence. It is empty when the profile has no colors.
 func ColorSequence(hex string, background bool) string {
-	sequence := lipgloss.ColorProfile().Color(hex).Sequence(background)
-	if sequence == "" {
-		return ""
+	// Read once: the answer is kept under the profile it was worked out for.
+	profile := lipgloss.ColorProfile()
+	key := colorSequenceKey{profile: int(profile), hex: hex, background: background}
+	colorSequences.RLock()
+	sequence, resolved := colorSequences.byColor[key]
+	colorSequences.RUnlock()
+	if resolved {
+		return sequence
 	}
-	return "\x1b[" + sequence + "m"
+	if sequence = profile.Color(hex).Sequence(background); sequence != "" {
+		sequence = "\x1b[" + sequence + "m"
+	}
+	colorSequences.Lock()
+	if len(colorSequences.byColor) >= colorSequenceCap {
+		clear(colorSequences.byColor)
+	}
+	colorSequences.byColor[key] = sequence
+	colorSequences.Unlock()
+	return sequence
 }
+
+// colorSequences keeps what ColorSequence worked out. Every painted row asks
+// for its fill, and on an indexed profile each answer is a search of the
+// 256-color cube. The profile is part of the key because it can change
+// while the manager runs.
+var colorSequences = struct {
+	sync.RWMutex
+	byColor map[colorSequenceKey]string
+}{byColor: map[colorSequenceKey]string{}}
+
+type colorSequenceKey struct {
+	profile    int
+	hex        string
+	background bool
+}
+
+const colorSequenceCap = 1024
 
 // Fill paints bg under every cell of a styled line. Each segment's own
 // reset would end the fill partway across, so every reset sets it again.
@@ -165,5 +197,5 @@ func OverflowLabel(mode GlyphMode, count int, above bool) string {
 	if mode.Effective() == GlyphModeBasic {
 		return fmt.Sprintf("%d more %s", count, direction)
 	}
-	return fmt.Sprintf("%s %d more", glyph, count)
+	return fmt.Sprintf("%s %d more", NavigationLabel(mode, glyph), count)
 }

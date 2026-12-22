@@ -138,6 +138,10 @@ func controlUnavailable() error {
 	return fmt.Errorf("%w: its client panics on wide pane lines", ErrControlUnavailable)
 }
 
+// askToLeave reports that the client was not asked: a process here takes
+// no signal short of a kill, so a canceled open kills its client at once.
+func askToLeave(*exec.Cmd) bool { return false }
+
 // sessionMissingExit reports has-session's answer for a session that is
 // gone. psmux runs a server per session, so it finds none to ask and exits
 // 1 without saying why.
@@ -288,7 +292,7 @@ func recordRootBindings(keys []string) [][]string {
 func (d *Driver) eachServer(fn func(id string) error) error {
 	out, err := d.run("list-sessions", "-F", "#{session_name}")
 	if err != nil {
-		if noServer(err.Error()) {
+		if noServer(commandOutput(err)) {
 			return nil
 		}
 		return err
@@ -317,6 +321,12 @@ func (d *Driver) SocketPath() string {
 	path := filepath.Join(psmuxDir(), d.socket)
 	d.socketPath.Store(&path)
 	return path
+}
+
+// FocusEndpoint is the Unix socket the manager running this namespace
+// answers focus requests on, beside the registry psmux keeps for it.
+func (d *Driver) FocusEndpoint() string {
+	return d.SocketPath() + ".focus"
 }
 
 // psmuxDir is where psmux keeps its registry: PSMUX_DATA_DIR when it is an

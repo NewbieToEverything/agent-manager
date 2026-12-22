@@ -108,7 +108,7 @@ func (m Manager) Upgraded(execPath, current, expected string) (string, bool, err
 	if _, ok := parseVersion(version); !ok {
 		return target, false, fmt.Errorf("%s reported an invalid version %q", target, version)
 	}
-	if _, ok := parseVersion(current); !ok {
+	if _, ok := parseVersion(current); !ok && !IsNightly(current) {
 		return target, false, fmt.Errorf("cannot compare installed version %s with running version %q", version, current)
 	}
 	if Newer(current, version) {
@@ -117,7 +117,7 @@ func (m Manager) Upgraded(execPath, current, expected string) (string, bool, err
 	if Newer(expected, version) {
 		return target, false, fmt.Errorf("installed version %s did not reach the offered version %s", version, expected)
 	}
-	return target, Newer(version, current), nil
+	return target, IsNightly(current) || Newer(version, current), nil
 }
 
 type channelCache struct {

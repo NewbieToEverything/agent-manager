@@ -307,7 +307,7 @@ func (m *Model) routeNoticesMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return routed(m, nil)
 	}
 	if cmd, ok := m.release.Route(releaseRoot{m}, msg); ok {
-		return routed(m, cmd)
+		return routed(m, tea.Batch(cmd, m.announceUpdate(msg)))
 	}
 	return nil, nil, false
 }
@@ -315,3 +315,18 @@ func (m *Model) routeNoticesMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 // RestartPath is the binary main execs into after the program exits;
 // empty when no self-update happened this run.
 func (m *Model) RestartPath() string { return m.release.RestartPath }
+
+// announceUpdate emits the update_available hook event for the newer
+// release a successful check just found. The marker write runs off the
+// event loop.
+func (m *Model) announceUpdate(msg tea.Msg) tea.Cmd {
+	found, ok := msg.(uirelease.UpdateMsg)
+	if !ok || found.Failed || found.Latest == "" {
+		return nil
+	}
+	st, events, version, dir := m.services.store, m.services.events, m.release.Version, m.services.configDir
+	return func() tea.Msg {
+		lifecyclehook.LogAnnounceError(dir, lifecyclehook.EventUpdateAvailable, lifecyclehook.AnnounceUpdateAvailable(st, events, version, found.Latest, found.URL))
+		return nil
+	}
+}

@@ -1,0 +1,20 @@
+[
+  [
+    {
+      "id": 1,
+      "tag_name": "nightly-11111111",
+      "prerelease": true,
+      "draft": false,
+      "published_at": "2026-01-01T00:00:00Z",
+      "author": {"login": "github-actions[bot]"}
+    },
+    {
+      "id": 2,
+      "tag_name": "nightly-22222222",
+      "prerelease": true,
+      "draft": false,
+      "published_at": "2026-01-02T00:00:00Z",
+      "author": {"login": "maintainer"}
+    }
+  ]
+]

@@ -8,14 +8,14 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func holdServeLock(t *testing.T, profileDir string) {
 	t.Helper()
 	file, err := os.OpenFile(filepath.Join(profileDir, ServeLock), os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { file.Close() })
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		t.Fatalf("hold the serve lock: %v", err)

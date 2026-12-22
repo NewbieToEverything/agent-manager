@@ -234,9 +234,7 @@ func TestAttachWorkerKeepsWorking(t *testing.T) {
 func TestDetachProbeReadsAndClearsInOneStep(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	createSession(t, m, "reviewme", t.TempDir(), "")
 	m.selectSessionRow(t, "reviewme")
 	sess := m.sessionRows()[0]
@@ -335,9 +333,7 @@ func TestAcknowledgementCompletionFencesOlderPolls(t *testing.T) {
 	createSession(t, m, "alpha", t.TempDir(), "")
 	m.selectSessionRow(t, "alpha")
 	sess, _ := m.selected()
-	if err := m.services.store.UpdateStatus(sess.ID, status.Finished); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.UpdateStatus(sess.ID, status.Finished))
 	m.workspace.sessions[0].Status = status.Finished
 	before := time.Now()
 	m.effects.latestObservation = before
@@ -380,9 +376,7 @@ func detachWithReviewRequest(t *testing.T, m *Model) {
 func TestDetachRequestSurvivesListNavigation(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	detachWithReviewRequest(t, m)
 	m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
 	if sess, _ := m.selected(); sess.Name != "beta" {
@@ -448,15 +442,14 @@ func TestPendingFocusDistinguishesIgnoredAndBoundKeys(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			ownServer(t)
 			m := buildModel(t)
 			createSession(t, m, "alpha", t.TempDir(), "")
 			m.drainEffects(t)
 			m.selectSessionRow(t, "alpha")
 			if bound {
 				key, err := keybind.Parse("f12")
-				if err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, err)
 				m.services.listKeys = m.services.listKeys.With(keybind.Help, keybind.Keys(key))
 			}
 			requested := railSelectedSession(m)
@@ -481,8 +474,11 @@ func TestPendingFocusDistinguishesIgnoredAndBoundKeys(t *testing.T) {
 }
 
 // A live focus watcher carries keys over its existing control client. The
-// driver wrapper logs every new tmux process, so an empty log after runInput
-// proves the acknowledged control command did not also take the forked path.
+// driver wrapper logs every new tmux process, so a log without a send after
+// runInput proves the acknowledged control command did not also take the
+// forked path. The watcher's own reads of the pane may be in the log: on a
+// server that keeps what it prints to a control client, a forked client
+// does the reading, and another lets go of one that was left waiting.
 func TestInputKeysUseServingControlWithoutDriverFallback(t *testing.T) {
 	skipControlMode(t)
 	m := buildModel(t)
@@ -497,27 +493,17 @@ func TestInputKeysUseServingControlWithoutDriverFallback(t *testing.T) {
 	log := filepath.Join(dir, "invocations")
 	stub := filepath.Join(dir, "tmux")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + tmux.ShellQuote(log) + "\nexec " + tmux.ShellQuote(realTmux) + " \"$@\"\n"
-	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(stub, []byte(script), 0o700))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	driver, err := tmux.NewWithSocket(m.services.tmux.SocketName())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	watch := newFocusWatch(driver, func(tea.Msg) {})
 	t.Cleanup(watch.Close)
 	watch.SetFocus(sess.ID)
-	deadline := time.Now().Add(5 * time.Second)
-	for !watch.Serving(sess.ID) {
-		if time.Now().After(deadline) {
-			t.Fatal("control client never served the session")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool { return watch.Serving(sess.ID) }) {
+		t.Fatal("control client never served the session")
 	}
-	if err := os.WriteFile(log, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(log, nil, 0o600))
 
 	command, ok := focusKeyCommand(tmux.PaneTarget(sess.ID), tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("control-only")})
 	if !ok {
@@ -528,25 +514,19 @@ func TestInputKeysUseServingControlWithoutDriverFallback(t *testing.T) {
 		t.Fatalf("runInput: %v", err)
 	}
 	invocations, err := os.ReadFile(log)
-	if err != nil {
-		t.Fatal(err)
+	testenv.Must(t, err)
+	for _, invocation := range strings.Split(strings.TrimSpace(string(invocations)), "\n") {
+		if invocation != "" && !strings.Contains(invocation, " capture-pane -p -e ") && !strings.Contains(invocation, " wait-for -S ") {
+			t.Fatalf("serving control key also forked tmux: %q", invocations)
+		}
 	}
-	if len(invocations) != 0 {
-		t.Fatalf("serving control key also forked tmux: %q", invocations)
-	}
-	deadline = time.Now().Add(5 * time.Second)
-	for {
-		pane, err := m.services.tmux.CapturePane(sess.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(pane, "control-only") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("forwarded key never reached pane: %q", pane)
-		}
-		time.Sleep(10 * time.Millisecond)
+	var pane string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		pane, err = m.services.tmux.CapturePane(sess.ID)
+		testenv.Must(t, err)
+		return strings.Contains(pane, "control-only")
+	}) {
+		t.Fatalf("forwarded key never reached pane: %q", pane)
 	}
 }
 
@@ -586,23 +566,15 @@ case " $* " in
 esac
 exit 0
 `
-	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(stub, []byte(script), 0o700))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	driver, err := tmux.NewWithSocket(testSocket + "-ack-order")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	watch := newFocusWatch(driver, func(tea.Msg) {})
 	t.Cleanup(watch.Close)
 	watch.SetFocus(sess.ID)
-	deadline := time.Now().Add(5 * time.Second)
-	for !watch.Serving(sess.ID) {
-		if time.Now().After(deadline) {
-			t.Fatal("control client never served the session")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool { return watch.Serving(sess.ID) }) {
+		t.Fatal("control client never served the session")
 	}
 
 	key, ok := focusKeyCommand(tmux.PaneTarget(sess.ID), tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("before-paste")})
@@ -630,24 +602,18 @@ exit 0
 
 	// The stub marks the key write before withholding its reply. The following
 	// paste must remain unstarted until that reply is released.
-	deadline = time.Now().Add(5 * time.Second)
-	for {
-		if _, err := os.Stat(marker); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("control client never wrote the key command")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		_, err := os.Stat(marker)
+		return err == nil
+	}) {
+		t.Fatal("control client never wrote the key command")
 	}
 	select {
 	case <-pasteStarted:
 		t.Fatal("paste transport started before the control key acknowledgement")
 	case <-time.After(100 * time.Millisecond):
 	}
-	if err := os.WriteFile(release, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(release, nil, 0o600))
 	select {
 	case err := <-done:
 		if err != nil {
@@ -685,14 +651,10 @@ func TestInputPasteCannotBeOvertakenByEnter(t *testing.T) {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "order")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + tmux.ShellQuote(log) + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0700))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	driver, err := tmux.NewWithSocket(m.services.tmux.SocketName())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	m.services.tmux = driver
 	original := pasteFocused
 	pasteFocused = func(*tmux.Driver, string, string) error { return os.WriteFile(log, []byte("paste\n"), 0600) }
@@ -701,9 +663,7 @@ func TestInputPasteCannotBeOvertakenByEnter(t *testing.T) {
 	m.dispatchInput(focusruntime.Request{Kind: focusruntime.Keys, Session: sess, Command: "send-keys -t " + tmux.PaneTarget(sess.ID) + " Enter"})
 	m.drainEffects(t)
 	data, err := os.ReadFile(log)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 	if len(lines) != 2 || lines[0] != "paste" || !strings.Contains(lines[1], "Enter") {
 		t.Fatalf("input order = %q", data)
@@ -777,9 +737,7 @@ func TestTypedPromptReceiptRefusesRelaunchedTarget(t *testing.T) {
 		t.Fatal("stale prompt receipt accepted")
 	}
 	current, err := m.services.store.Get(stale.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if current.LastPrompt != "" {
 		t.Fatalf("stale LastPrompt: %q", current.LastPrompt)
 	}

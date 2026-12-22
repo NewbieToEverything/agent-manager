@@ -48,9 +48,7 @@ func isolateTempDir(t *testing.T) {
 func requirePastesDirEmpty(t *testing.T) {
 	t.Helper()
 	entries, err := os.ReadDir(pastesDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(entries) != 0 {
 		names := make([]string, len(entries))
 		for i, entry := range entries {
@@ -73,17 +71,13 @@ func TestSaveImageDarwinPrefersNative(t *testing.T) {
 		return nil, errors.New("jxa should not run")
 	}
 	path, err := SaveImage()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer os.Remove(path)
 	if jxaCalled {
 		t.Fatal("native path should skip JXA osascript")
 	}
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if string(data) != string(want) {
 		t.Fatalf("got %q", data)
 	}
@@ -120,15 +114,11 @@ func TestSaveImageDarwinFallsBackToJXAWhenNativeBroken(t *testing.T) {
 			t.Fatalf("expected osascript, got %q", name)
 		}
 		path := args[len(args)-1]
-		if err := os.WriteFile(path, want, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(path, want, 0o644))
 		return []byte("7"), nil
 	}
 	path, err := SaveImage()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer os.Remove(path)
 	data, _ := os.ReadFile(path)
 	if string(data) != string(want) {
@@ -157,17 +147,13 @@ func TestSaveImageLinuxWlPasteStreamsToFile(t *testing.T) {
 		return os.WriteFile(outPath, want, 0o644)
 	}
 	path, err := SaveImage()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer os.Remove(path)
 	if wrote != path {
 		t.Fatalf("tool should stream to final path; wrote %q returned %q", wrote, path)
 	}
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if string(data) != string(want) {
 		t.Fatalf("got %q", data)
 	}
@@ -190,9 +176,7 @@ func TestSaveImageLinuxXclipFallback(t *testing.T) {
 		return os.WriteFile(outPath, []byte("x11-png"), 0o644)
 	}
 	path, err := SaveImage()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer os.Remove(path)
 	if used != "xclip" {
 		t.Fatalf("expected xclip, used %q", used)
@@ -227,13 +211,9 @@ func TestSaveImageLinuxPrefersNative(t *testing.T) {
 	}
 
 	path, err := SaveImage()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !bytes.Equal(data, want) {
 		t.Fatalf("image = %q, want %q", data, want)
 	}
@@ -318,18 +298,14 @@ func TestSaveImageWSLUsesWindowsClipboard(t *testing.T) {
 			if pastePath == "" {
 				t.Fatal("wslpath should run before powershell")
 			}
-			if err := os.WriteFile(pastePath, []byte("win-png"), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, os.WriteFile(pastePath, []byte("win-png"), 0o644))
 			return nil, nil
 		}
 		t.Fatalf("unexpected command %q %v", name, args)
 		return nil, nil
 	}
 	path, err := SaveImage()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer os.Remove(path)
 	if !sawPS || !sawWslpath {
 		t.Fatalf("want powershell + wslpath, sawPS=%v sawWslpath=%v", sawPS, sawWslpath)
@@ -341,9 +317,7 @@ func TestSaveImageWSLUsesWindowsClipboard(t *testing.T) {
 		t.Fatalf("script should save to wslpath result, got %q", psScript)
 	}
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if string(data) != "win-png" {
 		t.Fatalf("got %q", data)
 	}
@@ -381,17 +355,13 @@ func TestSaveImageWSLFallsBackWhenNativeMisses(t *testing.T) {
 			if pastePath == "" {
 				t.Fatal("wslpath should run before powershell")
 			}
-			if err := os.WriteFile(pastePath, []byte("from-windows"), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, os.WriteFile(pastePath, []byte("from-windows"), 0o644))
 			return nil, nil
 		}
 		return nil, errors.New("unexpected")
 	}
 	path, err := SaveImage()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer os.Remove(path)
 	data, _ := os.ReadFile(path)
 	if string(data) != "from-windows" {
@@ -514,16 +484,12 @@ func TestCommandSeams(t *testing.T) {
 	}
 
 	path := filepath.Join(t.TempDir(), "output")
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, nil, 0o600))
 	if err := runCmdToFile(path, sh, "-c", "printf file-output"); err != nil {
 		t.Fatalf("runCmdToFile: %v", err)
 	}
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if string(data) != "file-output" {
 		t.Fatalf("runCmdToFile output = %q", data)
 	}
@@ -531,17 +497,13 @@ func TestCommandSeams(t *testing.T) {
 
 func TestSaveToTempWritesBytes(t *testing.T) {
 	path, err := SaveToTemp([]byte("payload"), "png")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer os.Remove(path)
 	if filepath.Ext(path) != ".png" {
 		t.Fatalf("want .png, got %q", path)
 	}
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if string(data) != "payload" {
 		t.Fatalf("got %q", data)
 	}
@@ -550,16 +512,10 @@ func TestSaveToTempWritesBytes(t *testing.T) {
 func writePaste(t *testing.T, name string, age time.Duration) string {
 	t.Helper()
 	path := filepath.Join(pastesDir(), name)
-	if err := os.MkdirAll(pastesDir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("payload"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(pastesDir(), 0o755))
+	testenv.Must(t, os.WriteFile(path, []byte("payload"), 0o600))
 	stamp := time.Now().Add(-age)
-	if err := os.Chtimes(path, stamp, stamp); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Chtimes(path, stamp, stamp))
 	return path
 }
 
@@ -568,9 +524,7 @@ func TestSweepStaleRemovesOldPastesOnly(t *testing.T) {
 	old := writePaste(t, "paste-old.png", 8*24*time.Hour)
 	fresh := writePaste(t, "paste-fresh.png", time.Hour)
 
-	if err := SweepStale(7 * 24 * time.Hour); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, SweepStale(7*24*time.Hour))
 	if _, err := os.Stat(old); !os.IsNotExist(err) {
 		t.Fatalf("stale paste should be gone, stat err = %v", err)
 	}
@@ -583,17 +537,11 @@ func TestSweepStaleLeavesForeignEntries(t *testing.T) {
 	isolateTempDir(t)
 	other := writePaste(t, "notes.txt", 30*24*time.Hour)
 	sub := filepath.Join(pastesDir(), "paste-dir")
-	if err := os.Mkdir(sub, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(sub, 0o755))
 	stamp := time.Now().Add(-30 * 24 * time.Hour)
-	if err := os.Chtimes(sub, stamp, stamp); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Chtimes(sub, stamp, stamp))
 
-	if err := SweepStale(7 * 24 * time.Hour); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, SweepStale(7*24*time.Hour))
 	if _, err := os.Stat(other); err != nil {
 		t.Fatalf("unrelated file should survive: %v", err)
 	}
@@ -611,9 +559,7 @@ func TestSweepStaleReportsRemovalFailure(t *testing.T) {
 	}
 	isolateTempDir(t)
 	stale := writePaste(t, "paste-old.png", 8*24*time.Hour)
-	if err := os.Chmod(pastesDir(), 0o500); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Chmod(pastesDir(), 0o500))
 	defer os.Chmod(pastesDir(), 0o755)
 
 	err := SweepStale(7 * 24 * time.Hour)
@@ -643,9 +589,7 @@ func TestWriteTextHeadlessUsesOSC52(t *testing.T) {
 		emitted = seq
 		return nil
 	}
-	if err := WriteText("hello"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, WriteText("hello"))
 	want := "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte("hello")) + "\x07"
 	if emitted != want {
 		t.Fatalf("emitted = %q, want %q", emitted, want)
@@ -669,18 +613,12 @@ func TestWriteTextSendsExactTextToPlatformWriter(t *testing.T) {
 	t.Setenv("CLIPBOARD_TEST_CAT", cat)
 	binDir := t.TempDir()
 	script := "#!" + sh + "\n\"$CLIPBOARD_TEST_CAT\" > \"$CLIPBOARD_TEST_OUTPUT\"\n"
-	if err := os.WriteFile(filepath.Join(binDir, "pbcopy"), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(binDir, "pbcopy"), []byte(script), 0o700))
 	t.Setenv("PATH", binDir)
 
-	if err := WriteText("A─😀"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, WriteText("A─😀"))
 	data, err := os.ReadFile(output)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if string(data) != "A─😀" {
 		t.Fatalf("clipboard text = %q", data)
 	}
@@ -697,9 +635,7 @@ func TestWriteTextHeadlessSkipsDisplayTools(t *testing.T) {
 		emitted = true
 		return nil
 	}
-	if err := WriteText("hello"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, WriteText("hello"))
 	if !emitted {
 		t.Fatal("xclip on a displayless host should not win over OSC 52")
 	}
@@ -775,9 +711,7 @@ func TestWriteTextDisplayWithoutToolsFallsBackToOSC52(t *testing.T) {
 		emitted = true
 		return nil
 	}
-	if err := WriteText("hello"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, WriteText("hello"))
 	if !emitted {
 		t.Fatal("a display with no tools should fall back to OSC 52")
 	}
@@ -831,9 +765,8 @@ func TestWriteTextOSC52SizeBoundary(t *testing.T) {
 	}
 }
 
-// A stale SSH DISPLAY selects xclip, which then dies with "Can't open
-// display"; the copy must still land through OSC 52.
-func TestWriteTextNativeFailureFallsBackToOSC52(t *testing.T) {
+// A stale SSH DISPLAY can select xclip even though it can't open the display.
+func TestWriteTextTriesOSC52AfterNativeFailure(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	defer restore()()
 	headlessLinux()
@@ -845,9 +778,7 @@ func TestWriteTextNativeFailureFallsBackToOSC52(t *testing.T) {
 	}
 	binDir := t.TempDir()
 	fake := filepath.Join(binDir, "xclip")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho 'Error: Can't open display' >&2\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(fake, []byte("#!/bin/sh\nexit 1\n"), 0o755))
 	t.Setenv("PATH", binDir)
 	lookPath = func(name string) (string, error) {
 		if name == "xclip" {
@@ -855,17 +786,35 @@ func TestWriteTextNativeFailureFallsBackToOSC52(t *testing.T) {
 		}
 		return "", errors.New("not found")
 	}
-	var emitted string
-	emitSeq = func(seq string) error {
-		emitted = seq
-		return nil
-	}
-	if err := WriteText("hello"); err != nil {
-		t.Fatal(err)
-	}
-	want := "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte("hello")) + "\x07"
-	if emitted != want {
-		t.Fatalf("emitted = %q, want %q", emitted, want)
+	for _, tc := range []struct {
+		name        string
+		terminalErr error
+	}{
+		{name: "terminal accepts the copy"},
+		{name: "both paths fail", terminalErr: errors.New("terminal unavailable")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var emitted string
+			emitSeq = func(seq string) error {
+				emitted = seq
+				return tc.terminalErr
+			}
+			err := WriteText("hello")
+			if tc.terminalErr == nil {
+				if err != nil {
+					t.Fatalf("terminal accepted the copy: %v", err)
+				}
+			} else {
+				var nativeErr *exec.ExitError
+				if !errors.As(err, &nativeErr) || nativeErr.ExitCode() != 1 || !strings.Contains(err.Error(), "xclip") {
+					t.Fatalf("both copy paths failed: got %v, want the xclip failure", err)
+				}
+			}
+			want := "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte("hello")) + "\x07"
+			if emitted != want {
+				t.Fatalf("emitted = %q, want %q", emitted, want)
+			}
+		})
 	}
 }
 
@@ -919,19 +868,13 @@ func TestCopyCommandOverSSH(t *testing.T) {
 
 func TestLinkPasteSurvivesTheOriginalName(t *testing.T) {
 	original := filepath.Join(t.TempDir(), "paste-1.png")
-	if err := os.WriteFile(original, []byte("png"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(original, []byte("png"), 0o600))
 	linked, err := LinkPaste(original)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if linked == original || filepath.Ext(linked) != ".png" {
 		t.Fatalf("linked name = %q", linked)
 	}
-	if err := os.Remove(original); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Remove(original))
 	if data, err := os.ReadFile(linked); err != nil || string(data) != "png" {
 		t.Fatalf("linked image = %q, %v", data, err)
 	}
@@ -947,13 +890,9 @@ func TestLinkPasteSurvivesTheOriginalName(t *testing.T) {
 func TestLinkPasteStepsPastATakenName(t *testing.T) {
 	dir := t.TempDir()
 	original := filepath.Join(dir, "paste-1.png")
-	if err := os.WriteFile(original, []byte("png"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(original, []byte("png"), 0o600))
 	taken := filepath.Join(dir, fmt.Sprintf("paste-k%d-%d.png", os.Getpid(), linkCount.Load()+1))
-	if err := os.WriteFile(taken, []byte("other"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(taken, []byte("other"), 0o600))
 	linked, err := LinkPaste(original)
 	if err != nil || linked == taken {
 		t.Fatalf("LinkPaste = %q, %v; the taken name was %q", linked, err, taken)

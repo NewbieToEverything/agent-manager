@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/pwsh"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // The line typed into the pane names the shell Path found and quotes the
@@ -47,9 +49,7 @@ func TestInstallScriptRecordsExitAndCommandNotFound(t *testing.T) {
 			dir := t.TempDir()
 			statusFile := filepath.Join(dir, "status")
 			script := filepath.Join(dir, "install.ps1")
-			if err := os.WriteFile(script, pwsh.ScriptFile(Script(tc.command, statusFile)), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, os.WriteFile(script, pwsh.ScriptFile(Script(tc.command, statusFile)), 0o644))
 			if _, err := Line(script); err != nil {
 				t.Fatal(err)
 			}
@@ -61,19 +61,16 @@ func TestInstallScriptRecordsExitAndCommandNotFound(t *testing.T) {
 			if out, err := command.CombinedOutput(); err != nil {
 				t.Logf("install shell: %v: %s", err, out)
 			}
-			deadline := time.Now().Add(10 * time.Second)
-			for {
-				status, readErr := os.ReadFile(statusFile)
-				if readErr == nil {
-					if got := strings.TrimSpace(string(status)); got != tc.want {
-						t.Fatalf("status = %q, want %q", got, tc.want)
-					}
-					return
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("the install script never wrote its status")
-				}
-				time.Sleep(50 * time.Millisecond)
+			var status []byte
+			if !testenv.WaitFor(10*time.Second, func() bool {
+				var readErr error
+				status, readErr = os.ReadFile(statusFile)
+				return readErr == nil
+			}) {
+				t.Fatal("the install script never wrote its status")
+			}
+			if got := strings.TrimSpace(string(status)); got != tc.want {
+				t.Fatalf("status = %q, want %q", got, tc.want)
 			}
 		})
 	}

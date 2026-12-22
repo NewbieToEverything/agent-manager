@@ -10,6 +10,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/ui/pathcomplete"
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func loadPathSuggestions(m *Model, target pathcomplete.Target, typed string) {
@@ -67,13 +69,9 @@ func setupCompletionDir(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	for _, dir := range []string{"alpha", "amber", "beta", ".hidden"} {
-		if err := os.Mkdir(filepath.Join(root, dir), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.Mkdir(filepath.Join(root, dir), 0o755))
 	}
-	if err := os.WriteFile(filepath.Join(root, "afile"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(root, "afile"), []byte("x"), 0o644))
 	return root
 }
 
@@ -245,9 +243,7 @@ func TestAncestorGroupPathWalksUp(t *testing.T) {
 func TestRelativePathsStoredAbsolute(t *testing.T) {
 	m := buildModel(t)
 	base := t.TempDir()
-	if err := os.Mkdir(filepath.Join(base, "sub"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(filepath.Join(base, "sub"), 0o755))
 	t.Chdir(base)
 
 	m.openGroupForm()

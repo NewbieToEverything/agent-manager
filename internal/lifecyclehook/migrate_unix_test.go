@@ -18,12 +18,8 @@ func TestMigratedCommandRunsOnANotificationWithStdinAndTheBannerVariables(t *tes
 	st := openStore(t)
 	out := filepath.Join(dir, "out")
 	command := "cat > " + quote(out) + "; printf '%s\\n' \"$AM_TITLE\" \"$AM_BODY\" >> " + quote(out)
-	if err := st.SetSetting(store.NotifyCommandKey, command); err != nil {
-		t.Fatal(err)
-	}
-	if err := MigrateNotifyCommand(dir, st); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetSetting(store.NotifyCommandKey, command))
+	testenv.Must(t, MigrateNotifyCommand(dir, st))
 	d, _ := openDispatcher(t, dir)
 	d.Emit(Event{
 		Name:         EventNotification,

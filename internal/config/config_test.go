@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/sessionreport"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestDefaultDefinesEveryShippedTool(t *testing.T) {
@@ -397,9 +399,7 @@ func TestPiActivityCutoffReadsTheSpinnerBorder(t *testing.T) {
 
 func TestMuseDefaults(t *testing.T) {
 	cfg, err := Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	tool, ok := cfg.Tools["muse"]
 	if !ok || tool.Command != "muse" || tool.SessionStore != "muse" || tool.ResumeByIDCommand != "muse resume {id}" || tool.ResumePickerCommand != "muse resume" || tool.MCP != "" {
 		t.Fatalf("Muse defaults = %+v", tool)
@@ -545,9 +545,7 @@ func TestEveryCatalogToolTakesWhatItLists(t *testing.T) {
 
 func TestOmpDefaults(t *testing.T) {
 	cfg, err := Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	tool, ok := cfg.Tools["omp"]
 	if !ok || tool.Command != "omp" || tool.SessionStore != "omp" || tool.ResumeByIDCommand != "omp --resume {id}" || tool.ReviveCommand != "omp --continue" {
 		t.Fatalf("omp defaults = %+v", tool)
@@ -564,9 +562,7 @@ func TestOmpDefaults(t *testing.T) {
 
 func TestAntigravityTakesTheModelAndEffort(t *testing.T) {
 	cfg, err := Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	tool := cfg.Tools["antigravity"]
 	if tool.Catalog != "antigravity" || tool.CatalogCommand != "agy models" || tool.MinimumVersion != "1.3.4" {
 		t.Fatalf("antigravity catalog = %+v", tool)
@@ -580,9 +576,7 @@ func TestAntigravityTakesTheModelAndEffort(t *testing.T) {
 
 func TestCursorDefaults(t *testing.T) {
 	cfg, err := Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	tool, ok := cfg.Tools["cursor"]
 	if !ok || tool.Command != "cursor-agent" || tool.SessionStore != "cursor" || tool.SessionReport != "none" {
 		t.Fatalf("cursor defaults = %+v", tool)
@@ -603,9 +597,7 @@ func TestCursorDefaults(t *testing.T) {
 
 func TestCopilotDefaults(t *testing.T) {
 	cfg, err := Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	tool, ok := cfg.Tools["copilot"]
 	if !ok || tool.Command != "copilot" || tool.SessionIDFlag != "--session-id" || tool.PromptFlag != "-i" || tool.SessionReport != "copilot" || tool.MCP != "" || tool.MinimumVersion != "1.0.51" {
 		t.Fatalf("copilot defaults = %+v", tool)
@@ -623,9 +615,7 @@ func TestCopilotDefaults(t *testing.T) {
 
 func TestKiroDefaults(t *testing.T) {
 	cfg, err := Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	tool, ok := cfg.Tools["kiro"]
 	if !ok || tool.Command != "kiro-cli chat" || tool.SessionStore != "kiro" || tool.SessionReport != "none" || tool.MCP != "kiro" || tool.MinimumVersion != "3.1.0" {
 		t.Fatalf("kiro defaults = %+v", tool)
@@ -649,20 +639,14 @@ func TestDirStaysOutOfTheUserConfigUnderTest(t *testing.T) {
 		t.Fatal("Dir was not read from a test binary")
 	}
 	got, err := Dir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !pathInside(got, os.TempDir()) {
 		t.Fatalf("Dir() = %q, outside %q", got, os.TempDir())
 	}
 	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	configBase, err := os.UserConfigDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	banned := []string{
 		configBase,
 		filepath.Join(home, ".config"),
@@ -703,9 +687,7 @@ func TestDirHonorsOverrideThenXDGThenUserConfig(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	if runtime.GOOS == "windows" {
 		appData := filepath.Join(home, "AppData")
-		if err := os.MkdirAll(appData, 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.MkdirAll(appData, 0o755))
 		t.Setenv("APPDATA", appData)
 		t.Setenv("AppData", appData)
 	}

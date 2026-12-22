@@ -105,6 +105,21 @@ func TestSyncTerminalColorsSetsTextAndBackground(t *testing.T) {
 	}
 }
 
+// A hosting tmux's terminal colors are shared by its whole session.
+func TestTerminalColorsStayUnderAHostingTmux(t *testing.T) {
+	t.Setenv("TMUX", "/tmp/fake,1,0")
+	var sink strings.Builder
+	previous := termseq.Out
+	termseq.Out = &sink
+	t.Cleanup(func() { termseq.Out = previous })
+
+	SyncTerminalColors()
+	ResetTerminalColors()
+	if got := sink.String(); got != "" {
+		t.Fatalf("wrote %q under a hosting tmux", got)
+	}
+}
+
 func TestTerminalBackgroundLeavesTheFrameAsDrawn(t *testing.T) {
 	useTrueColor(t)
 	usePaper(t)

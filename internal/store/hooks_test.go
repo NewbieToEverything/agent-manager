@@ -4,6 +4,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestSwapSettingIsOneWinner(t *testing.T) {
@@ -48,14 +50,10 @@ func TestSwapSettingIsOneWinner(t *testing.T) {
 func TestHookFailuresKeepTheNewestTwenty(t *testing.T) {
 	st := newTestStore(t)
 	for i := range 25 {
-		if err := st.AddHookFailure(HookFailure{At: time.Unix(int64(i), 0).UTC(), Event: "session_state", Command: "echo", Reason: "exit status 1"}); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, st.AddHookFailure(HookFailure{At: time.Unix(int64(i), 0).UTC(), Event: "session_state", Command: "echo", Reason: "exit status 1"}))
 	}
 	got, err := st.HookFailures()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(got) != 20 || !got[0].At.Equal(time.Unix(5, 0).UTC()) || !got[len(got)-1].At.Equal(time.Unix(24, 0).UTC()) {
 		t.Fatalf("kept %d from %v to %v", len(got), got[0].At, got[len(got)-1].At)
 	}
@@ -81,20 +79,14 @@ func TestSpawnedByRoundTrips(t *testing.T) {
 	st := newTestStore(t)
 	sess := sample("child", "g")
 	sess.SpawnedBy = "parent"
-	if err := st.CreateSession(sess); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.CreateSession(sess))
 	got, err := st.Get(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.SpawnedBy != "parent" {
 		t.Fatalf("get spawned_by = %q", got.SpawnedBy)
 	}
 	listed, err := st.ListSessions(true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(listed) != 1 || listed[0].SpawnedBy != "parent" {
 		t.Fatalf("list = %+v", listed)
 	}

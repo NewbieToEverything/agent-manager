@@ -12,6 +12,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/remote/remotetest"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 type exitStatus int
@@ -46,9 +48,7 @@ func newRawTestClient(t *testing.T, run Runner, opts ...Option) *Client {
 func remoteWords(t *testing.T, argv []string) []string {
 	t.Helper()
 	words, err := remotetest.Words(argv)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return words
 }
 

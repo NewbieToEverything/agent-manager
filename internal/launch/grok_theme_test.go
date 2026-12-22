@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestEnsureGrokTerminalThemeFile(t *testing.T) {
@@ -63,20 +65,12 @@ func TestEnsureGrokTerminalThemeFile(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, ".grok", "config.toml")
 			if tc.in != "" {
-				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, []byte(tc.in), 0o644); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				testenv.Must(t, os.WriteFile(path, []byte(tc.in), 0o644))
 			}
-			if err := ensureGrokTerminalThemeFile(path); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, ensureGrokTerminalThemeFile(path))
 			got, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if string(got) != tc.want {
 				t.Fatalf("config =\n%s\nwant\n%s", got, tc.want)
 			}
@@ -93,16 +87,12 @@ func TestEnsureGrokTerminalThemeFileRefusesAnEditItCannotMake(t *testing.T) {
 	for name, in := range cases {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.toml")
-			if err := os.WriteFile(path, []byte(in), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, os.WriteFile(path, []byte(in), 0o644))
 			if err := ensureGrokTerminalThemeFile(path); err == nil {
 				t.Fatal("want an error for a config the edit cannot express")
 			}
 			got, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if string(got) != in {
 				t.Fatalf("config changed to\n%s", got)
 			}

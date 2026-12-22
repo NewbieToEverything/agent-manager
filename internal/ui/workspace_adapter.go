@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -197,11 +198,22 @@ type refreshMsg struct {
 func (m *Model) StartPoller(ctx context.Context, send func(tea.Msg)) <-chan struct{} {
 	m.focus.runtime.Watch = newFocusWatch(m.services.tmux, send)
 	m.syncPollInput()
+	stopFocusEndpoint, err := sessioncmd.ListenFocus(m.services.tmux.FocusEndpoint(), func(delivery sessioncmd.FocusDelivery) {
+		send(focusRequestMsg{delivery})
+	})
+	if err != nil {
+		stopFocusEndpoint = func() {}
+		// send blocks until the program runs, which starts after this returns.
+		go send(errMsg{fmt.Errorf("focus and select from other shells will not reach this window: %w", err)})
+	}
 	results := m.poller.results(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		defer m.focus.runtime.Watch.Close()
+		// Removing the socket with the poller tells a later caller no
+		// manager is running, rather than one that never acts.
+		defer stopFocusEndpoint()
 		for result := range results {
 			send(pollMessage(result))
 		}
@@ -260,8 +272,23 @@ func (m *Model) refreshExistingSessionUX() tea.Msg {
 	if err != nil {
 		return errMsg{err}
 	}
+	if len(sessions) == 0 {
+		return nil
+	}
+	// One listing says which rows still have a window. Asking tmux about
+	// each row starts a process per stored session, archived ones included,
+	// so that is kept for a listing that fails, and the failure is reported
+	// once the rows are restyled.
+	live := m.services.tmux.Exists
+	panes, listErr := m.services.tmux.Panes()
+	if listErr == nil {
+		live = func(id string) bool {
+			_, listed := panes[id]
+			return listed
+		}
+	}
 	for _, sess := range sessions {
-		if !m.services.tmux.Exists(sess.ID) {
+		if !live(sess.ID) {
 			continue
 		}
 		// Best-effort per session: one that dies between the check and here
@@ -269,6 +296,9 @@ func (m *Model) refreshExistingSessionUX() tea.Msg {
 		// matter are already installed above.
 		_ = m.services.tmux.RefreshChrome(sess.ID)
 		_ = m.services.tmux.SetLabel(sess.ID, sessioncmd.SessionLabel(sess.Group, sess.Name))
+	}
+	if listErr != nil {
+		return errMsg{listErr}
 	}
 	return nil
 }
@@ -381,14 +411,11 @@ func (m *Model) routeRefreshMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.settleInstall()
 		m.rebuildRows()
 		if msg.focusID != "" {
-			focused, ok := m.selected()
-			// Moving the cursor under a focused pane would leave the
-			// keyboard pinned to the session the user was in while the
-			// list claims another. The click steps back to the list, and
-			// only once its session turns out to have a row to land on.
-			if m.focusSession(msg.focusID) && m.focused() && (!ok || focused.ID != msg.focusID) {
-				focusExit = m.leaveFocus()
+			_, jump, err := m.bringForward(msg.focusID, forwardClick)
+			if err != nil {
+				m.reportErr(err.Error())
 			}
+			focusExit = tea.Batch(focusExit, jump)
 		}
 		reviewStatuses := m.reviewStatusesCmd()
 		// A pass that ran with a stale selection (a session created this

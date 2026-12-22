@@ -15,6 +15,7 @@ import (
 	uidialogs "github.com/YoanWai/agent-manager/internal/ui/dialogs"
 	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	uiframe "github.com/YoanWai/agent-manager/internal/ui/frame"
+	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
 	uirailpersist "github.com/YoanWai/agent-manager/internal/ui/rail/persist"
 	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
@@ -75,7 +76,7 @@ func (m *Model) railSnapshot() uirail.Snapshot {
 			Name:           session.Name,
 			DisplayName:    m.displayName(session),
 			Tool:           session.Tool,
-			Cwd:            session.Cwd,
+			Cwd:            m.sessionDir(session),
 			Group:          session.Group,
 			Status:         session.Status,
 			Archived:       session.Archived,
@@ -84,6 +85,7 @@ func (m *Model) railSnapshot() uirail.Snapshot {
 			LastStatusAt:   session.LastStatusAt,
 			LaunchAt:       session.LaunchTime(),
 			AgentSessionID: session.AgentSessionID,
+			Branch:         session.WorktreeBranch,
 			ParentID:       session.ParentID,
 			Prompt:         prompt,
 			PaneLine:       m.workspace.paneLines[session.ID],
@@ -130,10 +132,12 @@ func (m *Model) selectedGroup() (string, bool) { return m.rail.SelectedGroup() }
 
 func (m *Model) focusSession(id string) bool { return m.rail.FocusSession(id) }
 
+// sessionByID runs several times a frame over every stored session, so it
+// reads each row in place and copies only the one it returns.
 func (m *Model) sessionByID(id string) (store.Session, bool) {
-	for _, session := range m.workspace.sessions {
-		if session.ID == id {
-			return session, true
+	for i := range m.workspace.sessions {
+		if m.workspace.sessions[i].ID == id {
+			return m.workspace.sessions[i], true
 		}
 	}
 	return store.Session{}, false
@@ -241,6 +245,7 @@ func (m *Model) prepareRailFrame(width, height int) {
 	}
 	ctx := uirail.RenderContext{
 		GlyphMode:       m.prefs.glyphMode,
+		AgentIcons:      m.agentIcons(),
 		Width:           width,
 		Height:          max(height, 0),
 		TerminalWidth:   m.layout.width,
@@ -257,7 +262,20 @@ func (m *Model) prepareRailFrame(width, height int) {
 		Rename:          rename,
 		Foot:            foot,
 	}
-	m.layout.displayedRail = m.rail.Render(ctx, m.layout.displayedRail)
+	m.layout.displayedRail = m.layout.railCache.Render(m.rail, ctx, m.layout.displayedRail)
+}
+
+// agentIcons maps each tool to its icon, or is nil when rows paint none: the
+// icons exist only in Nerd Fonts.
+func (m *Model) agentIcons() map[string]string {
+	if !m.prefs.agentIcons || m.prefs.glyphMode != presentation.GlyphModeNerd {
+		return nil
+	}
+	icons := make(map[string]string, len(m.services.cfg.Tools))
+	for name, tool := range m.services.cfg.Tools {
+		icons[name] = tool.Icon
+	}
+	return icons
 }
 
 func (m *Model) railTheme() uirail.Theme { return uitheme.Current() }
@@ -525,6 +543,11 @@ func (m *Model) runRailIntent(intent uirail.Intent) (tea.Model, tea.Cmd) {
 		return m, m.openQuickMode()
 	case uirail.CopyReply:
 		return m.copyReplySelected()
+	case uirail.CopyValue:
+		copied := intent.Copy
+		return m, copyTextCmd(copied.Value, func(int) tea.Msg {
+			return valueCopiedMsg{notice: "copied the " + copied.What + " of " + copied.Session}
+		})
 	case uirail.CancelEnd:
 		return m.cancelEndSelected()
 	case uirail.OpenSettings:
@@ -602,6 +625,8 @@ func (m *Model) applyRailEffect(result uirailpersist.Result, request uirailpersi
 		case uirail.SwapGroup:
 			m.materializeGroupsLocal(mutation.GroupSiblings)
 			m.swapGroupInventory(mutation.Path, mutation.TargetPath)
+		case uirail.SwapConnection:
+			m.ssh.AdoptOrder(result.Connections)
 		case uirail.MoveGroup:
 			m.renameGroupLocally(mutation.Path, result.NewPath, request.Dir, request.Worktree, request.Base, request.Env)
 		}
@@ -622,10 +647,30 @@ func (m *Model) applyRailEffect(result uirailpersist.Result, request uirailpersi
 		}
 		m.effects.Main.Pending = pending
 	}
-	follow := m.rail.ApplyMutation(mutation, err)
+	var follow uirail.Decision
+	if err == nil && mutation.Kind == uirail.SwapConnection {
+		follow = m.rail.ApplyConnectionOrder(mutation, m.ssh.RailHosts())
+	} else {
+		follow = m.rail.ApplyMutation(mutation, err)
+	}
 	m.queueRail(follow.Mutations, chain, true)
 	follow.Mutations = nil
+	// The deferred undo joins the lift's chain as a follow-up before any
+	// dispatch below can quit, so a quit asked for meanwhile still waits
+	// for it instead of refusing it as new work.
+	var cancel uirail.Decision
+	settledCancel := false
+	if !m.railMutationPending() {
+		if cancel, settledCancel = m.rail.SettleCancel(); settledCancel {
+			m.queueRail(cancel.Mutations, chain, true)
+			cancel.Mutations = nil
+		}
+	}
 	_, cmd := m.applyRailDecision(follow)
+	if settledCancel {
+		_, settled := m.applyRailDecision(cancel)
+		cmd = tea.Batch(cmd, settled)
+	}
 	if result.Warning != nil {
 		m.reportErr(result.Warning.Error())
 	}

@@ -8,6 +8,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestAttentionFilterMatchesOnlyActionableStatuses(t *testing.T) {
@@ -101,9 +103,7 @@ func TestArchivedGroupFoldingPreservesActiveFolds(t *testing.T) {
 					kind := map[string]tea.KeyType{"enter": tea.KeyEnter, "right": tea.KeyRight, "left": tea.KeyLeft, "f6": tea.KeyF6}[input]
 					if input == "f6" {
 						key, err := keybind.Parse(input)
-						if err != nil {
-							t.Fatal(err)
-						}
+						testenv.Must(t, err)
 						keys = keys.With(keybind.Open, keybind.Keys(key))
 					}
 					result = model.Key(tea.KeyMsg{Type: kind}, Frame{}, KeyContext{ListKeys: keys, ArrowStep: true})

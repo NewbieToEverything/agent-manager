@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -57,6 +58,9 @@ func runReserve(out io.Writer, files fileCommands, args []string, sessionID stri
 	if err := checkPaths(usageReserve, operands); err != nil {
 		return err
 	}
+	if operands, err = absolutePaths(operands); err != nil {
+		return err
+	}
 	result, err := files.Reserve(sessionID, operands, *mode, *note, *ttl)
 	if err != nil {
 		return err
@@ -72,6 +76,9 @@ func runReleaseFiles(out io.Writer, files fileCommands, args []string, sessionID
 		return err
 	}
 	if err := checkPaths(usageReleaseFiles, operands); err != nil {
+		return err
+	}
+	if operands, err = absolutePaths(operands); err != nil {
 		return err
 	}
 	released, err := files.ReleaseFiles(sessionID, operands)
@@ -104,4 +111,25 @@ func checkPaths(usage string, paths []string) error {
 		}
 	}
 	return nil
+}
+
+// A path is resolved where the agent typed it, which after a cd is not the
+// session's stored directory that the lower layer would fall back to.
+func absolutePaths(paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return paths, nil
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	// macOS getcwd still names the directory after it is removed.
+	if _, err := os.Stat(dir); err != nil {
+		return nil, err
+	}
+	resolved := make([]string, len(paths))
+	for i, path := range paths {
+		resolved[i] = sessioncmd.AbsolutePattern(dir, path)
+	}
+	return resolved, nil
 }

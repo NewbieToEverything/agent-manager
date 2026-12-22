@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/launch"
@@ -153,8 +154,58 @@ type quietTimer struct {
 
 // startingGrace caps how long a session may show the launch state before the
 // poll derives its real status regardless, so a tool that never paints its
-// pane does not sit on "starting" forever.
+// pane, or never starts a turn on its prompt, does not sit on "starting"
+// forever.
 const startingGrace = 30 * time.Second
+
+// launchPromptOutstanding reports a launch that owes a turn: an agent paints
+// its empty composer, which reads idle, before it takes the prompt it was
+// given. A relaunched row still carries the prompts of its earlier run.
+func launchPromptOutstanding(sess store.Session) bool {
+	if len(sess.PendingInputs) > 0 {
+		return true
+	}
+	return sess.AgentLaunchedAt.IsZero() && (sess.LaunchPrompt != "" || sess.LastPrompt != "")
+}
+
+// holdLaunch is the status of a launch that still owes a turn on its prompt. A
+// composer at rest there means the agent has not taken the prompt yet, or that
+// its turn ended between two polls; working lets the next ones settle that turn
+// the way they settle any other.
+func (p *Runner) holdLaunch(sess store.Session, pane, newestPrompt, derived string, sent bool) string {
+	text := p.engine.Plain(sess.Tool, pane)
+	// A tool that rests on finished reads so before its first turn too.
+	resting, matched := p.engine.Match(sess.Tool, text)
+	atRest := derived == status.Idle || (derived == status.Finished && !matched && resting == status.Finished)
+	if !atRest {
+		return derived
+	}
+	// A pane read before the prompt was typed can only show an earlier one.
+	if !sent && p.sawLaunchPrompt(sess, text, newestPrompt) && !p.engine.AwaitsReply(sess.Tool, text) {
+		return status.Working
+	}
+	return status.Starting
+}
+
+// sawLaunchPrompt reports the launch prompt above the composer, or as the
+// newest one of a conversation that scrolled it away. A resumed conversation
+// holds earlier prompts, so the text has to be this one's.
+func (p *Runner) sawLaunchPrompt(sess store.Session, text, newestPrompt string) bool {
+	if len(sess.PendingInputs) > 0 {
+		return false
+	}
+	prompt := sess.LastPrompt
+	if prompt == "" {
+		prompt = launch.DeliveredPrompt(sess.LaunchPrompt)
+	}
+	opening := tmux.MessageOpening(prompt)
+	region, _ := p.engine.ActivityRegion(sess.Tool, text)
+	// Pi and Oh My Pi keep their transcript out of the region.
+	if region == "" {
+		region = text
+	}
+	return strings.Contains(region, opening) || strings.Contains(newestPrompt, opening)
+}
 
 // rowQuoteCap bounds what a row quote stores; a row shows far less, and
 // a flattened message can span a whole pane.
@@ -509,12 +560,8 @@ func (p *Runner) step(ctx context.Context) Result {
 				if p.unseenTurn(sess, pane, panes[sess.ID].Width, derived, turnMarks) {
 					newStatus = status.Working
 				}
-				// Hold the launch state until the agent first paints its pane,
-				// so a just-created session reads "starting up" rather than
-				// flashing idle before it has booted. A grace cap keeps a tool
-				// that never paints from sticking on starting forever.
-				if sess.Status == status.Starting && !paneBooted(pane) &&
-					time.Since(sess.LaunchTime()) < startingGrace {
+				launching := sess.Status == status.Starting && time.Since(sess.LaunchTime()) < startingGrace
+				if launching && !paneBooted(pane) {
 					newStatus = status.Starting
 				}
 				sent, err := p.maybeSendPendingInputWhenReady(sess, pane, newStatus, agentAlive)
@@ -529,6 +576,9 @@ func (p *Runner) step(ctx context.Context) Result {
 						sessions[i].LastPrompt = prompt
 					}
 					sessions[i].PendingInputs = sessions[i].PendingInputs[1:]
+				}
+				if launching && launchPromptOutstanding(sessions[i]) {
+					newStatus = p.holdLaunch(sessions[i], pane, panePrompts[sess.ID], newStatus, sent)
 				}
 				observed = !sent
 				// Launch inputs open the conversation, so they go first; a

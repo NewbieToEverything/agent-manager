@@ -10,6 +10,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func geminiRecord(pid int, conversation string) string {
@@ -26,13 +28,9 @@ func geminiRecord(pid int, conversation string) string {
 // just before the agent ended still moves the row.
 func TestFollowTelemetryRecordsAndEmptiesUntilTheAgentQuits(t *testing.T) {
 	_, st := conversationStore(t)
-	if err := st.CreateSession(store.Session{ID: "gem12345", Name: "gem12345", Tool: "gemini", Cwd: t.TempDir(), Status: status.Idle}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.CreateSession(store.Session{ID: "gem12345", Name: "gem12345", Tool: "gemini", Cwd: t.TempDir(), Status: status.Idle}))
 	file := filepath.Join(t.TempDir(), "gem12345.otel")
-	if err := os.WriteFile(file, []byte(geminiRecord(os.Getpid(), "started-one")), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(file, []byte(geminiRecord(os.Getpid(), "started-one")), 0o644))
 	polls := 0
 	alive := func(int) bool {
 		polls++
@@ -52,9 +50,7 @@ func TestFollowTelemetryRecordsAndEmptiesUntilTheAgentQuits(t *testing.T) {
 		}
 		return false
 	}
-	if err := followTelemetry(st, "gem12345", file, 0, os.Getpid(), time.Millisecond, alive); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, followTelemetry(st, "gem12345", file, 0, os.Getpid(), time.Millisecond, alive))
 	if polls != 2 {
 		t.Fatalf("polled %d times, want one while running and a last one after", polls)
 	}
@@ -66,39 +62,25 @@ func TestFollowTelemetryRecordsAndEmptiesUntilTheAgentQuits(t *testing.T) {
 func TestAnOlderTelemetryFollowerLeavesTheRelaunchFileAlone(t *testing.T) {
 	_, st := conversationStore(t)
 	const row = "gem12345"
-	if err := st.CreateSession(store.Session{ID: row, Name: "gemini", Tool: "gemini", Cwd: t.TempDir(), Status: status.Idle}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.CreateSession(store.Session{ID: row, Name: "gemini", Tool: "gemini", Cwd: t.TempDir(), Status: status.Idle}))
 	launchedAt := time.Now()
-	if err := st.SetAgentLaunchedAt(row, launchedAt); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetAgentLaunchedAt(row, launchedAt))
 	manager := hooks.NewManager(t.TempDir())
-	if err := os.MkdirAll(manager.Dir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(manager.Dir(), 0o755))
 	oldFile := manager.TelemetryFile(row, 0)
 	newFile := manager.TelemetryFile(row, store.LaunchStamp(launchedAt))
 	newRecord := geminiRecord(os.Getpid(), "new-conversation")
-	if err := os.WriteFile(oldFile, []byte(geminiRecord(os.Getpid(), "old-conversation")), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(newFile, []byte(newRecord), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(oldFile, []byte(geminiRecord(os.Getpid(), "old-conversation")), 0o644))
+	testenv.Must(t, os.WriteFile(newFile, []byte(newRecord), 0o644))
 	ended := func(int) bool { return false }
-	if err := followTelemetry(st, row, oldFile, 0, os.Getpid(), time.Millisecond, ended); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, followTelemetry(st, row, oldFile, 0, os.Getpid(), time.Millisecond, ended))
 	if data, err := os.ReadFile(newFile); err != nil || string(data) != newRecord {
 		t.Fatalf("old follower consumed the relaunch's telemetry: %q, %v", data, err)
 	}
 	if got := storedConversation(t, st, row); got != "" {
 		t.Fatalf("old follower moved the relaunched row to %q", got)
 	}
-	if err := followTelemetry(st, row, newFile, store.LaunchStamp(launchedAt), os.Getpid(), time.Millisecond, ended); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, followTelemetry(st, row, newFile, store.LaunchStamp(launchedAt), os.Getpid(), time.Millisecond, ended))
 	if got := storedConversation(t, st, row); got != "new-conversation" {
 		t.Fatalf("new follower reported %q", got)
 	}

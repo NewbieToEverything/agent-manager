@@ -15,25 +15,19 @@ import (
 	"github.com/YoanWai/agent-manager/internal/launch"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestLifecycleLaunchRollsBackPaneAndHookWhenStoreRejectsRow(t *testing.T) {
 	h := newSessionHarness(t)
 	runtime := harnessRuntime(t, h)
 	lifecycle, err := NewLifecycle(runtime)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	sess := store.Session{ID: "duplicate", Name: "duplicate", Tool: "echoer", Cwd: t.TempDir(), Status: status.Starting}
-	if err := h.store.CreateSession(sess); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(runtime.Hooks.Dir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(runtime.Hooks.StatusFile(sess.ID), []byte("stale"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.CreateSession(sess))
+	testenv.Must(t, os.MkdirAll(runtime.Hooks.Dir(), 0o755))
+	testenv.Must(t, os.WriteFile(runtime.Hooks.StatusFile(sess.ID), []byte("stale"), 0o644))
 	if _, err := lifecycle.Launch(LaunchRequest{
 		Session: sess, Tool: runtime.Config.Tools[sess.Tool], BaseCommand: "sleep 30", Pane: PaneSize{Width: 80, Height: 24},
 	}); err == nil {
@@ -51,18 +45,14 @@ func TestLifecycleLaunchReturnsLabelFailureAfterPersisting(t *testing.T) {
 	h := newSessionHarness(t)
 	runtime := harnessRuntime(t, h)
 	lifecycle, err := NewLifecycle(runtime)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want := errors.New("label unavailable")
 	lifecycle.setLabel = func(string, string) error { return want }
 	sess := store.Session{ID: "labelerr", Name: "label-error", Tool: "echoer", Cwd: t.TempDir(), Status: status.Starting}
 	result, err := lifecycle.Launch(LaunchRequest{
 		Session: sess, Tool: runtime.Config.Tools[sess.Tool], BaseCommand: "sleep 30", Pane: PaneSize{Width: 80, Height: 24},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !errors.Is(result.LabelError, want) {
 		t.Fatalf("label error = %v, want %v", result.LabelError, want)
 	}
@@ -74,13 +64,9 @@ func TestLifecycleLaunchReturnsLabelFailureAfterPersisting(t *testing.T) {
 func TestLifecycleSnapshotsEveryPaneBeforeMultiArchiveKillsOne(t *testing.T) {
 	h := newSessionHarness(t)
 	first, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "first", Prompt: "FIRST-SNAPSHOT"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	second, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "second", Prompt: "SECOND-SNAPSHOT"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	waitForSessionOutput(t, h.sessions, h.caller.ID, first.ID, "FIRST-SNAPSHOT")
 	waitForSessionOutput(t, h.sessions, h.caller.ID, second.ID, "SECOND-SNAPSHOT")
 	firstRow, _ := h.store.Get(first.ID)
@@ -95,13 +81,9 @@ func TestLifecycleSnapshotsEveryPaneBeforeMultiArchiveKillsOne(t *testing.T) {
 		return h.store.SetSnapshot(id, pane)
 	}
 	lifecycle, err := NewLifecycle(runtime)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	result, err := lifecycle.ArchiveForHuman(ArchiveSelection{Sessions: []store.Session{firstRow, secondRow}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if initialSnapshots < 2 || !result.Archived {
 		t.Fatalf("archive result = %+v, snapshots = %d", result, initialSnapshots)
 	}
@@ -113,14 +95,10 @@ func TestLifecycleSnapshotsEveryPaneBeforeMultiArchiveKillsOne(t *testing.T) {
 func TestLifecycleArchivePartialResultKeepsKilledSessionUnarchived(t *testing.T) {
 	h := newSessionHarness(t)
 	first, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "first"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	firstRow, _ := h.store.Get(first.ID)
 	missing := store.Session{ID: "missing1", Name: "missing", Tool: "echoer", Cwd: t.TempDir()}
-	if err := h.driver.Create(missing.ID, missing.Cwd, "sleep 30", nil, 80, 24); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.driver.Create(missing.ID, missing.Cwd, "sleep 30", nil, 80, 24))
 	defer h.driver.Kill(missing.ID)
 	runtime := harnessRuntime(t, h)
 	runtime.Snapshot = func(id, pane string) error {
@@ -130,9 +108,7 @@ func TestLifecycleArchivePartialResultKeepsKilledSessionUnarchived(t *testing.T)
 		return h.store.SetSnapshot(id, pane)
 	}
 	lifecycle, err := NewLifecycle(runtime)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 
 	result, err := lifecycle.ArchiveForHuman(ArchiveSelection{Sessions: []store.Session{firstRow, missing}})
 	if err == nil {
@@ -156,21 +132,15 @@ func TestLifecycleArchivePartialResultKeepsKilledSessionUnarchived(t *testing.T)
 func TestLifecycleRestoreReportsCompletedSessionsBeforeFailure(t *testing.T) {
 	h := newSessionHarness(t)
 	first, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "first"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	// Restore reads each row again, so the missing directory has to be the
 	// stored one: the second session gets its own, removed after archiving.
 	secondDir := t.TempDir()
 	second, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "second", Directory: secondDir})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	runtime := harnessRuntime(t, h)
 	lifecycle, err := NewLifecycle(runtime)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	firstRow, _ := h.store.Get(first.ID)
 	secondRow, _ := h.store.Get(second.ID)
 	if _, err := lifecycle.ArchiveForHuman(ArchiveSelection{Sessions: []store.Session{firstRow, secondRow}}); err != nil {
@@ -178,9 +148,7 @@ func TestLifecycleRestoreReportsCompletedSessionsBeforeFailure(t *testing.T) {
 	}
 	firstRow, _ = h.store.Get(first.ID)
 	secondRow, _ = h.store.Get(second.ID)
-	if err := os.RemoveAll(secondDir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.RemoveAll(secondDir))
 	result, err := lifecycle.RestoreForHuman(ArchiveSelection{Sessions: []store.Session{firstRow, secondRow}}, PaneSize{Width: 80, Height: 24})
 	if err == nil || !strings.Contains(err.Error(), "working directory no longer exists") {
 		t.Fatalf("restore failure = %v", err)
@@ -198,24 +166,16 @@ func TestLifecycleRestoreReportsCompletedSessionsBeforeFailure(t *testing.T) {
 func TestLifecycleRestoreReturnsLabelWarningAfterDurableSuccess(t *testing.T) {
 	h := newSessionHarness(t)
 	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "restore"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	lifecycle, err := NewLifecycle(harnessRuntime(t, h))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	row, err := h.store.Get(created.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if _, err := lifecycle.ArchiveForHuman(ArchiveSelection{Sessions: []store.Session{row}}); err != nil {
 		t.Fatal(err)
 	}
 	row, err = h.store.Get(created.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want := errors.New("label unavailable")
 	lifecycle.setLabel = func(string, string) error { return want }
 
@@ -223,16 +183,12 @@ func TestLifecycleRestoreReturnsLabelWarningAfterDurableSuccess(t *testing.T) {
 		ArchiveSelection{Sessions: []store.Session{row}},
 		PaneSize{Width: 80, Height: 24},
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !errors.Is(result.LabelError, want) {
 		t.Fatalf("label warning = %v, want %v", result.LabelError, want)
 	}
 	stored, err := h.store.Get(created.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if stored.Archived || !h.driver.Exists(created.ID) {
 		t.Fatalf("restore did not persist: archived=%v pane=%v", stored.Archived, h.driver.Exists(created.ID))
 	}
@@ -241,13 +197,9 @@ func TestLifecycleRestoreReturnsLabelWarningAfterDurableSuccess(t *testing.T) {
 func TestLifecycleRestorePartialResultKeepsArchiveFlagWhenStoreWriteFails(t *testing.T) {
 	h := newSessionHarness(t)
 	lifecycle, err := NewLifecycle(harnessRuntime(t, h))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	sess := store.Session{ID: "restore1", Name: "restore", Tool: "echoer", Cwd: t.TempDir(), Archived: true}
-	if err := h.driver.Create(sess.ID, sess.Cwd, "sleep 30", nil, 80, 24); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.driver.Create(sess.ID, sess.Cwd, "sleep 30", nil, 80, 24))
 
 	result, err := lifecycle.RestoreForHuman(ArchiveSelection{Sessions: []store.Session{sess}}, PaneSize{Width: 80, Height: 24})
 	if err == nil {
@@ -265,26 +217,16 @@ func TestDeleteForHumanDeletesChildrenBeforeAParentFailure(t *testing.T) {
 	h := newSessionHarness(t)
 	runtime := harnessRuntime(t, h)
 	lifecycle, err := NewLifecycle(runtime)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	parent := store.Session{ID: "parent01", Name: "parent", Tool: "echoer", Cwd: t.TempDir(), Status: status.Idle}
 	child := store.Session{ID: "child001", Name: "child", Tool: "terminal", Cwd: parent.Cwd, Status: status.Idle, ParentID: parent.ID}
-	if err := h.store.CreateSession(parent); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.CreateSession(child); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.CreateSession(parent))
+	testenv.Must(t, h.store.CreateSession(child))
 	for _, sess := range []store.Session{parent, child} {
-		if err := h.driver.Create(sess.ID, sess.Cwd, "sleep 30", nil, 80, 24); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, h.driver.Create(sess.ID, sess.Cwd, "sleep 30", nil, 80, 24))
 	}
 	blocked := runtime.Hooks.StatusFile(parent.ID)
-	if err := os.MkdirAll(filepath.Join(blocked, "held"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Join(blocked, "held"), 0o755))
 	result, err := lifecycle.DeleteForHuman(DeleteSelection{Sessions: []store.Session{parent, child}})
 	if err == nil {
 		t.Fatal("parent hook cleanup unexpectedly succeeded")
@@ -304,27 +246,17 @@ func TestHumanArchiveOfDeadSessionDoesNotRequireHookCleanup(t *testing.T) {
 	h := newSessionHarness(t)
 	runtime := harnessRuntime(t, h)
 	sess := store.Session{ID: "dead-archive", Name: "dead", Tool: "echoer", Cwd: t.TempDir(), Status: status.Dead}
-	if err := h.store.CreateSession(sess); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.CreateSession(sess))
 	hook := runtime.Hooks.StatusFile(sess.ID)
-	if err := os.MkdirAll(hook, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(hook, "malformed"), []byte("fixture"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(hook, 0o755))
+	testenv.Must(t, os.WriteFile(filepath.Join(hook, "malformed"), []byte("fixture"), 0o644))
 	lifecycle, err := NewLifecycle(runtime)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if _, err := lifecycle.ArchiveForHuman(ArchiveSelection{Sessions: []store.Session{sess}}); err != nil {
 		t.Fatalf("dead archive required hook cleanup: %v", err)
 	}
 	stored, err := h.store.Get(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !stored.Archived || stored.Status != status.Dead {
 		t.Fatalf("dead archive result = %+v", stored)
 	}
@@ -334,15 +266,11 @@ func TestLifecycleLaunchReportsFailedPaneRollback(t *testing.T) {
 	h := newSessionHarness(t)
 	runtime := harnessRuntime(t, h)
 	lifecycle, err := NewLifecycle(runtime)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	rollbackErr := errors.New("pane removal failed")
 	lifecycle.killPane = func(string) error { return rollbackErr }
 	db, err := sql.Open("sqlite", filepath.Join(h.sessions.configDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer db.Close()
 	if _, err := db.Exec(`CREATE TRIGGER refuse_launch BEFORE INSERT ON sessions WHEN NEW.id = 'rollback-failure' BEGIN SELECT RAISE(ABORT, 'row persistence failed'); END`); err != nil {
 		t.Fatal(err)
@@ -363,37 +291,25 @@ func TestLifecycleLaunchReportsFailedPaneRollback(t *testing.T) {
 func TestLifecycleEndAfterTurnArchivesTheSessionAndItsShells(t *testing.T) {
 	h := newSessionHarness(t)
 	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "resting", Name: "alpha"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	shell, err := h.terminals.Create(created.ID, CreateTerminalOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "❯")
 	lifecycle, err := NewLifecycle(harnessRuntime(t, h))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.RequestAfterTurn(created.ID, store.AfterTurnArchive, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
+	testenv.Must(t, h.store.RequestAfterTurn(created.ID, store.AfterTurnArchive, time.Now()))
 	// The request stamps the row working, so nothing ends until a rest.
 	if result, err := lifecycle.EndAfterTurn(created.ID); err != nil || result.Action != "" || !h.driver.Exists(created.ID) {
 		t.Fatalf("a working session was ended: %+v, %v", result, err)
 	}
-	if err := h.store.UpdateStatus(created.ID, status.Idle); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.UpdateStatus(created.ID, status.Idle))
 	result, err := lifecycle.EndAfterTurn(created.ID)
 	if err != nil || result.Action != store.AfterTurnArchive || len(result.Sessions) != 2 {
 		t.Fatalf("EndAfterTurn = %+v, %v", result, err)
 	}
 	for _, id := range []string{created.ID, shell.ID} {
 		got, err := h.store.Get(id)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		if !got.Archived || h.driver.Exists(id) || got.AfterTurn != "" {
 			t.Fatalf("%s: archived=%v running=%v pending=%q", got.Name, got.Archived, h.driver.Exists(id), got.AfterTurn)
 		}
@@ -406,26 +322,16 @@ func TestLifecycleEndAfterTurnArchivesTheSessionAndItsShells(t *testing.T) {
 func TestLifecycleEndAfterTurnKillsAndKeepsTheRow(t *testing.T) {
 	h := newSessionHarness(t)
 	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "resting", Name: "alpha"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	lifecycle, err := NewLifecycle(harnessRuntime(t, h))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.RequestAfterTurn(created.ID, store.AfterTurnKill, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.UpdateStatus(created.ID, status.Finished); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
+	testenv.Must(t, h.store.RequestAfterTurn(created.ID, store.AfterTurnKill, time.Now()))
+	testenv.Must(t, h.store.UpdateStatus(created.ID, status.Finished))
 	if result, err := lifecycle.EndAfterTurn(created.ID); err != nil || result.Action != store.AfterTurnKill {
 		t.Fatalf("EndAfterTurn = %+v, %v", result, err)
 	}
 	got, err := h.store.Get(created.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if h.driver.Exists(created.ID) || got.Status != status.Dead || got.Archived || got.AfterTurn != "" {
 		t.Fatalf("after its turn: running=%v status=%q archived=%v pending=%q", h.driver.Exists(created.ID), got.Status, got.Archived, got.AfterTurn)
 	}
@@ -433,24 +339,16 @@ func TestLifecycleEndAfterTurnKillsAndKeepsTheRow(t *testing.T) {
 
 func TestLifecycleSpawnHandsBackTheWorktreeWhenLaunchFails(t *testing.T) {
 	h := newSessionHarness(t)
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	repo := newTestGitRepo(t, t.TempDir())
 	runtime := harnessRuntime(t, h)
 	driver, err := git.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	runtime.Git = driver
 	lifecycle, err := NewLifecycle(runtime)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	taken := store.Session{ID: "taken", Name: "taken", Tool: "echoer", Cwd: t.TempDir(), Status: status.Starting}
-	if err := h.store.CreateSession(taken); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.CreateSession(taken))
 	_, err = lifecycle.Spawn(SpawnRequest{
 		Session:  store.Session{ID: taken.ID, Name: "spawned", Tool: "echoer", Cwd: repo.root},
 		Tool:     runtime.Config.Tools["echoer"],
@@ -462,9 +360,7 @@ func TestLifecycleSpawnHandsBackTheWorktreeWhenLaunchFails(t *testing.T) {
 		t.Fatal("spawn onto a taken id succeeded")
 	}
 	worktrees, err := exec.Command("git", "-C", repo.root, "worktree", "list", "--porcelain").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if strings.Count(string(worktrees), "worktree ") != 1 {
 		t.Fatalf("failed spawn left its worktree:\n%s", worktrees)
 	}
@@ -476,13 +372,9 @@ func TestRelaunchKillsTheNewPaneWhenItsLaunchCannotPersist(t *testing.T) {
 	h := newSessionHarness(t)
 	runtime := harnessRuntime(t, h)
 	lifecycle, err := NewLifecycle(runtime)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	sess := store.Session{ID: "phoenix1", Name: "phoenix", Tool: "echoer", Cwd: t.TempDir(), Status: status.Dead}
-	if err := h.store.CreateSession(sess); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.CreateSession(sess))
 	tool := runtime.Config.Tools[sess.Tool]
 	bind := func(launchedAt time.Time) error {
 		if err := h.store.Delete(sess.ID); err != nil {
@@ -515,25 +407,15 @@ func TestLifecycleRefusesArchivedRelaunchFromStaleRow(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/live=%v", operation, live), func(t *testing.T) {
 				h := newSessionHarness(t)
 				created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "archived"})
-				if err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, err)
 				listed, err := h.store.Get(created.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, err)
 				if !live {
-					if err := h.driver.Kill(listed.ID); err != nil {
-						t.Fatal(err)
-					}
+					testenv.Must(t, h.driver.Kill(listed.ID))
 				}
-				if err := h.store.SetArchived(listed.ID, true); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, h.store.SetArchived(listed.ID, true))
 				lifecycle, err := NewLifecycle(harnessRuntime(t, h))
-				if err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, err)
 				if operation == "revive" {
 					_, err = lifecycle.Revive(listed, PaneSize{Width: 80, Height: 24})
 				} else {
@@ -543,9 +425,7 @@ func TestLifecycleRefusesArchivedRelaunchFromStaleRow(t *testing.T) {
 					t.Fatalf("error = %v", err)
 				}
 				stored, err := h.store.Get(listed.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, err)
 				if !stored.Archived || !stored.AgentLaunchedAt.Equal(listed.AgentLaunchedAt) || stored.AgentSessionID != listed.AgentSessionID || h.driver.Exists(listed.ID) != live {
 					t.Fatalf("relaunch changed archived row: before=%+v after=%+v live=%v", listed, stored, h.driver.Exists(listed.ID))
 				}
@@ -557,43 +437,27 @@ func TestLifecycleRefusesArchivedRelaunchFromStaleRow(t *testing.T) {
 func TestFailedGroupRestoreStopsOnlyPanesItStarted(t *testing.T) {
 	h := newSessionHarness(t)
 	group := "zone"
-	if err := h.store.CreateGroup(group, t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.CreateGroup(group, t.TempDir()))
 	var members []store.Session
 	for _, name := range []string{"preexisting", "first", "missing"} {
 		created, err := h.sessions.Create("", CreateSessionOptions{Name: name, Group: &group, Directory: t.TempDir()})
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		row, err := h.store.Get(created.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		members = append(members, row)
 	}
 	lifecycle, err := NewLifecycle(harnessRuntime(t, h))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if _, err := lifecycle.ArchiveForHuman(ArchiveSelection{Sessions: members, GroupPath: group}); err != nil {
 		t.Fatal(err)
 	}
 	for i := range members {
 		members[i], err = h.store.Get(members[i].ID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 	}
-	if err := h.driver.Create(members[0].ID, members[0].Cwd, "sleep 30", nil, 80, 24); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.RemoveAll(members[2].Cwd); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.SetSnapshot(members[1].ID, "ARCHIVED WORK"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.driver.Create(members[0].ID, members[0].Cwd, "sleep 30", nil, 80, 24))
+	testenv.Must(t, os.RemoveAll(members[2].Cwd))
+	testenv.Must(t, h.store.SetSnapshot(members[1].ID, "ARCHIVED WORK"))
 
 	result, err := lifecycle.RestoreForHuman(ArchiveSelection{Sessions: members, GroupPath: group}, PaneSize{Width: 80, Height: 24})
 	if err == nil {
@@ -626,29 +490,19 @@ func TestRestoreFailureAfterPaneCreationStopsThePane(t *testing.T) {
 	for _, column := range []string{"status", "acked"} {
 		t.Run(column, func(t *testing.T) {
 			h := newSessionHarness(t)
-			if err := h.store.CreateGroup("zone", t.TempDir()); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, h.store.CreateGroup("zone", t.TempDir()))
 			sess := store.Session{ID: "restore-failure", Name: "restore-failure", Tool: "echoer", Cwd: t.TempDir(), Group: "zone", Archived: true, Status: status.Dead}
-			if err := h.store.CreateSession(sess); err != nil {
-				t.Fatal(err)
-			}
-			if err := h.store.SetGroupArchived("zone", true); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, h.store.CreateSession(sess))
+			testenv.Must(t, h.store.SetGroupArchived("zone", true))
 			db, err := sql.Open("sqlite", filepath.Join(h.sessions.configDir, "state.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			defer db.Close()
 			trigger := fmt.Sprintf("CREATE TRIGGER refuse_restore BEFORE UPDATE OF %s ON sessions WHEN NEW.id = 'restore-failure' AND NEW.%s = %s BEGIN SELECT RAISE(ABORT, 'restore write refused'); END", column, column, map[string]string{"status": "'starting'", "acked": "0"}[column])
 			if _, err := db.Exec(trigger); err != nil {
 				t.Fatal(err)
 			}
 			lifecycle, err := NewLifecycle(harnessRuntime(t, h))
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			_, err = lifecycle.RestoreForHuman(ArchiveSelection{Sessions: []store.Session{sess}, GroupPath: "zone"}, PaneSize{80, 24})
 			if err == nil || !strings.Contains(err.Error(), "restore write refused") {
 				t.Fatalf("restore error: %v", err)
@@ -662,26 +516,16 @@ func TestRestoreFailureAfterPaneCreationStopsThePane(t *testing.T) {
 
 func TestFailedGroupRestoreReportsRollbackFailure(t *testing.T) {
 	h := newSessionHarness(t)
-	if err := h.store.CreateGroup("zone", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.CreateGroup("zone", t.TempDir()))
 	first := store.Session{ID: "first-rollback", Name: "first", Tool: "echoer", Cwd: t.TempDir(), Group: "zone", Status: status.Dead, Archived: true}
 	second := store.Session{ID: "second-rollback", Name: "second", Tool: "echoer", Cwd: t.TempDir(), Group: "zone", Status: status.Dead, Archived: true}
 	for _, sess := range []store.Session{first, second} {
-		if err := h.store.CreateSession(sess); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, h.store.CreateSession(sess))
 	}
-	if err := h.store.SetGroupArchived("zone", true); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.RemoveAll(second.Cwd); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.SetGroupArchived("zone", true))
+	testenv.Must(t, os.RemoveAll(second.Cwd))
 	lifecycle, err := NewLifecycle(harnessRuntime(t, h))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	rollbackErr := errors.New("fixture cannot stop pane")
 	lifecycle.killPane = func(string) error { return rollbackErr }
 	result, err := lifecycle.RestoreForHuman(ArchiveSelection{Sessions: []store.Session{first, second}, GroupPath: "zone"}, PaneSize{80, 24})
@@ -696,9 +540,7 @@ func TestFailedGroupRestoreReportsRollbackFailure(t *testing.T) {
 func TestLifecycleRelaunchReportsDeletedRow(t *testing.T) {
 	h := newSessionHarness(t)
 	lifecycle, err := NewLifecycle(harnessRuntime(t, h))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	sess := store.Session{ID: "gone-restore"}
 	for _, operation := range []string{"revive", "restart", "restore"} {
 		switch operation {

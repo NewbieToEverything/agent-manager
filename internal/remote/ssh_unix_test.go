@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // helperPID reads the pid a script echoed for the child it left holding
@@ -42,13 +44,8 @@ func TestRunSSHDeadlineEndsTheProcessGroup(t *testing.T) {
 		t.Fatal("a call killed at its deadline succeeded")
 	}
 	pid := helperPID(t, stdout)
-	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("helper %d survived the deadline", pid)
-		}
+	if !testenv.WaitFor(2*time.Second, func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) }) {
+		t.Fatalf("helper %d survived the deadline", pid)
 	}
 }
 
@@ -104,9 +101,7 @@ func TestAttachScriptTakesBackTheHostsRequest(t *testing.T) {
 		"*show-options*) printf '%s\\n' \"$REQUEST\";;\n" +
 		"*set-option*) touch \"$UNSET\";;\n" +
 		"esac\n"
-	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(fake), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "tmux"), []byte(fake), 0o755))
 	for _, tc := range []struct {
 		request, status string
 		key             string

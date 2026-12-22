@@ -96,10 +96,29 @@ func (d *Driver) DisplayContext(ctx context.Context, id, format string) (string,
 // cells from the top left. A capture carries no cursor, so a caller that
 // has to tell an empty prompt from a half-written line asks tmux for it.
 func (d *Driver) Cursor(id string) (int, int, error) {
-	out, err := d.run("display-message", "-p", "-t", PaneTarget(id), "#{cursor_x},#{cursor_y}")
+	out, err := d.run("display-message", "-p", "-t", PaneTarget(id), cursorFormat)
 	if err != nil {
 		return 0, 0, err
 	}
+	return parseCursor(id, out)
+}
+
+// CaretFrame captures the session's pane with escapes intact and reports
+// where its caret sits in that capture, as one frame where the multiplexer
+// can read both in one go. Read apart, a redraw between the two puts the
+// caret of one frame on the rows of another.
+func (d *Driver) CaretFrame(id string) (pane string, x, y int, err error) {
+	expanded, pane, err := d.DisplayAndCapture(id, cursorFormat)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	x, y, err = parseCursor(id, expanded)
+	return pane, x, y, err
+}
+
+const cursorFormat = "#{cursor_x},#{cursor_y}"
+
+func parseCursor(id, out string) (int, int, error) {
 	column, row, ok := strings.Cut(strings.TrimSpace(out), ",")
 	if !ok {
 		return 0, 0, fmt.Errorf("tmux reported no cursor for session %s: %q", id, out)
@@ -174,7 +193,7 @@ func (d *Driver) Panes() (map[string]Pane, error) {
 	if err != nil {
 		// A server with no session in it, as the startup list-keys leaves
 		// for a moment, answers "no current target".
-		if noServer(string(out)) || strings.Contains(string(out), "no current target") {
+		if noServer(string(out)) || strings.TrimSpace(string(out)) == "no current target" {
 			return map[string]Pane{}, nil
 		}
 		return nil, fmt.Errorf("tmux list-panes: %w: %s", err, strings.TrimSpace(string(out)))
@@ -219,6 +238,11 @@ var paneIDPattern = regexp.MustCompile(`^%[0-9]+$`)
 // bubblewrap unshares it): the server is missing from the table, or the
 // table gives pid another parent, and the walk proves nothing either way.
 // When seen is true, an empty name means no managed pane started pid.
+//
+// The walk stops at Claude Code's daemon. The daemon serves every
+// session's background conversations, yet until the agent that started it
+// exits, it sits below that agent's pane, and every process it runs would
+// otherwise speak for that one session.
 func (d *Driver) SessionOfProcess(pid, ppid int) (name string, seen bool, err error) {
 	out, err := d.run("list-panes", "-a", "-F", "#{pid} #{pane_pid} #{session_name}")
 	if err != nil {
@@ -246,6 +270,12 @@ func (d *Driver) SessionOfProcess(pid, ppid int) (name string, seen bool, err er
 	// The step bound stops a parent loop, which a racing ps snapshot can
 	// produce when a pid is reused mid-listing.
 	for steps := 0; pid > 1 && steps <= len(parents); steps++ {
+		// A process that exited since the listing passed its children to
+		// init, so nothing past it sits below a pane any longer.
+		args, alive := processArgs(pid)
+		if !alive || claudeDaemon(args) {
+			return "", true, nil
+		}
 		if name, ok := sessions[pid]; ok {
 			return name, true, nil
 		}

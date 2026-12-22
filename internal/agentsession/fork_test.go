@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // fakeOpencodeFork puts an opencode on PATH whose api call answers with the
@@ -17,9 +19,7 @@ func fakeOpencodeFork(t *testing.T, body string) {
 	}
 	dir := t.TempDir()
 	script := "#!/bin/sh\ntest \"$1\" = api || exit 2\nprintf '%s\\n' '" + body + "'\n"
-	if err := os.WriteFile(filepath.Join(dir, "opencode"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "opencode"), []byte(script), 0o755))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 

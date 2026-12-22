@@ -282,7 +282,7 @@ func Environment(manager *hooks.Manager, toolName string, tool config.Tool, base
 	}
 	trackCommand := ""
 	if tracksConversations && tool.SessionReport == sessionreport.StyleClaude {
-		trackCommand = sessionreport.HookCommand(Executable(), sessionreport.StyleClaude, "session_id")
+		trackCommand = sessionreport.HookCommand(Executable(), sessionreport.StyleClaude, "session_id") + " --source source"
 	}
 	settingsPath, err := manager.WriteSettings(id, launch, trackCommand)
 	if err != nil {

@@ -19,6 +19,8 @@ import (
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // The rows are marked against the server the poll read panes from, so the
@@ -256,9 +258,7 @@ func TestGroupReorderSurvivesInFlightPoll(t *testing.T) {
 		t.Fatalf("groups after second shift+down = %v want %v", got, want)
 	}
 	stored, err := m.services.store.Groups()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	var names []string
 	for _, group := range stored {
 		names = append(names, group.Name)
@@ -280,9 +280,7 @@ func TestFreshPollAfterReorderApplies(t *testing.T) {
 	m = updated.(*Model)
 	m.drainEffects(t)
 	stored, err := m.services.store.ListSessions(true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	stored = append(stored, store.Session{ID: "late", Name: "late", Tool: "claude", Cwd: "/tmp", Status: status.Idle})
 	updated, _ = m.Update(refreshMsg{sessions: stored, listedAt: m.freshListingAt(), groups: slices.Clone(m.workspace.groups)})
 	m = updated.(*Model)
@@ -298,9 +296,7 @@ func TestOlderPollAfterFreshPollCannotUndoReorder(t *testing.T) {
 		{ID: "a", Name: "alpha", Tool: "claude", Cwd: "/tmp", Status: "idle"},
 		{ID: "b", Name: "bravo", Tool: "claude", Cwd: "/tmp", Status: "idle"},
 	} {
-		if err := m.services.store.CreateSession(sess); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.CreateSession(sess))
 	}
 	loadStoredRows(t, m)
 	old := slices.Clone(m.workspace.sessions)
@@ -326,9 +322,7 @@ func TestOlderListingStillDeliversNotificationFocus(t *testing.T) {
 		{ID: "a", Name: "alpha", Tool: "claude", Cwd: "/tmp", Status: "idle"},
 		{ID: "b", Name: "bravo", Tool: "claude", Cwd: "/tmp", Status: "idle"},
 	} {
-		if err := m.services.store.CreateSession(sess); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.CreateSession(sess))
 	}
 	loadStoredRows(t, m)
 	freshAt := time.Now().Add(time.Second)
@@ -380,9 +374,7 @@ func TestStaleGroupPollKeepsAnotherManagersUnrelatedReorder(t *testing.T) {
 	m := buildModel(t)
 	dir := t.TempDir()
 	for _, name := range []string{"alpha", "bravo", "charlie", "delta", "echo"} {
-		if err := m.services.store.CreateGroup(name, dir); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.CreateGroup(name, dir))
 	}
 	m.applyCmd(t, m.refreshCmd())
 	oldAt := time.Now()
@@ -390,13 +382,9 @@ func TestStaleGroupPollKeepsAnotherManagersUnrelatedReorder(t *testing.T) {
 	updated, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyShiftDown})
 	m = updated.(*Model)
 	m.drainEffects(t)
-	if err := m.services.store.SwapGroupOrder("delta", "echo"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SwapGroupOrder("delta", "echo"))
 	stored, err := m.services.store.Groups()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	var latest []string
 	for _, group := range stored {
 		latest = append(latest, group.Name)
@@ -421,9 +409,7 @@ func TestOlderListingStillCompletesAfterTurnRequest(t *testing.T) {
 	m := buildModel(t)
 	createSession(t, m, "alpha", t.TempDir(), "")
 	sess := askAfterTurn(t, m, "alpha", store.AfterTurnKill)
-	if err := m.services.store.UpdateStatus(sess.ID, status.Idle); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.UpdateStatus(sess.ID, status.Idle))
 	loadStoredRows(t, m)
 	freshAt := time.Now().Add(time.Second)
 	updated, _ := m.Update(refreshMsg{sessions: slices.Clone(m.workspace.sessions), listedAt: freshAt})
@@ -436,9 +422,7 @@ func TestOlderListingStillCompletesAfterTurnRequest(t *testing.T) {
 	m = updated.(*Model)
 	m.drainEffects(t)
 	got, err := m.services.store.Get(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if m.services.tmux.Exists(sess.ID) || got.Status != status.Dead || got.AfterTurn != "" {
 		t.Fatalf("older listing lost the completed turn: running=%v status=%q pending=%q", m.services.tmux.Exists(sess.ID), got.Status, got.AfterTurn)
 	}
@@ -471,9 +455,7 @@ func spawnedSession(t *testing.T, m *Model, tool string) store.Session {
 		t.Fatalf("spawn: %v", err)
 	}
 	sess, err := m.services.store.Get(m.sessionRows()[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return sess
 }
 
@@ -508,7 +490,7 @@ func TestRefreshCarriesQueuedCountsToTheRows(t *testing.T) {
 		t.Fatalf("a session with an empty inbox got a count: %v", m.workspace.queuedMessages)
 	}
 	rows := railText(t, m)
-	if row := rows[lineWith(t, rows, "stranded")]; !strings.Contains(row, "✉2") {
+	if row := rows[lineWith(t, rows, "stranded")]; !strings.Contains(row, "✉ 2") {
 		t.Fatalf("the stranded queue is invisible on its row: %q", row)
 	}
 }
@@ -525,9 +507,7 @@ func TestRefreshReplacesTheQueuedCountsWholesale(t *testing.T) {
 	if claimed, err := m.services.store.ClaimMessage(id, time.Now()); err != nil || !claimed {
 		t.Fatalf("claim: %v, claimed=%v", err, claimed)
 	}
-	if err := m.services.store.MarkDelivered(id, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.MarkDelivered(id, time.Now()))
 	m.applyCmd(t, m.refreshCmd())
 
 	if count, stale := m.workspace.queuedMessages[sess.ID]; stale {

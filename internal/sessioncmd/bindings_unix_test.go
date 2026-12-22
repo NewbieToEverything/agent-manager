@@ -10,6 +10,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // A long-lived process, such as a running TUI, binds ← from the stored
@@ -17,16 +19,10 @@ import (
 func TestLifecycleLaunchBindsTheStoredArrowStep(t *testing.T) {
 	h := newSessionHarness(t)
 	runtime := harnessRuntime(t, h)
-	if err := ApplyBindingSettings(runtime.Store, runtime.Driver); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, ApplyBindingSettings(runtime.Store, runtime.Driver))
 	lifecycle, err := NewLifecycle(runtime)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.SetSetting(store.ArrowStepSetting, store.ArrowStepAttach); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
+	testenv.Must(t, h.store.SetSetting(store.ArrowStepSetting, store.ArrowStepAttach))
 	sess := store.Session{ID: "arrowstep", Name: "arrowstep", Tool: "echoer", Cwd: t.TempDir(), Status: status.Starting}
 	if _, err := lifecycle.Launch(LaunchRequest{
 		Session: sess, Tool: runtime.Config.Tools[sess.Tool], BaseCommand: "sleep 30", Pane: PaneSize{Width: 80, Height: 24},

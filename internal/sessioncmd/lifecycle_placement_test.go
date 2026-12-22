@@ -8,6 +8,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/launch"
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestLifecycleNewSessionRejectsArchivedPlacement(t *testing.T) {
@@ -17,32 +19,22 @@ func TestLifecycleNewSessionRejectsArchivedPlacement(t *testing.T) {
 				h := newSessionHarness(t)
 				runtime := harnessRuntime(t, h)
 				lifecycle, err := NewLifecycle(runtime)
-				if err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, err)
 				sess := store.Session{ID: "blocked", Name: "blocked", Tool: "echoer", Cwd: t.TempDir()}
 				if placement == "session" {
 					sess.Archived = true
 				} else if placement == "parent" {
 					parent := store.Session{ID: "archived-parent", Name: "parent", Tool: "echoer", Cwd: sess.Cwd, Archived: true}
-					if err := h.store.CreateSession(parent); err != nil {
-						t.Fatal(err)
-					}
+					testenv.Must(t, h.store.CreateSession(parent))
 					sess.ParentID = parent.ID
 				} else {
-					if err := h.store.CreateGroup("closed", sess.Cwd); err != nil {
-						t.Fatal(err)
-					}
+					testenv.Must(t, h.store.CreateGroup("closed", sess.Cwd))
 					sess.Group = "closed"
 					if placement == "ancestor" {
-						if err := h.store.CreateGroup("closed/child", sess.Cwd); err != nil {
-							t.Fatal(err)
-						}
+						testenv.Must(t, h.store.CreateGroup("closed/child", sess.Cwd))
 						sess.Group = "closed/child"
 					}
-					if err := h.store.SetGroupArchived("closed", true); err != nil {
-						t.Fatal(err)
-					}
+					testenv.Must(t, h.store.SetGroupArchived("closed", true))
 				}
 				tool := runtime.Config.Tools[sess.Tool]
 				if operation == "spawn" {
@@ -70,25 +62,15 @@ func TestLifecycleLaunchRefusesArchivedPlacementFromAnchor(t *testing.T) {
 			h := newSessionHarness(t)
 			runtime := harnessRuntime(t, h)
 			lifecycle, err := NewLifecycle(runtime)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			anchor := store.Session{ID: "anchor", Name: "anchor", Tool: "echoer", Cwd: t.TempDir()}
-			if err := h.store.CreateSession(anchor); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, h.store.CreateSession(anchor))
 			if placement == "archived-group" {
-				if err := h.store.CreateGroup("closed", anchor.Cwd); err != nil {
-					t.Fatal(err)
-				}
-				if err := h.store.SetGroupArchived("closed", true); err != nil {
-					t.Fatal(err)
-				}
-				if err := h.store.MoveSession(anchor.ID, "closed"); err != nil {
-					t.Fatal(err)
-				}
-			} else if err := h.store.SetArchived(anchor.ID, true); err != nil {
-				t.Fatal(err)
+				testenv.Must(t, h.store.CreateGroup("closed", anchor.Cwd))
+				testenv.Must(t, h.store.SetGroupArchived("closed", true))
+				testenv.Must(t, h.store.MoveSession(anchor.ID, "closed"))
+			} else {
+				testenv.Must(t, h.store.SetArchived(anchor.ID, true))
 			}
 			child := store.Session{ID: "child", Name: "child", Tool: "echoer", Cwd: anchor.Cwd}
 			_, err = lifecycle.Launch(LaunchRequest{Session: child, Tool: runtime.Config.Tools[child.Tool], BaseCommand: "sleep 30", Pane: PaneSize{80, 24}, BesideSessionID: anchor.ID})
@@ -108,19 +90,11 @@ func TestLifecycleLaunchRefusesArchivedPlacementFromAnchor(t *testing.T) {
 func TestLifecyclePlacementCommitRechecksAfterPreflight(t *testing.T) {
 	h := newSessionHarness(t)
 	lifecycle, err := NewLifecycle(harnessRuntime(t, h))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	sess := store.Session{ID: "child", Name: "child", Tool: "echoer", Cwd: t.TempDir(), Group: "closing"}
-	if err := h.store.CreateGroup(sess.Group, sess.Cwd); err != nil {
-		t.Fatal(err)
-	}
-	if err := lifecycle.ValidatePlacement(sess); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.SetGroupArchived(sess.Group, true); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.CreateGroup(sess.Group, sess.Cwd))
+	testenv.Must(t, lifecycle.ValidatePlacement(sess))
+	testenv.Must(t, h.store.SetGroupArchived(sess.Group, true))
 	if err := h.store.CreateActiveSession(sess); err == nil || !strings.Contains(err.Error(), "archived") {
 		t.Fatalf("commit accepted placement archived after preflight: %v", err)
 	}

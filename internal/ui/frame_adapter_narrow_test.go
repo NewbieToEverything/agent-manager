@@ -2,7 +2,11 @@ package ui
 
 import (
 	"fmt"
+	"strings"
+	"testing"
+
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 	"github.com/YoanWai/agent-manager/internal/store"
 	uiconnections "github.com/YoanWai/agent-manager/internal/ui/connections"
 	uiframe "github.com/YoanWai/agent-manager/internal/ui/frame"
@@ -14,16 +18,14 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
-	"strings"
-	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func narrowFooterModel(t *testing.T) *Model {
 	t.Helper()
 	m := buildModel(t)
-	if err := m.services.store.CreateGroup("narrow-group", ""); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("narrow-group", ""))
 	m.applyCmd(t, m.refreshCmd())
 	createSession(t, m, "narrow", t.TempDir(), "")
 	return m
@@ -87,7 +89,7 @@ func TestNarrowListFooterKeepsConfiguredActionKeys(t *testing.T) {
 					if binding.key == "up" {
 						m.services.listKeys = m.services.listKeys.With(keybind.Up, keybind.Keys())
 					}
-					m.services.listKeys = m.services.listKeys.With(binding.action, bindingOf(t, binding.key))
+					m.services.listKeys = m.services.listKeys.With(binding.action, keybindtest.Binding(t, binding.key))
 					m.release.FeedPending = binding.action == keybind.Messages
 					m.selectSessionRow(t, "narrow")
 					preparedView(m)

@@ -18,6 +18,8 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/tmux"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 const oddExe = `/opt/a b/it's "here"/agent-manager`
@@ -47,9 +49,7 @@ func TestPiAndOmpLoadAnExtensionBesideTheUsers(t *testing.T) {
 		t.Run(tc.style, func(t *testing.T) {
 			target := testTarget(t)
 			command, err := Apply(tc.style, target, "pi --session 'abc' -e mine.ts", map[string]string{})
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			path := filepath.Join(target.HooksDir, "agent-manager-"+tc.style+".ts")
 			if want := "pi --session 'abc' -e mine.ts -e " + tmux.ShellQuote(path); command != want {
 				t.Fatalf("command = %q, want %q", command, want)
@@ -74,9 +74,7 @@ func TestOpencodeLoadsACLIPluginThroughItsEnvironment(t *testing.T) {
 	target := testTarget(t)
 	env := map[string]string{}
 	command, err := Apply("opencode", target, "opencode --session x", env)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if command != "opencode --session x" {
 		t.Fatalf("command = %q, want it untouched", command)
 	}
@@ -130,9 +128,7 @@ func TestOpencodeSaysWhenItsSettingsCannotBeRead(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "cli.json"), `{"plugins": [1}`, 0o644)
 	env := map[string]string{}
 	command, err := Apply("opencode", testTarget(t), "opencode", env)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if _, set := env["OPENCODE_CLI_CONFIG_CONTENT"]; set {
 		t.Fatalf("OPENCODE_CLI_CONFIG_CONTENT set to %s", env["OPENCODE_CLI_CONFIG_CONTENT"])
 	}
@@ -201,9 +197,7 @@ if (JSON.stringify(reports()) !== JSON.stringify(['first', 'second', 'third'])) 
 func TestCommandCodeLoadsAModForTheSession(t *testing.T) {
 	target := testTarget(t)
 	command, err := Apply("command-code", target, "cmd --session abc --mod mine.ts", map[string]string{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	path := filepath.Join(target.HooksDir, "agent-manager-command-code.ts")
 	if want := "cmd --session abc --mod mine.ts --mod " + tmux.ShellQuote(path); command != want {
 		t.Fatalf("command = %q, want %q", command, want)
@@ -223,9 +217,7 @@ func TestCommandCodeLoadsAModForTheSession(t *testing.T) {
 // native binary its node launcher spawns below the launched pid.
 func TestCodexAddsHooksForTheLaunchOnly(t *testing.T) {
 	command, err := Apply("codex", testTarget(t), "codex resume abc", map[string]string{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	args, err := exec.Command("sh", "-c", `printarg() { for arg in "$@"; do printf '%s\0' "$arg"; done; }; printarg`+strings.TrimPrefix(command, "codex resume abc")).Output()
 	if err != nil {
 		t.Fatalf("unquote %q: %v", command, err)
@@ -257,9 +249,7 @@ func TestCodexAddsHooksForTheLaunchOnly(t *testing.T) {
 func TestCopilotLoadsAPluginForTheLaunch(t *testing.T) {
 	target := testTarget(t)
 	command, err := Apply("copilot", target, "copilot --resume abc", map[string]string{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	dir := filepath.Join(target.HooksDir, "agent-manager-copilot")
 	if want := "copilot --resume abc --plugin-dir " + tmux.ShellQuote(dir); command != want {
 		t.Fatalf("command = %q, want %q", command, want)
@@ -277,9 +267,7 @@ func TestCopilotLoadsAPluginForTheLaunch(t *testing.T) {
 			Bash string `json:"bash"`
 		} `json:"hooks"`
 	}
-	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(dir, "hooks", "hooks.json"))), &parsed); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal([]byte(readFile(t, filepath.Join(dir, "hooks", "hooks.json"))), &parsed))
 	if parsed.Version != 1 || len(parsed.Hooks) != 2 {
 		t.Fatalf("hooks.json = %+v", parsed)
 	}
@@ -376,9 +364,7 @@ func TestGeminiKeepsTheUsersOwnTelemetry(t *testing.T) {
 			tc.setup(t, home, system, target.Cwd)
 			env := map[string]string{}
 			command, err := Apply("gemini", target, "gemini", env)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if wired := env["GEMINI_TELEMETRY_OUTFILE"] != ""; wired != tc.wired {
 				t.Fatalf("wired = %v, want %v (env %v)", wired, tc.wired, env)
 			}
@@ -443,9 +429,7 @@ func TestNoLaunchWritesOutsideTheHooksDir(t *testing.T) {
 	before := snapshot(t, home)
 	hooksDir := filepath.Join(home, ".config", "agent-manager", "hooks")
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for name, tool := range cfg.Tools {
 		target := Target{Exe: oddExe, HooksDir: hooksDir, TelemetryFile: filepath.Join(hooksDir, name+".otel"), Cwd: cwd}
 		if _, err := Apply(tool.SessionReport, target, "exec "+tool.Command, map[string]string{}); err != nil {
@@ -486,9 +470,7 @@ func snapshot(t *testing.T, root string) map[string]string {
 		files[path] = stamp
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return files
 }
 
@@ -514,18 +496,12 @@ func TestStylesWithNoWiringLeaveTheLaunchAlone(t *testing.T) {
 func readFile(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return string(data)
 }
 
 func writeFile(t *testing.T, path, content string, perm os.FileMode) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(content), perm); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	testenv.Must(t, os.WriteFile(path, []byte(content), perm))
 }

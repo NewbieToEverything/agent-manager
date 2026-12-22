@@ -162,8 +162,20 @@ class Sandbox:
                 errors.append(f'socket directory: {error}')
         return errors
 
+    def process_snapshot(self, name):
+        panes = self.tmux('list-panes', '-a', '-F',
+                          '#{pid} #{session_name} #{pane_id} #{pane_pid} #{pane_current_command} '
+                          '#{pane_dead} #{pane_dead_status}', socket='agentmgr', check=False)
+        (self.artifacts / (name + '-panes.txt')).write_text(panes.stdout + panes.stderr)
+        processes = self.run(['ps', '-eo', 'pid,ppid,pgid,sid,stat,comm'], check=False)
+        (self.artifacts / (name + '-processes.txt')).write_text(processes.stdout + processes.stderr)
+
     def failure_frames(self):
         errors = []
+        try:
+            self.process_snapshot('failure')
+        except Exception as error:
+            errors.append(f'process snapshot: {error}')
         for socket, target in [('e2e-outer', 'smoke:0.0'), ('agentmgr', '%0')]:
             try:
                 capture = self.tmux('capture-pane', '-p', '-t', target, socket=socket, check=False)

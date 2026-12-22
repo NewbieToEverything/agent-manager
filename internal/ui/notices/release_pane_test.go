@@ -11,14 +11,14 @@ import (
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func inIsraelTime(t *testing.T) {
 	t.Helper()
 	zone, err := time.LoadLocation("Asia/Jerusalem")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	previous := displayZone
 	displayZone = zone
 	t.Cleanup(func() { displayZone = previous })
@@ -27,9 +27,7 @@ func inIsraelTime(t *testing.T) {
 func published(t *testing.T, stamp string) time.Time {
 	t.Helper()
 	at, err := time.Parse(time.RFC3339, stamp)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return at
 }
 
@@ -729,5 +727,95 @@ func TestThanksNotesAPartialRange(t *testing.T) {
 	n.Releases[0].Thanks = nil
 	if rows := paneText(n, TabThanks, "", paneTestWidth); rowIndex(rows, "covers part of this range") < 0 {
 		t.Fatalf("an empty Thanks hides that the range is partial:\n%s", strings.Join(rows, "\n"))
+	}
+}
+
+func TestNightlyPaneKeepsUpdateActionAndReturnCommand(t *testing.T) {
+	n := Notice{
+		ID: "update-nightly-abcdef01", Nightly: true, ReleaseNotes: true,
+		Version: "nightly-abcdef01", From: "nightly-12345678",
+		URL:  RepoURL + "/releases/tag/nightly-abcdef01",
+		Body: []string{nightlyReturn},
+	}
+	text := strings.Join(paneText(n, TabOverview, "", paneTestWidth), "\n")
+	for _, want := range []string{"Nightly abcdef01", "Update to nightly-abcdef01 and restart", "explains how to return to stable"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("nightly pane lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "WHAT YOU GET") || strings.Contains(text, "Thanks") || strings.Contains(text, "vnightly") {
+		t.Fatalf("nightly pane includes stable release presentation:\n%s", text)
+	}
+	_, hits := releaseHead(n, TabOverview, "", paneTestWidth, testTheme(), presentation.DefaultGlyphMode)
+	found := false
+	for _, hit := range hits {
+		found = found || hit.action == StartUpdate
+	}
+	if !found {
+		t.Fatal("nightly update action has no mouse target")
+	}
+	panel := NewPanel(nil, nil)
+	if out := panel.Key(key("u"), []Notice{n}, Frame{}); out.Action != StartUpdate {
+		t.Fatalf("nightly update key = %+v", out)
+	}
+	panel.Key(key("tab"), []Notice{n}, Frame{})
+	if panel.tab != TabChanges || !strings.Contains(footText(panel.footActions([]Notice{n}, Frame{}), presentation.DefaultGlyphMode), "section") {
+		t.Fatal("nightly notice lacks release section navigation")
+	}
+}
+
+func TestNightlyTabsHaveMatchingKeyboardAndMouseNavigation(t *testing.T) {
+	n := Notice{ID: "update-nightly-1234abcd", Nightly: true, ReleaseNotes: true, Version: "nightly-1234abcd", Releases: []Release{{Changes: []Change{{Kind: KindFix, Scope: "UI", Text: "Keep nightly changes", Author: "@bob"}}}}}
+	panel := NewPanel(nil, nil)
+	messages := []Notice{n}
+	frame := Frame{Width: 110, Height: 40, Theme: testTheme()}
+	for _, direction := range []string{"tab", "shift+tab", "left", "right"} {
+		panel.Open(messages, n.ID)
+		panel.Key(key(direction), messages, frame)
+		if panel.tab != TabChanges {
+			t.Fatalf("%s selected %v", direction, panel.tab)
+		}
+		rows := plainRows(panel.View(messages, frame))
+		if !strings.Contains(strings.Join(rows, "\n"), "Keep nightly changes") {
+			t.Fatal("changes key hides rows")
+		}
+		panel.Key(key(direction), messages, frame)
+		if panel.tab != TabOverview {
+			t.Fatalf("%s reached Thanks", direction)
+		}
+	}
+	panel.View(messages, frame)
+	for _, hit := range panel.hits {
+		if hit.tab == TabChanges && hit.action == Stay {
+			panel.Click(hit.x0, hit.line, messages, frame)
+			if panel.tab != TabChanges {
+				t.Fatal("changes tab is not clickable")
+			}
+			return
+		}
+	}
+	t.Fatal("changes tab has no mouse target")
+}
+
+func TestTruncatedNightlyChangesDiscloseCommitCap(t *testing.T) {
+	const note = "Only the latest 2 commits are listed."
+	release := Release{
+		Version:          "nightly-1234abcd",
+		Changes:          []Change{{Kind: KindFix, Text: "Keep the pane readable"}, {Kind: KindOther, Text: "Tidy the docs"}},
+		TotalChanges:     2,
+		ChangesTruncated: true,
+	}
+	for _, filter := range []string{"", KindFix, KindOther} {
+		rows := paneText(updatedNotice(t, release), TabChanges, filter, paneTestWidth)
+		if rowIndex(rows, note) < 0 {
+			t.Fatalf("filter %q lost the cap disclosure:\n%s", filter, strings.Join(rows, "\n"))
+		}
+	}
+	if rows := paneText(updatedNotice(t, release), TabChanges, KindFeature, paneTestWidth); rowIndex(rows, note) >= 0 {
+		t.Fatalf("a filter with no rows still shows the cap:\n%s", strings.Join(rows, "\n"))
+	}
+	release.ChangesTruncated = false
+	if rows := paneText(updatedNotice(t, release), TabChanges, "", paneTestWidth); rowIndex(rows, "commits are listed") >= 0 {
+		t.Fatalf("uncapped release has a cap disclosure:\n%s", strings.Join(rows, "\n"))
 	}
 }

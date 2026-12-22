@@ -12,6 +12,7 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/status"
+	"github.com/YoanWai/agent-manager/internal/testenv"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	uifocus "github.com/YoanWai/agent-manager/internal/ui/focus"
 	tea "github.com/charmbracelet/bubbletea"
@@ -100,29 +101,22 @@ func focusedKeysRead(t *testing.T, mode paneKeyMode) string {
 	// A ready file, not waitForPaneChild: on Windows the pane's child stays
 	// sh while head runs beneath it.
 	ready := filepath.Join(dir, "ready")
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if _, err := os.Stat(ready); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the pane never started its key reader")
-		}
+	if !testenv.WaitFor(10*time.Second, func() bool {
+		_, err := os.Stat(ready)
+		return err == nil
+	}) {
+		t.Fatal("the pane never started its key reader")
 	}
 	if mode == extendedKeys && tmuxAtLeast(t, 3, 5) {
-		deadline := time.Now().Add(10 * time.Second)
 		var keyMode string
-		for time.Now().Before(deadline) {
+		if !testenv.WaitFor(10*time.Second, func() bool {
 			out, err := tmuxCmd(t, "display-message", "-p", "-t", tmux.PaneTarget(sessID), "#{pane_key_mode}").Output()
 			if err != nil {
 				t.Fatalf("read pane key mode: %v", err)
 			}
 			keyMode = strings.TrimSpace(string(out))
-			if strings.HasPrefix(keyMode, "Ext ") {
-				break
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		if !strings.HasPrefix(keyMode, "Ext ") {
+			return strings.HasPrefix(keyMode, "Ext ")
+		}) {
 			t.Fatalf("pane key mode = %q, want Ext", keyMode)
 		}
 	}
@@ -142,15 +136,15 @@ func focusedKeysRead(t *testing.T, mode paneKeyMode) string {
 		*m = *updated.(*Model)
 		m.drainEffects(t)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if data, err := os.ReadFile(keys); err == nil && len(data) > 0 {
-			return string(data[:len(data)-1])
-		}
-		time.Sleep(20 * time.Millisecond)
+	var data []byte
+	if !testenv.WaitFor(10*time.Second, func() bool {
+		var err error
+		data, err = os.ReadFile(keys)
+		return err == nil && len(data) > 0
+	}) {
+		t.Fatalf("the pane never wrote %s", keys)
 	}
-	t.Fatalf("the pane never wrote %s", keys)
-	return ""
+	return string(data[:len(data)-1])
 }
 
 func tmuxAtLeast(t *testing.T, major, minor int) bool {

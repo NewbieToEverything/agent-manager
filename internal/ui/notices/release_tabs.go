@@ -197,6 +197,10 @@ func changesTab(n Notice, filter string, width int, t Theme, mode presentation.G
 		if omitted := release.TotalChanges - len(release.Changes); omitted > 0 && filter == "" {
 			section = append(section, t.Muted.Render(fmt.Sprintf("+%d more in the full notes", omitted)))
 		}
+		if release.ChangesTruncated && len(section) > 0 {
+			note := fmt.Sprintf("Only the latest %d commits are listed. The release on GitHub links the full comparison.", release.TotalChanges)
+			section = appendWrapped(spaced(section), []textRun{{text: note}}, width, t.Muted, t)
+		}
 		switch {
 		case len(section) == 0:
 		case len(n.Releases) > 1:

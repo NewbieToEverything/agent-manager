@@ -66,8 +66,12 @@ func (s *Saved) Click(h surface.Host, line int) tea.Cmd {
 }
 
 func (s *Saved) Wheel(_ surface.Host, arrow tea.KeyMsg) tea.Cmd {
-	cmd, _ := s.list.Key(arrow)
-	return cmd
+	step := 1
+	if arrow.Type == tea.KeyUp {
+		step = -1
+	}
+	s.list.Wheel(step)
+	return nil
 }
 
 // View is the list's card, which takes the frame while it is up.

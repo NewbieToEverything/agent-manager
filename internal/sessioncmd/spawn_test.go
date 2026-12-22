@@ -3,13 +3,14 @@ package sessioncmd
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/YoanWai/agent-manager/internal/testenv"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/launch"
@@ -40,9 +41,15 @@ func TestSessionsCreateCarriesNamePromptAndTargetWithRealTmux(t *testing.T) {
 	if stored.Name != created.Name || stored.Tool != "echoer" || stored.Status != status.Starting {
 		t.Fatalf("stored row = %+v", stored)
 	}
+	if stored.SpawnedBy != h.caller.ID || created.SpawnedBy != stored.SpawnedBy {
+		t.Fatalf("spawned_by: store=%q response=%q want=%q", stored.SpawnedBy, created.SpawnedBy, h.caller.ID)
+	}
 	// echo prints what the launch command handed it, so the pane proves the
 	// prompt rode the command line rather than being dropped.
-	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "fix the retry backoff")
+	screen := waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "fix the retry backoff")
+	if screen.Session.SpawnedBy != stored.SpawnedBy {
+		t.Fatalf("read spawned_by = %q, want %q", screen.Session.SpawnedBy, stored.SpawnedBy)
+	}
 }
 
 func TestSessionsCreateAutoNamesAndAsksForARename(t *testing.T) {
@@ -67,9 +74,7 @@ func TestSessionsCreateBriefsTheSpawnInTheStoredCoordinationMode(t *testing.T) {
 		{proactive: false, name: "api-on-request", note: launch.OnRequestCoordinationNote},
 		{proactive: true, name: "api-proactive", note: launch.ProactiveCoordinationNote},
 	} {
-		if err := h.store.SetProactiveCoordination(mode.proactive); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, h.store.SetProactiveCoordination(mode.proactive))
 		created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: mode.name, Prompt: "build the api"})
 		if err != nil {
 			t.Fatalf("Create: %v", err)
@@ -116,9 +121,7 @@ func TestSessionsCreateRejectsShellsUnknownToolsAndFlagPrompts(t *testing.T) {
 
 func newGitRepo(t *testing.T) string {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	repo := t.TempDir()
 	for _, args := range [][]string{
 		{"init", "-b", "main"},
@@ -174,9 +177,7 @@ func TestSessionsCreateResumesAConversationThroughRevive(t *testing.T) {
 	}
 	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "resumed conv-saved launch=0")
 	stored, err := h.store.Get(created.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(stored.PendingInputs) != 0 || stored.LaunchPrompt != "" {
 		t.Fatalf("a promptless resume must send nothing, got inputs %q and prompt %q", stored.PendingInputs, stored.LaunchPrompt)
 	}
@@ -199,9 +200,7 @@ func TestSessionsCreateTypesAResumedPromptIn(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	stored, err := h.store.Get(created.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if stored.LaunchPrompt != "" || len(stored.PendingInputs) != 1 || !strings.HasSuffix(stored.PendingInputs[0], "say where we left off") {
 		t.Fatalf("prompt should wait to be typed in, got inputs %q and launch prompt %q", stored.PendingInputs, stored.LaunchPrompt)
 	}
@@ -214,16 +213,10 @@ func TestSessionsCreateResumesWhereTheConversationWasSaved(t *testing.T) {
 			repo := newGitRepo(t)
 			opts := CreateSessionOptions{Name: "imported", Tool: "reporter", Directory: repo, Resume: "conv-saved"}
 			if scope == "setting" {
-				if err := h.store.SetSetting(worktreeSetting, "on"); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, h.store.SetSetting(worktreeSetting, "on"))
 			} else {
-				if err := h.store.CreateGroup("worktrees", repo); err != nil {
-					t.Fatal(err)
-				}
-				if err := h.store.SetGroupWorktree("worktrees", "on"); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, h.store.CreateGroup("worktrees", repo))
+				testenv.Must(t, h.store.SetGroupWorktree("worktrees", "on"))
 				group := "worktrees"
 				opts.Group = &group
 			}
@@ -242,25 +235,17 @@ func TestSessionsCreateResumesOnlyAConversationSavedThere(t *testing.T) {
 	h := newSessionHarness(t)
 	managerHome := t.TempDir()
 	t.Setenv("CODEX_HOME", managerHome)
-	if err := os.MkdirAll(filepath.Join(managerHome, "sessions"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Join(managerHome, "sessions"), 0o755))
 	profileHome := t.TempDir()
 	if _, err := h.store.SetEnvVars("work", map[string]string{"CODEX_HOME": profileHome}); err != nil {
 		t.Fatal(err)
 	}
 	saved, elsewhere := t.TempDir(), t.TempDir()
 	rollout := filepath.Join(profileHome, "sessions", "2026", "rollout-conv-1.jsonl")
-	if err := os.MkdirAll(filepath.Dir(rollout), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(rollout), 0o755))
 	meta, err := json.Marshal(map[string]any{"type": "session_meta", "payload": map[string]string{"session_id": "conv-1", "cwd": saved}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(rollout, append(meta, '\n'), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
+	testenv.Must(t, os.WriteFile(rollout, append(meta, '\n'), 0o644))
 	work, none := "work", ""
 	for _, tc := range []struct {
 		dir, resume string
@@ -287,9 +272,7 @@ func TestSessionsCreateResumesOnlyAConversationSavedThere(t *testing.T) {
 func TestSessionsCreateLetsOneOfTwoRacingResumesWin(t *testing.T) {
 	h := newSessionHarness(t)
 	before, err := h.driver.Panes()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	errs := make(chan error, 2)
 	for _, name := range []string{"first", "second"} {
 		go func() {
@@ -310,9 +293,7 @@ func TestSessionsCreateLetsOneOfTwoRacingResumesWin(t *testing.T) {
 		t.Fatalf("%d of two racing resumes failed, want one", failed)
 	}
 	after, err := h.driver.Panes()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(after) != len(before)+1 {
 		t.Fatalf("panes went from %d to %d, want the loser's pane gone", len(before), len(after))
 	}
@@ -437,9 +418,7 @@ func TestSessionsCreateChecksTheChoiceAgainstTheCLI(t *testing.T) {
 		}
 	}
 	sessions, err := h.store.ListSessions(true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(sessions) != 1 {
 		t.Fatalf("a refused choice still spawned: %d rows", len(sessions))
 	}
@@ -447,9 +426,7 @@ func TestSessionsCreateChecksTheChoiceAgainstTheCLI(t *testing.T) {
 
 func TestSessionsCreateBranchesFromTheGroupBase(t *testing.T) {
 	h := newSessionHarness(t)
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	repo := t.TempDir()
 	runGit := func(args ...string) string {
 		t.Helper()
@@ -495,9 +472,7 @@ func TestSessionsCreateBranchesFromTheGroupBase(t *testing.T) {
 
 func TestSessionsCreateFetchesTheBaseUnlessTurnedOff(t *testing.T) {
 	h := newSessionHarness(t)
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	runGit := func(dir string, args ...string) string {
 		t.Helper()
 		cmd := exec.Command("git", args...)

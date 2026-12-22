@@ -10,6 +10,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
 	"github.com/YoanWai/agent-manager/internal/status"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // A turn that starts and ends between two polls still reports working and
@@ -32,16 +34,12 @@ func TestATurnBetweenPollsEmitsWorkingThenFinishedOnce(t *testing.T) {
 			drawer.ChromeLine = `^\s+Tip: `
 			m.cfg.Tools["claude-hooked"] = drawer
 			engine, err := status.NewEngine(m.cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			m.poller.engine = engine
 			createSessionOn(t, m, "quick", "claude-hooked", t.TempDir())
 			sess := m.sessionRows()[0]
 			waitForPane(t, m, sess.ID, "boot-marker")
-			if err := m.store.SetSetting(notifyFinishedSetting, "on"); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, m.store.SetSetting(notifyFinishedSetting, "on"))
 			hookStatus := func(state string) {
 				if hooked {
 					writeHookStatus(t, m, sess.ID, state)
@@ -55,12 +53,8 @@ func TestATurnBetweenPollsEmitsWorkingThenFinishedOnce(t *testing.T) {
 				marker := "frame " + strconv.Itoa(drawn)
 				path := filepath.Join(frames, strconv.Itoa(drawn))
 				body := strings.Join(append(rows, "  "+marker), "\n")
-				if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				if err := m.tmux.Paste(sess.ID, path+"\n"); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, os.WriteFile(path, []byte(body), 0o600))
+				testenv.Must(t, m.tmux.Paste(sess.ID, path+"\n"))
 				settledPane(t, m, sess.ID, marker)
 			}
 			rec := &lifecyclehook.Recorder{}
@@ -91,22 +85,16 @@ func TestATurnBetweenPollsEmitsWorkingThenFinishedOnce(t *testing.T) {
 
 			hookStatus(status.Finished)
 			draw(rows([]string{"● older reply"}, first, firstEnd, composer)...)
-			if err := m.store.UpdateStatus(sess.ID, status.Finished); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, m.store.UpdateStatus(sess.ID, status.Finished))
 			step()
 			want("a poll with nothing new", step())
 
 			draw(rows([]string{"● oldest reply", "● older reply"}, first, []string{"  Tip: name the tab with /title"}, firstEnd, []string{"❯ a draft never sent"})...)
 			want("a hint row, a moved top edge and a draft", step())
-			if err := m.tmux.Resize(sess.ID, 60, 20); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, m.tmux.Resize(sess.ID, 60, 20))
 			draw(rows(first, firstEnd, composer)...)
 			want("a resize", step())
-			if err := m.tmux.Resize(sess.ID, 80, 24); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, m.tmux.Resize(sess.ID, 80, 24))
 			draw(rows([]string{"● older reply"}, first, firstEnd, composer)...)
 			want("a resize back", step())
 
@@ -138,9 +126,7 @@ func TestATurnAnnouncedBeforeAFailedPassIsNotAnnouncedAgain(t *testing.T) {
 	drawer.UserEcho = "^❯ "
 	m.cfg.Tools["claude-hooked"] = drawer
 	engine, err := status.NewEngine(m.cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	m.poller.engine = engine
 	createSessionOn(t, m, "turns", "claude-hooked", t.TempDir())
 	createSessionOn(t, m, "failing", "claude", t.TempDir())
@@ -157,12 +143,8 @@ func TestATurnAnnouncedBeforeAFailedPassIsNotAnnouncedAgain(t *testing.T) {
 		drawn++
 		marker := "frame " + strconv.Itoa(drawn)
 		path := filepath.Join(frames, strconv.Itoa(drawn))
-		if err := os.WriteFile(path, []byte(strings.Join(append(rows, "  "+marker), "\n")), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := m.tmux.Paste(turns.ID, path+"\n"); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(path, []byte(strings.Join(append(rows, "  "+marker), "\n")), 0o600))
+		testenv.Must(t, m.tmux.Paste(turns.ID, path+"\n"))
 		settledPane(t, m, turns.ID, marker)
 	}
 	rec := &lifecyclehook.Recorder{}
@@ -180,15 +162,11 @@ func TestATurnAnnouncedBeforeAFailedPassIsNotAnnouncedAgain(t *testing.T) {
 	}
 
 	draw("❯ first prompt", "● first reply", "✻ Worked for 3s", "❯ ")
-	if err := m.store.UpdateStatus(turns.ID, status.Finished); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.store.UpdateStatus(turns.ID, status.Finished))
 	if _, failed := step(); failed {
 		t.Fatal("the first pass failed")
 	}
-	if err := m.store.UpdateStatus(failing.ID, status.Errored); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.store.UpdateStatus(failing.ID, status.Errored))
 	rawSQL(t, m.dbPath, "CREATE TRIGGER refuse_status BEFORE UPDATE OF status ON sessions WHEN NEW.id = '"+failing.ID+"' BEGIN SELECT RAISE(ABORT, 'status write refused'); END")
 	draw("❯ first prompt", "● first reply", "✻ Worked for 3s", "❯ again", "● again reply", "✻ Worked for 1s", "❯ ")
 	var got []string

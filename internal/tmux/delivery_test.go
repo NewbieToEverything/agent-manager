@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestSendTextContextClassifiesLoadFailureAsRefused(t *testing.T) {
@@ -26,9 +28,7 @@ case " $* " in
 esac
 exit 0
 `, ShellQuote(logPath))
-	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(stub, []byte(script), 0o700))
 	driver := &Driver{bin: stub, socket: testSocket}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -50,27 +50,57 @@ exit 0
 }
 
 func TestSendTextContextKillsAndReapsTransportBeforeReturning(t *testing.T) {
+	t.Run("child-ready", func(t *testing.T) { testCanceledPasteTransport(t, false) })
+	t.Run("fork-window", func(t *testing.T) { testCanceledPasteTransport(t, true) })
+}
+
+func testCanceledPasteTransport(t *testing.T, cancelBeforeForkAck bool) {
 	dir := t.TempDir()
 	started := filepath.Join(dir, "started")
+	handedOff := filepath.Join(dir, "handed-off")
 	parentPID := filepath.Join(dir, "parent-pid")
-	late := filepath.Join(dir, "late-child")
+	gatePath := filepath.Join(dir, "gate")
+	livenessPath := filepath.Join(dir, "liveness")
+	for _, path := range []string{gatePath, livenessPath} {
+		testenv.Must(t, syscall.Mkfifo(path, 0o600))
+	}
+	gate, err := os.OpenFile(gatePath, os.O_RDWR, 0)
+	testenv.Must(t, err)
+	defer gate.Close()
+	// The driver owns command creation, so open the fixture writer in the
+	// transport itself. Only its descendants can inherit that writer.
+	liveness, err := syscall.Open(livenessPath, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	testenv.Must(t, err)
+	defer syscall.Close(liveness)
+	child := "read -r release <&3"
+	beforeFork := ": > " + ShellQuote(started)
+	afterFork := ""
+	if !cancelBeforeForkAck {
+		child = beforeFork + "\n" + child
+		beforeFork = ""
+		// Prove the child holds the writer after exec by dropping the parent's copy.
+		afterFork = "exec 4>&-\n: > " + ShellQuote(handedOff)
+	}
+
 	stub := filepath.Join(dir, "tmux")
 	script := fmt.Sprintf(`#!/bin/sh
 case " $* " in
   *" paste-buffer "*)
     echo $$ > %s
-    : > %s
-    (sleep 0.5; echo late > %s) &
-    while :; do sleep 1; done
+    exec 3< %s 4> %s
+    %s
+    sh -c %s </dev/null >/dev/null 2>&1 &
+    %s
+    wait
     ;;
 esac
 exit 0
-`, ShellQuote(parentPID), ShellQuote(started), ShellQuote(late))
-	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+`, ShellQuote(parentPID), ShellQuote(gatePath), ShellQuote(livenessPath),
+		beforeFork, ShellQuote(child), afterFork)
+	testenv.Must(t, os.WriteFile(stub, []byte(script), 0o700))
 	driver := &Driver{bin: stub, socket: testSocket}
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	type response struct {
 		result SendResult
 		err    error
@@ -84,12 +114,23 @@ exit 0
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		if _, err := os.Stat(started); err == nil {
-			break
+			if cancelBeforeForkAck {
+				break
+			}
+			if _, err := os.Stat(handedOff); err == nil {
+				break
+			}
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("transport never reached paste-buffer")
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(time.Millisecond)
+	}
+	var buf [1]byte
+	if !cancelBeforeForkAck {
+		if _, err := syscall.Read(liveness, buf[:]); !errors.Is(err, syscall.EAGAIN) {
+			t.Fatalf("transport did not hold the liveness writer before cancel: %v", err)
+		}
 	}
 	cancel()
 	var got response
@@ -105,20 +146,15 @@ exit 0
 		t.Fatalf("canceled paste result = %+v", got.result)
 	}
 
+	if n, err := syscall.Read(liveness, buf[:]); n != 0 || err != nil {
+		t.Fatalf("transport can resume after guard-safe return: liveness read = %d, %v", n, err)
+	}
 	rawPID, err := os.ReadFile(parentPID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	pid, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Fatalf("transport process %d still exists after return: %v", pid, err)
-	}
-	time.Sleep(650 * time.Millisecond)
-	if _, err := os.Stat(late); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("transport child resumed after guard-safe return: %v", err)
 	}
 }
 
@@ -130,9 +166,7 @@ func TestOpenControlContextKillsAndReapsAnUngreetedClient(t *testing.T) {
 echo $$ > %s
 while :; do sleep 1; done
 `, ShellQuote(pidPath))
-	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(stub, []byte(script), 0o700))
 	driver := &Driver{bin: stub, socket: "am-control-open-timeout"}
 	ctx, cancel := context.WithCancel(context.Background())
 	type response struct {
@@ -144,16 +178,12 @@ while :; do sleep 1; done
 		control, err := driver.OpenControlContext(ctx, "x1")
 		done <- response{control: control, err: err}
 	}()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if _, statErr := os.Stat(pidPath); statErr == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			cancel()
-			t.Fatal("control process never started")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testenv.WaitFor(2*time.Second, func() bool {
+		_, statErr := os.Stat(pidPath)
+		return statErr == nil
+	}) {
+		cancel()
+		t.Fatal("control process never started")
 	}
 	cancel()
 	var opened response
@@ -185,18 +215,14 @@ while :; do sleep 1; done
 func TestSessionExistsContextSeparatesAbsenceFromTransportFailure(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "missing-tmux")
-	if err := os.WriteFile(missing, []byte("#!/bin/sh\necho \"can't find session: am_x1\" >&2\nexit 1\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(missing, []byte("#!/bin/sh\necho \"can't find session: am_x1\" >&2\nexit 1\n"), 0o700))
 	exists, err := (&Driver{bin: missing, socket: testSocket}).SessionExistsContext(context.Background(), "x1")
 	if err != nil || exists {
 		t.Fatalf("missing session = exists %v, err %v", exists, err)
 	}
 
 	blocked := filepath.Join(dir, "blocked-tmux")
-	if err := os.WriteFile(blocked, []byte("#!/bin/sh\nwhile :; do sleep 1; done\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(blocked, []byte("#!/bin/sh\nwhile :; do sleep 1; done\n"), 0o700))
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	exists, err = (&Driver{bin: blocked, socket: testSocket}).SessionExistsContext(ctx, "x1")

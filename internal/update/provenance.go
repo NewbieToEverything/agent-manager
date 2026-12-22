@@ -144,7 +144,11 @@ func verifyProvenance(ctx context.Context, tag, asset, sha256Hex string) error {
 	if err != nil {
 		return provenanceFailed(tag, "could not set up the build provenance check", []string{err.Error()})
 	}
-	identity, err := verify.NewShortCertificateIdentity(provenanceIssuer, "", releaseWorkflow+"@refs/tags/"+tag, "")
+	signer := releaseWorkflow + "@refs/tags/" + tag
+	if IsNightly(tag) {
+		signer = "https://github.com/wainmann/agent-manager/.github/workflows/nightly.yml@refs/heads/main"
+	}
+	identity, err := verify.NewShortCertificateIdentity(provenanceIssuer, "", signer, "")
 	if err != nil {
 		return provenanceFailed(tag, "could not set up the build provenance check", []string{err.Error()})
 	}

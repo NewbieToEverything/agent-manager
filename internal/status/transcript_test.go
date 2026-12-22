@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // LastUserEcho reads the newest prompt the transcript echoes; a pane whose
@@ -152,6 +154,24 @@ func TestFullTurnText(t *testing.T) {
 	}
 	if _, _, ok := engine.FullTurnText("claude", "just text, no input box"); ok {
 		t.Fatal("pane without the cutoff should report it cannot tell")
+	}
+}
+
+func TestAwaitsReply(t *testing.T) {
+	engine := defaultEngine(t)
+	for _, test := range []struct {
+		name, tool, pane string
+		want             bool
+	}{
+		{"splash above an unanswered prompt", "muse", "Muse Code\n❯ fix the bug\n❯ ", true},
+		{"earlier reply above an unanswered prompt", "muse", "❯ hi\n◆ hello\n❯ fix the bug\n❯ ", true},
+		{"answered prompt", "muse", "❯ fix the bug\n◆ done\n❯ ", false},
+		{"reply before its turn summary", "claude", "❯ fix the bug\n⏺ done\n❯ ", true},
+		{"tool without a message marker", "cursor", "fix the bug\n→ ", false},
+	} {
+		if got := engine.AwaitsReply(test.tool, test.pane); got != test.want {
+			t.Errorf("%s: AwaitsReply = %v, want %v", test.name, got, test.want)
+		}
 	}
 }
 
@@ -584,9 +604,7 @@ func TestGrokEchoesItsPrompt(t *testing.T) {
 	} {
 		t.Run(tc.capture, func(t *testing.T) {
 			data, err := os.ReadFile("testdata/grok/1.0.50/" + tc.capture + ".txt")
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			pane := engine.Plain("grok", string(data))
 			if echoed, ok := engine.LastUserEcho("grok", pane); !ok || echoed != tc.prompt {
 				t.Fatalf("echo = %q ok=%v, want %q", echoed, ok, tc.prompt)
@@ -610,9 +628,7 @@ func TestGrokCapturedQueue(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data, err := os.ReadFile("testdata/grok/1.0.46/" + tc.name + ".txt")
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			pane := engine.Plain("grok", string(data))
 			if line, _, ok := engine.LastMessage("grok", pane); !ok || line != tc.want {
 				t.Fatalf("quote = %q ok=%v, want %q", line, ok, tc.want)

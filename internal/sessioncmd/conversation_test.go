@@ -12,32 +12,28 @@ import (
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func conversationStore(t *testing.T) (string, *store.Store) {
 	t.Helper()
 	configDir := t.TempDir()
 	st, err := store.Open(filepath.Join(configDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { st.Close() })
 	return configDir, st
 }
 
 func createConversationRow(t *testing.T, st *store.Store, id string) {
 	t.Helper()
-	if err := st.CreateSession(store.Session{ID: id, Name: id, Tool: "pi", Cwd: t.TempDir(), Status: status.Idle}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.CreateSession(store.Session{ID: id, Name: id, Tool: "pi", Cwd: t.TempDir(), Status: status.Idle}))
 }
 
 func storedConversation(t *testing.T, st *store.Store, id string) string {
 	t.Helper()
 	sess, err := st.Get(id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return sess.AgentSessionID
 }
 
@@ -88,12 +84,8 @@ func TestTrackConversationSkipsAReportCarryingTheUnlessField(t *testing.T) {
 	createConversationRow(t, st, "abcd1234")
 	runningAs(t, "abcd1234", 0)
 	args := []string{"--tool", "pi", "--key", "sessionId", "--unless", "agentId"}
-	if err := TrackConversation(configDir, args, strings.NewReader(`{"sessionId":"main-conv"}`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := TrackConversation(configDir, args, strings.NewReader(`{"sessionId":"sub-conv","agentId":"sub-conv"}`)); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, TrackConversation(configDir, args, strings.NewReader(`{"sessionId":"main-conv"}`)))
+	testenv.Must(t, TrackConversation(configDir, args, strings.NewReader(`{"sessionId":"sub-conv","agentId":"sub-conv"}`)))
 	if got := storedConversation(t, st, "abcd1234"); got != "main-conv" {
 		t.Fatalf("a subagent's report moved the row onto %q", got)
 	}
@@ -116,9 +108,7 @@ func TestConversationOwnerNamesTheSessionThatReportedIt(t *testing.T) {
 	createConversationRow(t, st, "abcd1234")
 	runningAs(t, "abcd1234", 0)
 	for _, conversation := range []string{"conv-one", "conv-two"} {
-		if err := TrackConversation(configDir, []string{"--tool", "pi", "--id", conversation}, strings.NewReader("")); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, TrackConversation(configDir, []string{"--tool", "pi", "--id", conversation}, strings.NewReader("")))
 	}
 	for conversation, want := range map[string]string{
 		"conv-one":     "abcd1234",
@@ -206,18 +196,10 @@ func TestTrackConversationOutsideThePaneOwnsTheConversation(t *testing.T) {
 	createConversationRow(t, st, "abcd1234")
 	runningAs(t, "abcd1234", 0)
 	t.Setenv(hooks.EnvAgentPID, strconv.Itoa(os.Getpid()))
-	if err := TrackConversation(configDir, []string{"--tool", "pi", "--id", "background"}, strings.NewReader("")); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SetAgentLaunchedAt("abcd1234", time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if err := TrackConversation(configDir, []string{"--tool", "pi", "--id", "before-revive"}, strings.NewReader("")); err != nil {
-		t.Fatal(err)
-	}
-	if err := TrackConversation(configDir, []string{"--tool", "claude", "--id", "other-tool"}, strings.NewReader("")); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, TrackConversation(configDir, []string{"--tool", "pi", "--id", "background"}, strings.NewReader("")))
+	testenv.Must(t, st.SetAgentLaunchedAt("abcd1234", time.Now()))
+	testenv.Must(t, TrackConversation(configDir, []string{"--tool", "pi", "--id", "before-revive"}, strings.NewReader("")))
+	testenv.Must(t, TrackConversation(configDir, []string{"--tool", "claude", "--id", "other-tool"}, strings.NewReader("")))
 	if got := storedConversation(t, st, "abcd1234"); got != "" {
 		t.Fatalf("row is on %q, want it untouched", got)
 	}
@@ -226,6 +208,51 @@ func TestTrackConversationOutsideThePaneOwnsTheConversation(t *testing.T) {
 		if got := ConversationOwner(configDir); got != want {
 			t.Errorf("owner of %q = %q, want %q", conversation, got, want)
 		}
+	}
+}
+
+// Claude Code's agent view runs the conversation the pane shows in its
+// daemon, so a /clear typed there reports from outside the pane. Only
+// someone viewing a conversation clears it, so that report moves the row,
+// while the daemon's other starts, a /background fork among them, do not.
+func TestTrackConversationOutsideThePaneFollowsAClear(t *testing.T) {
+	configDir, st := conversationStore(t)
+	createConversationRow(t, st, "abcd1234")
+	runningAs(t, "abcd1234", 0)
+	t.Setenv(hooks.EnvAgentPID, strconv.Itoa(os.Getpid()))
+	args := []string{"--tool", "pi", "--key", "session_id", "--source", "source"}
+	for _, input := range []string{
+		`{"session_id":"forked","source":"fork"}`,
+		`{"session_id":"dispatched","source":"startup"}`,
+		`{"session_id":"resumed","source":"resume"}`,
+	} {
+		if err := TrackConversation(configDir, args, strings.NewReader(input)); err != nil {
+			t.Fatalf("%s: %v", input, err)
+		}
+		if got := storedConversation(t, st, "abcd1234"); got != "" {
+			t.Fatalf("%s moved the row onto %q", input, got)
+		}
+	}
+	testenv.Must(t, TrackConversation(configDir, args, strings.NewReader(`{"session_id":"cleared","source":"clear"}`)))
+	if got := storedConversation(t, st, "abcd1234"); got != "cleared" {
+		t.Fatalf("a /clear outside the pane left the row on %q", got)
+	}
+	testenv.Must(t, st.SetAgentLaunchedAt("abcd1234", time.Now()))
+	testenv.Must(t, TrackConversation(configDir, args, strings.NewReader(`{"session_id":"cleared-before-revive","source":"clear"}`)))
+	if got := storedConversation(t, st, "abcd1234"); got != "cleared" {
+		t.Fatalf("a /clear from a replaced launch moved the row onto %q", got)
+	}
+	for _, conversation := range []string{"forked", "cleared", "cleared-before-revive"} {
+		t.Setenv(EnvConversation, conversation)
+		if got := ConversationOwner(configDir); got != "abcd1234" {
+			t.Errorf("owner of %q = %q, want abcd1234", conversation, got)
+		}
+	}
+	if err := TrackConversation(configDir, args, strings.NewReader(`{"session_id":"no-source"}`)); err == nil {
+		t.Fatal("hook input without the source field was accepted")
+	}
+	if err := TrackConversation(configDir, []string{"--tool", "pi", "--id", "x", "--source", "source"}, strings.NewReader("")); err == nil {
+		t.Fatal("--source without --key was accepted")
 	}
 }
 
@@ -242,9 +269,7 @@ func TestTrackConversationWaitsForTheRowToLand(t *testing.T) {
 	if err := TrackConversation(configDir, []string{"--tool", "pi", "--id", "conv"}, strings.NewReader("")); err != nil {
 		t.Fatalf("TrackConversation: %v", err)
 	}
-	if err := <-created; err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, <-created)
 	if got := storedConversation(t, st, "abcd1234"); got != "conv" {
 		t.Fatalf("row is on %q, want conv", got)
 	}
@@ -263,12 +288,8 @@ func TestTrackConversationFromALaunchARevivedReplacedChangesNothing(t *testing.T
 	configDir, st := conversationStore(t)
 	createConversationRow(t, st, "abcd1234")
 	runningAs(t, "abcd1234", 0)
-	if err := TrackConversation(configDir, []string{"--tool", "pi", "--id", "before"}, strings.NewReader("")); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SetAgentLaunchedAt("abcd1234", time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, TrackConversation(configDir, []string{"--tool", "pi", "--id", "before"}, strings.NewReader("")))
+	testenv.Must(t, st.SetAgentLaunchedAt("abcd1234", time.Now()))
 	if err := TrackConversation(configDir, []string{"--tool", "pi", "--id", "late"}, strings.NewReader("")); err != nil {
 		t.Fatalf("a stale report is no failure: %v", err)
 	}
@@ -284,30 +305,20 @@ func hermesRow(t *testing.T) (*store.Store, *hooks.Manager, store.Session, strin
 	configDir, st := conversationStore(t)
 	hermesHome := t.TempDir()
 	t.Setenv("HERMES_HOME", hermesHome)
-	if err := st.CreateSession(store.Session{ID: "abcd1234", Name: "h", Tool: "hermes", Cwd: t.TempDir(), Status: status.Idle, AgentSessionID: "20261008_005433_0c8868"}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.CreateSession(store.Session{ID: "abcd1234", Name: "h", Tool: "hermes", Cwd: t.TempDir(), Status: status.Idle, AgentSessionID: "20261008_005433_0c8868"}))
 	sess, err := st.Get("abcd1234")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	manager := hooks.NewManager(configDir)
-	if err := os.MkdirAll(manager.Dir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(manager.Dir(), 0o755))
 	return st, manager, sess, hermesHome
 }
 
 func writeHermesCrumb(t *testing.T, hermesHome, cwd, id string, written time.Time) {
 	t.Helper()
 	crumb := filepath.Join(hermesHome, "terminal-sessions", "tty-dev-ttys029")
-	if err := os.MkdirAll(filepath.Dir(crumb), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(crumb), 0o755))
 	content := fmt.Sprintf(`{"session_id": %q, "cwd": %q, "ts": %.6f}`, id, cwd, float64(written.UnixNano())/1e9)
-	if err := os.WriteFile(crumb, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(crumb, []byte(content), 0o644))
 }
 
 // After the agent quits, its pane holds a shell again, and a Hermes typed
@@ -316,13 +327,9 @@ func writeHermesCrumb(t *testing.T, hermesHome, cwd, id string, written time.Tim
 func TestSettleConversationIgnoresAHermesTypedIntoThePaneAfterTheAgent(t *testing.T) {
 	st, manager, sess, hermesHome := hermesRow(t)
 	agentFile := manager.AgentFile(sess.ID)
-	if err := os.WriteFile(agentFile, []byte("99999 0 /dev/ttys029\nended\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(agentFile, []byte("99999 0 /dev/ttys029\nended\n"), 0o644))
 	ended := time.Now().Add(time.Minute)
-	if err := os.Chtimes(agentFile, ended, ended); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Chtimes(agentFile, ended, ended))
 	writeHermesCrumb(t, hermesHome, sess.Cwd, "20261008_024330_09db2f", ended.Add(30*time.Second))
 	settled, err := SettleConversation(st, manager, sess, "hermes", false, 0)
 	if err != nil || settled.AgentSessionID != "20261008_005433_0c8868" || storedConversation(t, st, sess.ID) != "20261008_005433_0c8868" {

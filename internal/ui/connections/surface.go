@@ -74,7 +74,9 @@ func (s *Surface) View(h surface.Host, _ string) string {
 	cols, _ := h.Size()
 	width := s.root.CardWidth(cols)
 	s.dialog.SyncWidths(uidialogs.FieldWidth(width))
-	card := s.dialog.View(s.root.Look())
+	look := s.root.Look()
+	look.Width = uidialogs.CardInnerWidth(width)
+	card := s.dialog.View(look)
 	return h.CardSized(width, card.Title, card.Body, card.Hints)
 }
 

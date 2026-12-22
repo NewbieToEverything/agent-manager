@@ -6,6 +6,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/tmux"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // A probe of a window tmux no longer holds refuses the entry, and the refusal
@@ -33,16 +35,12 @@ func TestProbeRequestRefusesADroppedWindow(t *testing.T) {
 func TestAckRequestClearsTheUnreadMark(t *testing.T) {
 	t.Parallel()
 	st, current := storeWith(t)
-	if err := st.UpdateStatus(current.ID, status.Finished); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.UpdateStatus(current.ID, status.Finished))
 	if _, err := (AckRequest{SessionID: current.ID}).Run(Services{Store: st}); err != nil {
 		t.Fatalf("ack: %v", err)
 	}
 	acked, err := st.Get(current.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if acked.Status != status.Idle || !acked.Acked {
 		t.Fatalf("after the ack, status = %q acked = %v", acked.Status, acked.Acked)
 	}

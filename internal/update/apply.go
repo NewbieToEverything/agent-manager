@@ -244,3 +244,25 @@ func writeStaged(staged string, body io.Reader) error {
 	}
 	return out.Close()
 }
+
+const (
+	renameAttempts   = 5
+	renameFirstDelay = 50 * time.Millisecond
+)
+
+// renameRetrying wraps rename so an error transient accepts is tried again
+// with a doubling delay, up to renameAttempts in all, and the last error is
+// returned once they run out.
+func renameRetrying(rename func(from, to string) error, sleep func(time.Duration), transient func(error) bool) func(from, to string) error {
+	return func(from, to string) error {
+		delay := renameFirstDelay
+		for attempt := 1; ; attempt++ {
+			err := rename(from, to)
+			if err == nil || attempt == renameAttempts || !transient(err) {
+				return err
+			}
+			sleep(delay)
+			delay *= 2
+		}
+	}
+}

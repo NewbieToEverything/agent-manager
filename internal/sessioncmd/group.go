@@ -86,6 +86,9 @@ func (s *Sessions) CreateGroup(sessionID, path, directory string) (Group, error)
 	}
 	for _, group := range existing {
 		if group.Name == path {
+			if group.Archived {
+				return Group{}, fmt.Errorf("group %q is archived; restore it in Agent Manager first", path)
+			}
 			return Group{}, fmt.Errorf("group %q already exists", path)
 		}
 	}

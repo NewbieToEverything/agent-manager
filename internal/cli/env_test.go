@@ -7,53 +7,41 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestEnvSetListShowUnsetAndRemove(t *testing.T) {
 	configDir := t.TempDir()
 	var out bytes.Buffer
-	if err := runEnvSet(&out, []string{"work", "CLAUDE_CONFIG_DIR=/home/me/.claude.work", "TOKEN=a=b"}, configDir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, runEnvSet(&out, []string{"work", "CLAUDE_CONFIG_DIR=/home/me/.claude.work", "TOKEN=a=b"}, configDir))
 	if got := out.String(); got != "set CLAUDE_CONFIG_DIR TOKEN on work\n" {
 		t.Fatalf("set output = %q", got)
 	}
 	out.Reset()
-	if err := runEnvList(&out, nil, configDir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, runEnvList(&out, nil, configDir))
 	if got := out.String(); got != "work  CLAUDE_CONFIG_DIR TOKEN\n" || strings.Contains(got, "a=b") {
 		t.Fatalf("list output = %q, want names and keys only", got)
 	}
 	out.Reset()
-	if err := runEnvList(&out, []string{"--json"}, configDir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, runEnvList(&out, []string{"--json"}, configDir))
 	var listed []envProfileRecord
-	if err := json.Unmarshal(out.Bytes(), &listed); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal(out.Bytes(), &listed))
 	if want := []envProfileRecord{{Name: "work", Keys: []string{"CLAUDE_CONFIG_DIR", "TOKEN"}}}; !reflect.DeepEqual(listed, want) {
 		t.Fatalf("list --json = %+v, want %+v", listed, want)
 	}
 	out.Reset()
-	if err := runEnvShow(&out, []string{"work"}, configDir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, runEnvShow(&out, []string{"work"}, configDir))
 	if got := out.String(); got != "CLAUDE_CONFIG_DIR=/home/me/.claude.work\nTOKEN=a=b\n" {
 		t.Fatalf("show output = %q", got)
 	}
 	out.Reset()
-	if err := runEnvUnset(&out, []string{"work", "TOKEN"}, configDir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, runEnvUnset(&out, []string{"work", "TOKEN"}, configDir))
 	profile, found, err := settingsStore(t, configDir).EnvProfile("work")
 	if err != nil || !found || !reflect.DeepEqual(profile.Vars, map[string]string{"CLAUDE_CONFIG_DIR": "/home/me/.claude.work"}) {
 		t.Fatalf("after unset = %+v, %t, %v", profile, found, err)
 	}
-	if err := runEnvRm(&out, []string{"work"}, configDir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, runEnvRm(&out, []string{"work"}, configDir))
 	if err := runEnvRm(&out, []string{"work"}, configDir); err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Fatalf("second rm = %v", err)
 	}

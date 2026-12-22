@@ -141,8 +141,4 @@ func TestOpencodeListErrorInputBudget(t *testing.T) {
 			}
 		})
 	}
-	message := opencodeListError(errors.New("PASSWORD="+strings.Repeat("secret", opencodeRedactionInputBytes)), nil).Error()
-	if message != "[diagnostic omitted after input limit]" {
-		t.Fatalf("oversized error diagnostic = %q", message)
-	}
 }

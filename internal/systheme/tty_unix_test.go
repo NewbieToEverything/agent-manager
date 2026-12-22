@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func closeTestFile(t *testing.T, name string, file *os.File) {
@@ -63,9 +65,7 @@ func TestReadOSCReply(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			reader, writer, err := os.Pipe()
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			t.Cleanup(func() { closeTestFile(t, "reply reader", reader) })
 			t.Cleanup(func() { closeTestFile(t, "reply writer", writer) })
 			if _, err := writer.WriteString(tt.payload); err != nil {
@@ -85,9 +85,7 @@ func TestReadOSCReply(t *testing.T) {
 
 func TestReadOSCReplyHonorsExpiredDeadline(t *testing.T) {
 	reader, writer, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { closeTestFile(t, "reply reader", reader) })
 	t.Cleanup(func() { closeTestFile(t, "reply writer", writer) })
 
@@ -98,9 +96,7 @@ func TestReadOSCReplyHonorsExpiredDeadline(t *testing.T) {
 
 func TestReadOSCReplyHonorsTimeout(t *testing.T) {
 	reader, writer, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { closeTestFile(t, "reply reader", reader) })
 	t.Cleanup(func() { closeTestFile(t, "reply writer", writer) })
 
@@ -122,9 +118,7 @@ func TestQueryTerminalBgFD(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			query := os.NewFile(uintptr(fds[0]), "query")
 			terminal := os.NewFile(uintptr(fds[1]), "terminal")
 			t.Cleanup(func() { closeTestFile(t, "query socket", query) })
@@ -150,9 +144,7 @@ func TestQueryTerminalBgFD(t *testing.T) {
 			}()
 
 			r, g, b, ok := queryTerminalBgFD(int(query.Fd()), time.Now().Add(time.Second))
-			if err := <-exchange; err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, <-exchange)
 			if r != tt.r || g != tt.g || b != tt.b || ok != tt.ok {
 				t.Errorf("queryTerminalBgFD() = %d,%d,%d,%v, want %d,%d,%d,%v",
 					r, g, b, ok, tt.r, tt.g, tt.b, tt.ok)
@@ -206,9 +198,7 @@ func TestParseOSC4(t *testing.T) {
 func terminalPair(t *testing.T) (query, terminal *os.File) {
 	t.Helper()
 	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	query = os.NewFile(uintptr(fds[0]), "query")
 	terminal = os.NewFile(uintptr(fds[1]), "terminal")
 	t.Cleanup(func() { closeTestFile(t, "query socket", query) })
@@ -268,9 +258,7 @@ func TestQueryPaletteFD(t *testing.T) {
 			started := time.Now()
 			queryPaletteFD(int(query.Fd()), started.Add(deadline), palette)
 			elapsed := time.Since(started)
-			if err := <-exchange; err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, <-exchange)
 			for index, color := range palette {
 				if color != tt.want[index] {
 					t.Errorf("color %d = %q, want %q", index, color, tt.want[index])
@@ -304,9 +292,7 @@ func TestQueryPaletteFDWaitsForAHostThatStartedAnswering(t *testing.T) {
 
 	palette := make([]string, paletteSize)
 	queryPaletteFD(int(query.Fd()), time.Now().Add(deadline), palette)
-	if err := <-late; err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, <-late)
 	if palette[1] != "#cc241d" || palette[9] != "#fb4934" {
 		t.Errorf("palette[1], palette[9] = %q, %q, want the early and the late answer", palette[1], palette[9])
 	}

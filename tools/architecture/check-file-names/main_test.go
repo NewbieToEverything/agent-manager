@@ -6,13 +6,13 @@ import (
 	"reflect"
 	"sort"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestEveryTestFileNamesItsSource(t *testing.T) {
 	orphans, err := orphanTests("../../..")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(orphans) > 0 {
 		t.Fatalf("test files with no source of the same name; rename them after their source or add them to allowed: %q", orphans)
 	}
@@ -20,9 +20,7 @@ func TestEveryTestFileNamesItsSource(t *testing.T) {
 
 func TestEveryRootUISourceStartsWithItsFeature(t *testing.T) {
 	strays, err := unfiledSources(filepath.Join("../../..", uiRoot))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(strays) > 0 {
 		t.Fatalf("root UI sources that start with no feature name; rename them <feature>_<concern>.go or add the feature: %q", strays)
 	}
@@ -30,9 +28,7 @@ func TestEveryRootUISourceStartsWithItsFeature(t *testing.T) {
 
 func TestPackagedFeaturesOnlyAdaptTheirPackage(t *testing.T) {
 	unadapted, err := unadaptedSources(filepath.Join("../../..", uiRoot))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(unadapted) > 0 {
 		t.Fatalf("root UI sources of a packaged feature that are not its adapter or an effect; move the code into the package: %q", unadapted)
 	}
@@ -41,14 +37,10 @@ func TestPackagedFeaturesOnlyAdaptTheirPackage(t *testing.T) {
 func TestUnadaptedSources(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"rail_adapter.go", "rail_adapter_view.go", "rail_effect.go", "rail_reorder_effect.go", "rail_rows.go", "spawn_adapter_catalog.go", "model_bar.go", "rail_rows_test.go"} {
-		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(filepath.Join(dir, name), nil, 0o644))
 	}
 	unadapted, err := unadaptedSources(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if want := []string{"rail_rows.go"}; !reflect.DeepEqual(unadapted, want) {
 		t.Fatalf("unadapted = %q, want %q", unadapted, want)
 	}
@@ -84,14 +76,10 @@ func TestRootOnlyFeaturesAreClosed(t *testing.T) {
 func TestUnfiledSources(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"settings.go", "settings_effect.go", "keys.go", "effect_settings.go", "misc.go", "misc_test.go"} {
-		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(filepath.Join(dir, name), nil, 0o644))
 	}
 	strays, err := unfiledSources(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if want := []string{"effect_settings.go", "misc.go"}; !reflect.DeepEqual(strays, want) {
 		t.Fatalf("strays = %q, want %q", strays, want)
 	}
@@ -108,19 +96,13 @@ func TestAllowedFilesStillExist(t *testing.T) {
 func TestPairing(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"rail.go", "effect_rail.go"} {
-		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(filepath.Join(dir, name), nil, 0o644))
 	}
 	for _, name := range []string{"rail_test.go", "rail_drag_test.go", "effect_rail_ordering_test.go", "orphan_test.go", "helpers_test.go", "rail_helpers_test.go", "diff_bench_test.go", "main_test.go", "railing_test.go"} {
-		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(filepath.Join(dir, name), nil, 0o644))
 	}
 	orphans, err := orphanTests(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if want := []string{"orphan_test.go", "railing_test.go"}; !reflect.DeepEqual(orphans, want) {
 		t.Fatalf("orphans = %q, want %q", orphans, want)
 	}

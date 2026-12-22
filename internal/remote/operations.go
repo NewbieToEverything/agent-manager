@@ -249,7 +249,17 @@ func (c *Client) Delete(ctx context.Context, ref Ref) (sessioncmd.Deletion, erro
 }
 
 func (c *Client) Revive(ctx context.Context, ref Ref) (sessioncmd.Session, error) {
-	return c.lifecycle(ctx, ref, []string{"revive", "--json"})
+	return c.ReviveConversation(ctx, ref, "")
+}
+
+// ReviveConversation revives the session on its host, on conversation resume
+// when one is named.
+func (c *Client) ReviveConversation(ctx context.Context, ref Ref, resume string) (sessioncmd.Session, error) {
+	args := []string{"revive", "--json"}
+	if resume != "" {
+		args = append(args, "--resume="+resume)
+	}
+	return c.lifecycle(ctx, ref, args)
 }
 
 // Archive files the session out of the active list, or back with restore.

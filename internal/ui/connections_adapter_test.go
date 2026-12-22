@@ -20,12 +20,13 @@ import (
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
-	"os"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // runRemoteCmd runs what an action returned and every effect it queued.
@@ -79,9 +80,7 @@ func TestRemoteActionsBuildTheirRemoteCall(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeSSH{}
 			m := connectedModel(t, fake)
-			if err := m.services.store.SetRemoteTerminalOpener("box", "t1", "cafe"); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, m.services.store.SetRemoteTerminalOpener("box", "t1", "cafe"))
 			m.rail.Focus(tc.target)
 			_, cmd := m.runRailIntent(uirail.Intent{Kind: tc.kind, Target: tc.target})
 			m.runRemoteCmd(t, m.answerRemote(t, fake, cmd, "y"))
@@ -112,6 +111,20 @@ func TestRemoteActionsAlreadyInPlaceDoNothing(t *testing.T) {
 		if _, cmd := m.runRailIntent(uirail.Intent{Kind: tc.kind, Target: tc.target}); cmd != nil || !m.remoteIdle() {
 			t.Fatalf("%v on %s queued work", tc.kind, tc.target.SessionID)
 		}
+	}
+	if calls := fake.taken(); len(calls) != 0 {
+		t.Fatalf("calls = %q, want none", calls)
+	}
+}
+
+// A copy menu value on a remote row is already in the rail, so it goes to
+// this machine's clipboard with no call to the host.
+func TestRemoteCopyValueMakesNoCall(t *testing.T) {
+	fake := &fakeSSH{}
+	m := connectedModel(t, fake)
+	intent := uirail.Intent{Kind: uirail.CopyValue, Target: boxSession("s1"), Copy: uirail.Copy{What: "name", Value: "api", Session: "api"}}
+	if _, cmd := m.runRailIntent(intent); cmd == nil || !m.remoteIdle() || m.errBar.text != "" {
+		t.Fatalf("copy on a remote row: cmd=%v idle=%v status=%q", cmd != nil, m.remoteIdle(), m.errBar.text)
 	}
 	if calls := fake.taken(); len(calls) != 0 {
 		t.Fatalf("calls = %q, want none", calls)
@@ -575,9 +588,7 @@ func TestRemoteSpawnLeavesThisMachinesChoiceAlone(t *testing.T) {
 func TestRemoteSpawnLeavesThisMachinesDefaultToolAlone(t *testing.T) {
 	fake := &fakeSSH{}
 	m := connectedModel(t, fake)
-	if err := m.services.store.SetDefaultTool("ready-tool"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetDefaultTool("ready-tool"))
 	m.settings.Cache.ApplyValues([]uisettings.Value{{Key: uisettings.DefaultToolSetting, Value: "ready-tool"}})
 	m.rail.Focus(boxGroup)
 	m.openQuickMode()
@@ -837,9 +848,7 @@ func TestNewConnectionKeyOpensTheDialogAndSavesToTheStore(t *testing.T) {
 func TestAFailedConnectionSaveTakesEnterAgain(t *testing.T) {
 	m := buildModel(t)
 	m.ssh = uilink.New(testRemoteClient(t), nil)
-	if err := m.services.store.AddConnection(store.Connection{Name: "box", Destination: "me@elsewhere"}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.AddConnection(store.Connection{Name: "box", Destination: "me@elsewhere"}))
 	m.applyTestMsg(t, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("C")})
 	typeConnection(m, "box", "me@box")
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
@@ -971,7 +980,7 @@ func hostState(m *Model, host string) uiconnections.Host {
 func testRemoteClient(t *testing.T, opts ...remote.Option) *remote.Client {
 	t.Helper()
 	profile := t.TempDir()
-	t.Cleanup(func() { os.RemoveAll(remote.ControlDir(profile)) })
+	testenv.RemoveIfNew(t, remote.ControlDir(profile))
 	return remote.New(profile, opts...)
 }
 

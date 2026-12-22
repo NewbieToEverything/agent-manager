@@ -126,9 +126,7 @@ func TestRevivePickerRecoveryCoversBothPanePaths(t *testing.T) {
 			h := newSessionHarness(t)
 			codexHome := t.TempDir()
 			t.Setenv("CODEX_HOME", codexHome)
-			if err := os.MkdirAll(filepath.Join(codexHome, "sessions"), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, os.MkdirAll(filepath.Join(codexHome, "sessions"), 0o755))
 			created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "picker-worker", Tool: tc.tool})
 			if err != nil {
 				t.Fatalf("Create: %v", err)
@@ -147,9 +145,7 @@ func TestRevivePickerRecoveryCoversBothPanePaths(t *testing.T) {
 			}
 			waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "/sessions")
 			stored, err := h.store.Get(created.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if stored.AgentLaunchedAt.IsZero() {
 				t.Fatal("revive did not stamp its launch")
 			}
@@ -255,9 +251,7 @@ func TestReviveResumesTheConversationTheAgentReported(t *testing.T) {
 		t.Fatalf("Revive: %v", err)
 	}
 	stored, err := h.store.Get(created.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, fmt.Sprintf("resumed conv-switched launch=%d", store.LaunchStamp(stored.AgentLaunchedAt)))
 }
 
@@ -267,9 +261,7 @@ func TestKillFollowsTheConversationTheAgentHolds(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	h := newSessionHarness(t)
 	held := filepath.Join(t.TempDir(), "muse", "sessions", "conv-held.json")
-	if err := os.MkdirAll(filepath.Dir(held), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(held), 0o755))
 	h.sessions.loadConfig = testConfigLoader(t, sessionConfig+`
 [tools.holder]
 command = "sh -c 'exec 3>`+held+`; echo holding; exec cat'"
@@ -320,21 +312,13 @@ default_status = "idle"
 		t.Fatalf("agent record = %+v, %v, %v", agent, found, err)
 	}
 	stored, err := h.store.Get(created.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	// The record's mtime comes from the kernel's coarse clock, which can trail a launch this short.
 	ended := stored.CreatedAt.Add(time.Second)
-	if err := os.Chtimes(agentFile, ended, ended); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Chtimes(agentFile, ended, ended))
 	logLine := fmt.Sprintf(`{"ts":%q,"pid":%d,"sid":"conv-logged","msg":"session.create.done"}`+"\n", ended.Add(-time.Millisecond).Format(time.RFC3339Nano), agent.PID)
-	if err := os.MkdirAll(filepath.Join(grokHome, "logs"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(grokHome, "logs", "unified.jsonl"), []byte(logLine), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Join(grokHome, "logs"), 0o755))
+	testenv.Must(t, os.WriteFile(filepath.Join(grokHome, "logs", "unified.jsonl"), []byte(logLine), 0o644))
 	if _, err := h.sessions.Revive(h.caller.ID, created.ID); err != nil {
 		t.Fatalf("Revive: %v", err)
 	}
@@ -344,9 +328,7 @@ default_status = "idle"
 func TestSessionsReviveRefusesArchivedSession(t *testing.T) {
 	h := newSessionHarness(t)
 	created, err := h.sessions.Create("", CreateSessionOptions{Name: "archived"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if _, err := h.sessions.Kill("", created.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -354,16 +336,12 @@ func TestSessionsReviveRefusesArchivedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, err := h.store.Get(created.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if _, err := h.sessions.Revive("", created.ID); err == nil || !strings.Contains(err.Error(), "archived; restore") {
 		t.Fatalf("revive error = %v", err)
 	}
 	after, err := h.store.Get(created.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !after.Archived || !after.AgentLaunchedAt.Equal(before.AgentLaunchedAt) || h.driver.Exists(created.ID) {
 		t.Fatalf("archived revive changed state: %+v", after)
 	}
@@ -408,9 +386,7 @@ func TestSessionsDeleteKeepsAWorktreeWithUnsavedWork(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(created.Directory, "work.txt"), []byte("draft"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(created.Directory, "work.txt"), []byte("draft"), 0o644))
 	deleted, err := h.sessions.Delete(h.caller.ID, created.ID)
 	if err != nil {
 		t.Fatalf("Delete: %v", err)

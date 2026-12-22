@@ -6,14 +6,14 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func openTwoManagerStore(t *testing.T) *Store {
 	t.Helper()
 	st, err := Open(filepath.Join(t.TempDir(), "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { st.Close() })
 	return st
 }
@@ -33,42 +33,32 @@ func TestClaimPollerStealsOnlyStaleStamps(t *testing.T) {
 	now := time.Now()
 
 	holder, err := st.ClaimPoller(socketA, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if holder != socketA {
 		t.Fatalf("first claim = %q, want %q", holder, socketA)
 	}
 
 	holder, err = st.ClaimPoller(socketB, now.Add(2*time.Second))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if holder != socketA {
 		t.Fatalf("fresh-stamp claim = %q, want the holder %q to keep it", holder, socketA)
 	}
 
 	backdateHeartbeat(t, st, now.Add(-40*time.Second))
 	holder, err = st.ClaimPoller(socketB, now.Add(40*time.Second))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if holder != socketB {
 		t.Fatalf("stale-stamp claim = %q, want %q to take over", holder, socketB)
 	}
 	holder, err = st.ClaimPoller(socketA, now.Add(41*time.Second))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if holder != socketB {
 		t.Fatalf("claim behind a fresh competitor = %q, want %q to stay leading", holder, socketB)
 	}
 
 	backdateHeartbeat(t, st, now.Add(35*time.Second))
 	holder, err = st.ClaimPoller(socketA, now.Add(80*time.Second))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if holder != socketA {
 		t.Fatalf("reclaim after B's stamp aged = %q, want %q back", holder, socketA)
 	}
@@ -81,9 +71,7 @@ func TestStaleInflightClaimIsRetiredNotRedelivered(t *testing.T) {
 		SessionID: "beefcafe", SenderID: "cafebeef", SenderName: "probe2",
 		Body: "matrix ping", Fingerprint: "fp-1", SentAt: now,
 	}, DefaultInboxLimits)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	claimed, err := st.ClaimMessage(id, now)
 	if err != nil || !claimed {
 		t.Fatalf("first claim = %v, %v", claimed, err)
@@ -93,14 +81,10 @@ func TestStaleInflightClaimIsRetiredNotRedelivered(t *testing.T) {
 		t.Fatal(err)
 	}
 	dropAt := now.Add(31 * time.Second)
-	if err := st.MarkDropped(id, dropAt); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.MarkDropped(id, dropAt))
 
 	msg, err := st.Message(id, "cafebeef")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !msg.DeliveredAt.Equal(dropAt) {
 		t.Fatalf("retired message delivered_at = %v, want %v", msg.DeliveredAt, dropAt)
 	}
@@ -111,13 +95,9 @@ func TestStaleInflightClaimIsRetiredNotRedelivered(t *testing.T) {
 		t.Fatalf("claim after drop = %v, %v; want refused", again, err)
 	}
 	before := msg
-	if err := st.MarkDelivered(id, now.Add(33*time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.MarkDelivered(id, now.Add(33*time.Second)))
 	msg, err = st.Message(id, "cafebeef")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if msg.DeliveredAt != before.DeliveredAt || msg.DroppedAt != before.DroppedAt {
 		t.Fatalf("late delivery rewrote the retired row: %+v then %+v", before, msg)
 	}
@@ -127,13 +107,9 @@ func TestClaimMessageIsSingleWinnerUnderConcurrentClaims(t *testing.T) {
 	st := openTwoManagerStore(t)
 	var seq int
 	var name, path string
-	if err := st.db.QueryRow("PRAGMA database_list").Scan(&seq, &name, &path); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.db.QueryRow("PRAGMA database_list").Scan(&seq, &name, &path))
 	other, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { other.Close() })
 	claimers := []*Store{st, other}
 	now := time.Now()
@@ -141,9 +117,7 @@ func TestClaimMessageIsSingleWinnerUnderConcurrentClaims(t *testing.T) {
 		SessionID: "beefcafe", SenderID: "cafebeef", SenderName: "probe2",
 		Body: "matrix ping", Fingerprint: "fp-2", SentAt: now,
 	}, DefaultInboxLimits)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	const workers = 8
 	wins := make([]bool, workers)
 	errors := make([]error, workers)

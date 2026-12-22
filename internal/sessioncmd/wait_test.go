@@ -8,6 +8,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestWaitReturnsAsSoonAsTheSessionRests(t *testing.T) {
@@ -57,9 +59,7 @@ func TestWaitTimesOutWithTheCurrentStateRatherThanAnError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if err := h.store.UpdateStatus(created.ID, status.Working); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.UpdateStatus(created.ID, status.Working))
 	// Shorter than the poll interval, so a wait that only wakes on the tick
 	// overruns the timeout its caller asked for.
 	asked := 300 * time.Millisecond
@@ -88,12 +88,8 @@ func TestWaitSeesAKilledSessionAsDeadWithoutTheManager(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if err := h.store.UpdateStatus(created.ID, status.Working); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.driver.Kill(created.ID); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.UpdateStatus(created.ID, status.Working))
+	testenv.Must(t, h.driver.Kill(created.ID))
 	result, err := h.sessions.Wait(context.Background(), h.caller.ID, created.ID, []string{"dead"}, 5*time.Second)
 	if err != nil {
 		t.Fatalf("Wait: %v", err)
@@ -112,12 +108,8 @@ func TestWaitReportsAnObservedDeathWithoutWaitingOut(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if err := h.store.UpdateStatus(created.ID, status.Working); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.driver.Kill(created.ID); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.UpdateStatus(created.ID, status.Working))
+	testenv.Must(t, h.driver.Kill(created.ID))
 	started := time.Now()
 	result, err := h.sessions.Wait(context.Background(), h.caller.ID, created.ID, []string{"finished"}, 10*time.Second)
 	if err != nil {
@@ -161,9 +153,7 @@ func TestWaitHonoursCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if err := h.store.UpdateStatus(created.ID, status.Working); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.UpdateStatus(created.ID, status.Working))
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		time.Sleep(200 * time.Millisecond)
@@ -184,12 +174,8 @@ func TestWaitSeparatesADeathFromATimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if err := h.store.UpdateStatus(created.ID, status.Finished); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.driver.Kill(created.ID); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.UpdateStatus(created.ID, status.Finished))
+	testenv.Must(t, h.driver.Kill(created.ID))
 	// The stored status says finished, which is awaited, but the pane is gone.
 	result, err := h.sessions.Wait(context.Background(), h.caller.ID, created.ID, []string{"finished"}, 5*time.Second)
 	if err != nil {
@@ -210,9 +196,7 @@ func TestWaitLooksPastTheRestItsOwnQueuedMessageIsAboutToEnd(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	waitForSessionOutput(t, h.sessions, h.caller.ID, worker.ID, "❯")
-	if err := h.store.UpdateStatus(worker.ID, status.Finished); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.UpdateStatus(worker.ID, status.Finished))
 	sent, err := h.sessions.Send(h.caller.ID, worker.ID, "run the migration")
 	if err != nil {
 		t.Fatalf("Send: %v", err)
@@ -228,9 +212,7 @@ func TestWaitLooksPastTheRestItsOwnQueuedMessageIsAboutToEnd(t *testing.T) {
 
 	// Typed in, with the pass that did it yet to write the status: the row
 	// still holds the rest it read before typing.
-	if err := h.store.MarkDelivered(sent.MessageID, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.MarkDelivered(sent.MessageID, time.Now()))
 	result, err = h.sessions.Wait(context.Background(), h.caller.ID, worker.ID, nil, 300*time.Millisecond)
 	if err != nil {
 		t.Fatalf("Wait: %v", err)
@@ -240,9 +222,7 @@ func TestWaitLooksPastTheRestItsOwnQueuedMessageIsAboutToEnd(t *testing.T) {
 	}
 
 	// The turn it started has ended.
-	if err := h.store.UpdateStatus(worker.ID, status.Finished); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.UpdateStatus(worker.ID, status.Finished))
 	result, err = h.sessions.Wait(context.Background(), h.caller.ID, worker.ID, nil, 5*time.Second)
 	if err != nil {
 		t.Fatalf("Wait: %v", err)
@@ -260,16 +240,12 @@ func TestWaitTakesTheRestAfterItsOwnMessageWasDropped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if err := h.store.UpdateStatus(worker.ID, status.Finished); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.UpdateStatus(worker.ID, status.Finished))
 	sent, err := h.sessions.Send(h.caller.ID, worker.ID, "run the migration")
 	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-	if err := h.store.MarkDropped(sent.MessageID, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.MarkDropped(sent.MessageID, time.Now()))
 
 	result, err := h.sessions.Wait(context.Background(), h.caller.ID, worker.ID, nil, 5*time.Second)
 	if err != nil {
@@ -289,9 +265,7 @@ func TestWaitTakesTheRestWhileAnotherSendersMessageIsQueued(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	waitForSessionOutput(t, h.sessions, h.caller.ID, worker.ID, "❯")
-	if err := h.store.UpdateStatus(worker.ID, status.Finished); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.UpdateStatus(worker.ID, status.Finished))
 	if _, err := h.store.Enqueue(store.InboxMessage{
 		SessionID:   worker.ID,
 		SenderID:    "other001",
@@ -322,9 +296,7 @@ func TestWaitTakesTheDialogThatHoldsItsOwnMessage(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	waitForSessionOutput(t, h.sessions, h.caller.ID, worker.ID, "Enter to confirm")
-	if err := h.store.UpdateStatus(worker.ID, status.Waiting); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.UpdateStatus(worker.ID, status.Waiting))
 	if _, err := h.sessions.Send(h.caller.ID, worker.ID, "run the migration"); err != nil {
 		t.Fatalf("Send: %v", err)
 	}

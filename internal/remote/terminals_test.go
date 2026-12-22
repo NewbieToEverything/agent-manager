@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 type memoryOpeners struct {
@@ -71,9 +73,7 @@ func TestASessionDrivesOnlyTheTerminalsItOpened(t *testing.T) {
 	if _, err := terminals.Send(ctx, ref, "cafe", "ls", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := terminals.Close(ctx, ref, "cafe"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, terminals.Close(ctx, ref, "cafe"))
 	if _, kept := openers.openers[ref]; kept {
 		t.Fatal("closing kept the opener")
 	}
@@ -87,9 +87,7 @@ func TestTheUserClosesAnyTerminal(t *testing.T) {
 	c, ran := terminalHost(t)
 	ref := Ref{Host: "gpu", ID: "t1"}
 	openers := &memoryOpeners{openers: map[Ref]string{ref: "cafe"}}
-	if err := c.Terminals(openers).CloseForUser(context.Background(), ref); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, c.Terminals(openers).CloseForUser(context.Background(), ref))
 	if len(openers.openers) != 0 || !slices.Equal(*ran, []string{"terminal close"}) {
 		t.Fatalf("openers %v after running %q", openers.openers, *ran)
 	}

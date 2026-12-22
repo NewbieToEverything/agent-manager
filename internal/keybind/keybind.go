@@ -306,7 +306,7 @@ var listActions = []Action{
 	{NewConnection, "new SSH connection", keys("C")},
 	{Fork, "fork the session", keys("f")},
 	{Prompt, "quick prompt mode", keys("space")},
-	{CopyReply, "copy the session's newest reply to the clipboard", keys("y")},
+	{CopyReply, "open the copy menu: the session's newest reply, name, id, directory, branch or conversation id", keys("y")},
 	{Review, "review the session's diff", keys("ctrl+r")},
 	{MarkIdle, "mark a finished or waiting session idle", keys(".")},
 	{Rename, "rename the session, edit the group", keys("r")},

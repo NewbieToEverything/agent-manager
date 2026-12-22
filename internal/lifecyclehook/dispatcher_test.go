@@ -32,9 +32,7 @@ func TestDispatcherRunsFourSessionsAndHoldsTheFifth(t *testing.T) {
 	if strings.Contains(readFile(t, started), "s4") {
 		t.Fatalf("the fifth session started before a worker was free:\n%s", readFile(t, started))
 	}
-	if err := os.WriteFile(release, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(release, []byte("x"), 0o600))
 	waitUntil(t, func() bool { return countLines(started) >= 5 })
 }
 
@@ -62,15 +60,11 @@ func TestDispatcherDropsWhenTheQueueIsFull(t *testing.T) {
 		return err == nil && len(failures) > 0
 	})
 	failures, err := st.HookFailures()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(failures) != 1 || failures[0].Event != EventSessionState || failures[0].Command != "" || !strings.Contains(failures[0].Reason, "queue full, dropped session_state") {
 		t.Fatalf("failures = %+v", failures)
 	}
-	if err := os.WriteFile(release, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(release, []byte("x"), 0o600))
 	waitUntil(t, func() bool { return countLines(started) >= Workers+QueueCap })
 	if strings.Contains(readFile(t, started), "dropped") {
 		t.Fatal("the dropped event ran")
@@ -103,9 +97,7 @@ printf '%s\n' "end $AM_SESSION_ID" >> `+quote(logPath)+`
 	if strings.Count(readFile(t, logPath), "start A") != 1 {
 		t.Fatalf("the second event for A started early:\n%s", readFile(t, logPath))
 	}
-	if err := os.WriteFile(release, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(release, []byte("x"), 0o600))
 	waitUntil(t, func() bool { return strings.Count(readFile(t, logPath), "end A") >= 2 })
 	lines := strings.Split(strings.TrimSpace(readFile(t, logPath)), "\n")
 	firstEnd, secondStart, seenStart := -1, -1, 0
@@ -186,23 +178,17 @@ func TestDispatcherFailureIsOnceAndPrivate(t *testing.T) {
 		t.Fatalf("the hook ran %d times, want one run per event", countLines(count))
 	}
 	failures, err := st.HookFailures()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(failures) != 1 || failures[0].Command != hook || failures[0].Reason != "exit status 7" || strings.Contains(failures[0].Reason, "secret-token") {
 		t.Fatalf("failures = %+v", failures)
 	}
 	log, err := os.ReadFile(filepath.Join(dir, LogFile))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !strings.Contains(string(log), "secret-token") || !strings.Contains(string(log), "exit status 7") {
 		t.Fatalf("log = %q", log)
 	}
 	info, err := os.Stat(filepath.Join(dir, LogFile))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("log mode = %o", info.Mode().Perm())
 	}
@@ -214,14 +200,10 @@ func TestDispatcherLogsAFailureTheStoreRefusedAndRecordsTheNextOne(t *testing.T)
 	writeHooks(t, dir, EventSessionState, []string{hook}, "")
 	dbPath := filepath.Join(t.TempDir(), "state.db")
 	st, err := store.Open(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { st.Close() })
 	db, err := sql.Open("sqlite", dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer db.Close()
 	if _, err := db.Exec(`CREATE TRIGGER refuse_failures BEFORE INSERT ON settings WHEN NEW.key = 'hook_failures' BEGIN SELECT RAISE(ABORT, 'settings write refused'); END`); err != nil {
 		t.Fatal(err)
@@ -247,18 +229,14 @@ func TestDispatcherRecordsEachCommandAndSessionFailure(t *testing.T) {
 	first := script(t, "echo first-failure >&2\nexit 7\n")
 	second := script(t, "echo second-failure >&2\nexit 9\n")
 	hooks := "schema_version = 1\n[[hooks.session_archive]]\ncommand = [" + strconv.Quote(first) + "]\n[[hooks.session_archive]]\ncommand = [" + strconv.Quote(second) + "]\n"
-	if err := os.WriteFile(filepath.Join(dir, HooksFile), []byte(hooks), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, HooksFile), []byte(hooks), 0o600))
 	d, st := openDispatcher(t, dir)
 	for _, id := range []string{"a", "a", "b"} {
 		d.Emit(Event{Name: EventSessionArchive, Session: store.Session{ID: id}})
 	}
 	closeDispatcher(d, 5*time.Second)
 	failures, err := st.HookFailures()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	var got []string
 	for _, failure := range failures {
 		got = append(got, failure.Session+" "+failure.Command+" "+failure.Reason)
@@ -298,9 +276,7 @@ func TestDispatcherFiltersStatusAndRunsNotificationHooksOnlyOnNotifications(t *t
 		"[[hooks.notification]]\ncommand = [" + strconv.Quote(notifyHook) + "]\n" +
 		"[[hooks.session_state]]\ncommand = [" + strconv.Quote(changeHook) + "]\n" +
 		"[hooks.session_kill]\ncommand = [" + strconv.Quote(barrierHook) + "]\n"
-	if err := os.WriteFile(filepath.Join(dir, HooksFile), []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, HooksFile), []byte(text), 0o600))
 	d, _ := openDispatcher(t, dir)
 	d.Emit(sessionEvent("s", status.Working))
 	d.Emit(sessionEvent("s", status.Waiting))
@@ -333,9 +309,7 @@ printf 'all %s stdin=%s banner=%s\n' "$AM_EVENT" "$event" "${AM_NOTIFY_KIND:-}${
 		"[[hooks.all]]\ncommand = [" + strconv.Quote(allHook) + "]\n" +
 		"[[hooks.session_kill]]\ncommand = [" + strconv.Quote(killHook) + "]\n" +
 		"[[hooks.session_state]]\ncommand = [" + strconv.Quote(stateHook) + "]\n"
-	if err := os.WriteFile(filepath.Join(dir, HooksFile), []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, HooksFile), []byte(text), 0o600))
 	d, _ := openDispatcher(t, dir)
 	var want []string
 	for _, name := range EventNames() {
@@ -409,19 +383,13 @@ func TestDispatcherRereadsAChangedFile(t *testing.T) {
 
 func TestDispatcherReportsAConfigErrorTheStoreRefusedOnce(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, HooksFile), []byte("schema_version = 1\n[[hooks.nope]]\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, HooksFile), []byte("schema_version = 1\n[[hooks.nope]]\n"), 0o600))
 	dbPath := filepath.Join(t.TempDir(), "state.db")
 	st, err := store.Open(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { st.Close() })
 	db, err := sql.Open("sqlite", dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer db.Close()
 	if _, err := db.Exec(`CREATE TRIGGER refuse_config_error BEFORE INSERT ON settings WHEN NEW.key = 'hooks_config_error' BEGIN SELECT RAISE(ABORT, 'settings write refused'); END`); err != nil {
 		t.Fatal(err)
@@ -509,9 +477,7 @@ func closeDispatcher(d *Dispatcher, limit time.Duration) {
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { st.Close() })
 	return st
 }
@@ -525,9 +491,7 @@ func script(t *testing.T, body string) string {
 	t.Helper()
 	testenv.SkipPOSIXShell(t)
 	path := filepath.Join(t.TempDir(), "hook.sh")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o700))
 	return path
 }
 
@@ -545,9 +509,7 @@ func writeHooks(t *testing.T, dir, event string, argv []string, extra string) {
 	}
 	b.WriteString("]\n")
 	b.WriteString(extra)
-	if err := os.WriteFile(filepath.Join(dir, HooksFile), []byte(b.String()), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, HooksFile), []byte(b.String()), 0o600))
 }
 
 func sessionEvent(id, sessionStatus string) Event {
@@ -568,14 +530,9 @@ func quote(path string) string {
 
 func waitUntil(t *testing.T, done func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
-		if done() {
-			return
-		}
-		time.Sleep(15 * time.Millisecond)
+	if !testenv.WaitFor(8*time.Second, done) {
+		t.Fatal("timed out")
 	}
-	t.Fatal("timed out")
 }
 
 func countLines(path string) int {

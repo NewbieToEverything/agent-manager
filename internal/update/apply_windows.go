@@ -3,12 +3,15 @@
 package update
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 const (
@@ -22,18 +25,32 @@ const (
 // keeps the old manager alive as the new one's parent, so each update moves
 // target to a name of its own instead of reusing one still in use.
 func swapBinary(staged, target string) error {
+	return swapAside(staged, target, renameRetrying(os.Rename, time.Sleep, heldByAnotherProcess))
+}
+
+func swapAside(staged, target string, rename func(from, to string) error) error {
 	removeAsideBinaries(target)
 	old := fmt.Sprintf("%s.old-%d", target, time.Now().UnixNano())
-	if err := os.Rename(target, old); err != nil {
+	if err := rename(target, old); err != nil {
 		os.Remove(staged)
 		return err
 	}
-	if err := os.Rename(staged, target); err != nil {
-		os.Rename(old, target)
+	if err := rename(staged, target); err != nil {
+		restoreErr := rename(old, target)
 		os.Remove(staged)
+		if restoreErr != nil {
+			return fmt.Errorf("%w; the previous binary could not be put back and remains at %s: %w", err, old, restoreErr)
+		}
 		return err
 	}
 	return nil
+}
+
+// heldByAnotherProcess reports a rename refused while another process, such
+// as a virus scanner reading a freshly written binary, has the file open
+// without delete sharing. It clears once that process closes the file.
+func heldByAnotherProcess(err error) bool {
+	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_LOCK_VIOLATION)
 }
 
 // removeAsideBinaries deletes what earlier updates moved aside. One that a

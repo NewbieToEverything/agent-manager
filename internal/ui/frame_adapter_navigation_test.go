@@ -7,15 +7,15 @@ import (
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestNavigationConfiguredFooterLabelsKeepLiteralKeys(t *testing.T) {
 	m := helpModel()
 	for _, tc := range []struct{ key, basic string }{{"left", "left"}, {"shift+up", "shift+up"}, {"←", "←"}, {"↑", "↑"}, {"↕", "↕"}, {"v", "v"}, {"<", "<"}} {
 		key, err := keybind.Parse(tc.key)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		m.services.listKeys = m.services.listKeys.With(keybind.Prompt, keybind.Keys(key))
 		for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced} {
 			m.prefs.glyphMode = mode

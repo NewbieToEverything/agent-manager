@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // Editing a group opens the same card in the split and the full screen
@@ -15,9 +17,7 @@ func TestGroupEditIsACardInBothLayouts(t *testing.T) {
 		m.layout.width, m.layout.height = 120, 40
 		m.prefs.fullLayout = full
 		defineEnvs(t, m, "work")
-		if err := m.services.store.CreateGroup("team", t.TempDir()); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.CreateGroup("team", t.TempDir()))
 		m.applyCmd(t, m.refreshCmd())
 		m.selectGroupRow(t, "team")
 		m.openRename()
@@ -36,9 +36,7 @@ func TestGroupEditIsACardInBothLayouts(t *testing.T) {
 		_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 		m.applyCmd(t, cmd)
 		groups, err := m.services.store.Groups()
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		if len(groups) != 1 || groups[0].Environment != "work" || groups[0].Worktree != "on" {
 			t.Fatalf("full=%v: saved group = %+v, want env work and worktree on", full, groups)
 		}

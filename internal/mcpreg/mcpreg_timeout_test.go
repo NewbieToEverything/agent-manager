@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/tmux"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestApplyPreservesHermesSDKCheckTimeout(t *testing.T) {
@@ -21,8 +23,8 @@ func TestApplyPreservesHermesSDKCheckTimeout(t *testing.T) {
 			version := "printf 'Install directory: %s\\n' " + tmux.ShellQuote(filepath.Join(filepath.Dir(filepath.Dir(python)), "lib", "python3.14", "site-packages"))
 			if step == "version" {
 				version = "exec sleep 30"
-			} else if err := os.WriteFile(python, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
-				t.Fatal(err)
+			} else {
+				testenv.Must(t, os.WriteFile(python, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755))
 			}
 			dir := fakeCLI(t, "hermes", "case \"$1\" in\nconfig) exit 1 ;;\n--version) "+version+" ;;\n*) printf \"requires the 'mcp' Python SDK\\n\" ;;\nesac\n")
 			shortenRegistrationTimeout(t, 300*time.Millisecond)

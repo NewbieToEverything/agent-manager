@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestHermesConversationReadsTheTerminalsCrumb(t *testing.T) {
@@ -17,19 +19,13 @@ func TestHermesConversationReadsTheTerminalsCrumb(t *testing.T) {
 		t.Helper()
 		content := fmt.Sprintf(`{"session_id": %q, "cwd": %q, "ts": %f}`, sessionID, dir, float64(written.UnixNano())/1e9)
 		path := filepath.Join(home, "terminal-sessions", name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		testenv.Must(t, os.WriteFile(path, []byte(content), 0o644))
 	}
 	read := func(tty string, until time.Time) string {
 		t.Helper()
 		id, err := HermesConversation(tty, launched, until, cwd)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		return id
 	}
 	writeCrumb("tty-dev-ttys029", "20261008_005341_0d388a", cwd, launched.Add(time.Minute))

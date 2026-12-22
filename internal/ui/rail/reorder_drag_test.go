@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/ui/theme"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -71,7 +72,7 @@ func TestDragEdgeSchedulesTypedAutoscroll(t *testing.T) {
 	model.rebuildRows()
 	model.Focus(model.rows[1].selection())
 	model.enterReorder(model.rows[1].key())
-	frame := model.Render(RenderContext{Width: 30, Height: 5, TerminalWidth: 80, TerminalHeight: 24}, Frame{})
+	frame := model.Render(RenderContext{Width: 30, Height: 5, TerminalWidth: 80, TerminalHeight: 24, Theme: theme.Palettes[0]}, Frame{})
 	last := len(frame.Lines) - 1
 	decision := model.Mouse(tea.MouseMsg{X: 2, Y: last, Action: tea.MouseActionMotion, Button: tea.MouseButtonLeft}, frame, MouseContext{FullWidth: true})
 	if decision.AutoScroll == nil || decision.AutoScroll.Lift != model.reorder.lift {

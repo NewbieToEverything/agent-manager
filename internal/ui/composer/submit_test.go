@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestRefusedSubmissionRestoresSavedPromptForRetry(t *testing.T) {
@@ -52,9 +54,7 @@ func TestLateRefusalPreservesNewerPrompt(t *testing.T) {
 
 func TestKeepImagesGivesEachChipItsOwnName(t *testing.T) {
 	sent := filepath.Join(t.TempDir(), "paste-1.png")
-	if err := os.WriteFile(sent, []byte("png"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(sent, []byte("png"), 0o600))
 	prompt := newComposer("look " + Token(1) + " and " + Token(2))
 	host := &fakeHost{}
 	prompt.KeepImages(host, []Attachment{{ID: 1, Path: sent}, {ID: 2, Path: filepath.Join(t.TempDir(), "gone.png")}})

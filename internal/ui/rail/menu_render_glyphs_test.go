@@ -8,13 +8,13 @@ import (
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	"github.com/YoanWai/agent-manager/internal/ui/theme"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestCompatibleRailMeasuresRemappedKeys(t *testing.T) {
 	key, err := keybind.Parse("backspace")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced} {
 		ctx := RenderContext{GlyphMode: mode, ListKeys: keybind.DefaultList().With(keybind.Settings, keybind.Keys(key)), Theme: theme.Palettes[0], TerminalWidth: 80}
 		r := renderer{ctx: ctx, palette: newPalette(ctx.Theme)}

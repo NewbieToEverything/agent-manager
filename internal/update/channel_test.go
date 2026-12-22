@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func channelServer(t *testing.T, status int, body string) (string, *int) {
@@ -52,9 +54,7 @@ func TestForInstallOffersTheNewestReleaseTheChannelHas(t *testing.T) {
 			url, _ := channelServer(t, http.StatusOK, tc.body)
 			manager := Manager{Name: "channel", channel: channel{url: url, version: tc.channel.version}}
 			got, err := ForInstall(context.Background(), t.TempDir(), tc.current, manager, false, catalogResult())
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if got.Latest != tc.wantLatest {
 				t.Fatalf("Latest = %q, want %q", got.Latest, tc.wantLatest)
 			}
@@ -67,9 +67,7 @@ func TestForInstallOffersTheNewestReleaseTheChannelHas(t *testing.T) {
 
 func TestForInstallLeavesADirectInstallAlone(t *testing.T) {
 	got, err := ForInstall(context.Background(), t.TempDir(), "0.47.1", Manager{}, false, catalogResult())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.Latest != "v0.48.0" {
 		t.Fatalf("Latest = %q, want the release itself", got.Latest)
 	}
@@ -77,9 +75,7 @@ func TestForInstallLeavesADirectInstallAlone(t *testing.T) {
 
 func TestForInstallHidesTheUpdateWithoutAChannel(t *testing.T) {
 	got, err := ForInstall(context.Background(), t.TempDir(), "0.47.1", Manager{Name: "Nix", Advice: "use Nix"}, false, catalogResult())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.Latest != "" {
 		t.Fatalf("Latest = %q, want none", got.Latest)
 	}
@@ -95,9 +91,7 @@ func TestForInstallAsksMiseForTheVersion(t *testing.T) {
 	}
 	manager := Manager{Name: "mise", Command: []string{"mise", "upgrade", "--bump", "ubi:wainmann/agent-manager"}, channel: channel{miseSlug: "ubi:wainmann/agent-manager"}}
 	got, err := ForInstall(context.Background(), t.TempDir(), "0.47.0", manager, false, catalogResult())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if asked != "ubi:wainmann/agent-manager" || got.Latest != "v0.47.1" {
 		t.Fatalf("asked %q, Latest = %q", asked, got.Latest)
 	}
@@ -169,6 +163,9 @@ func TestUpgradedComparesTheInstalledBinary(t *testing.T) {
 	}
 	if _, upgraded, err := (Manager{}).Upgraded("/x", "0.48.0", ""); err != nil || upgraded {
 		t.Fatalf("same binary: %v, %v", upgraded, err)
+	}
+	if _, upgraded, err := (Manager{}).Upgraded("/x", "nightly-1234abcd", ""); err != nil || !upgraded {
+		t.Fatalf("return to stable: %v, %v", upgraded, err)
 	}
 }
 

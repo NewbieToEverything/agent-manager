@@ -121,6 +121,7 @@ func (m *Model) previewBody(choices uionboarding.Choices, scene previewScene, wi
 	}
 	frame := rail.Render(uirail.RenderContext{
 		GlyphMode:       m.prefs.glyphMode,
+		AgentIcons:      m.agentIcons(),
 		Width:           railWidth,
 		Height:          height,
 		TerminalWidth:   width,

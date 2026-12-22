@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 type effectDeclarations struct {
@@ -96,9 +98,7 @@ func packageEffects(t *testing.T) []packageEffect {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for receiver, services := range runs {
 		if named[receiver] {
 			effects = append(effects, packageEffect{name: receiver, services: services})
@@ -133,8 +133,6 @@ func rootImportAliases(t *testing.T) map[string]string {
 func parseRootFile(t *testing.T, name string) *ast.File {
 	t.Helper()
 	file, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.SkipObjectResolution)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return file
 }

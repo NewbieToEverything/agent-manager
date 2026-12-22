@@ -12,17 +12,15 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/tmux"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestApplyHermesSkipsWhenMarkerMatches(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "mcp-hermes-registered"), []byte("/opt/bin/agent-manager"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "mcp-hermes-registered"), []byte("/opt/bin/agent-manager"), 0o644))
 	command, err := Apply("hermes", "/opt/bin/agent-manager", dir, "hermes --cli", map[string]string{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if command != "hermes --cli" {
 		t.Fatalf("command = %q", command)
 	}
@@ -51,9 +49,7 @@ func TestApplyHermesRegistersAndVerifies(t *testing.T) {
 	}
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
-	if err := os.Mkdir(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(bin, 0o755))
 	script := `#!/bin/sh
 if [ "$1" = "config" ] && [ "$2" = "get" ]; then
   if [ -n "$AGENT_MANAGER_SESSION_ID" ]; then
@@ -73,9 +69,7 @@ if [ "$1" = "mcp" ] && [ "$2" = "add" ]; then
 fi
 exit 1
 `
-	if err := os.WriteFile(filepath.Join(bin, "hermes"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, "hermes"), []byte(script), 0o755))
 	state := filepath.Join(dir, "registered")
 	argsPath := filepath.Join(dir, "args")
 	stdinPath := filepath.Join(dir, "stdin")
@@ -90,24 +84,18 @@ exit 1
 	t.Setenv(hooks.EnvSessionID, "parent-session")
 
 	command, err := Apply("hermes", exe, dir, "hermes --cli", map[string]string{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if command != "hermes --cli" {
 		t.Fatalf("command = %q", command)
 	}
 	args, err := os.ReadFile(argsPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	wantArgs := "mcp\nadd\nagent-manager\n--command\n/opt/bin/agent-manager\n--env\nAGENT_MANAGER_SESSION_ID=${AGENT_MANAGER_SESSION_ID}\n--args\nmcp\n"
 	if string(args) != wantArgs {
 		t.Fatalf("hermes args = %q want %q", args, wantArgs)
 	}
 	stdin, err := os.ReadFile(stdinPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if string(stdin) != "$\n" {
 		t.Fatalf("hermes stdin = %q want one blank answer", stdin)
 	}
@@ -134,9 +122,7 @@ fi
 printf "Failed to connect: MCP server 'agent-manager' requires the 'mcp' Python SDK, but it is not installed. Run 'hermes setup' to install MCP support, then retry.\n"
 exit 0
 `
-	if err := os.WriteFile(filepath.Join(bin, "hermes"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, "hermes"), []byte(script), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	_, err := Apply("hermes", "/opt/bin/agent-manager", t.TempDir(), "hermes --cli", map[string]string{})
@@ -172,21 +158,13 @@ func fakeHermesEnvironment(t *testing.T, pipStatus int) string {
 	t.Helper()
 	root := t.TempDir()
 	sitePackages := filepath.Join(root, "lib", "python3.14", "site-packages")
-	if err := os.MkdirAll(sitePackages, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(root, "bin"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(sitePackages, 0o755))
+	testenv.Must(t, os.MkdirAll(filepath.Join(root, "bin"), 0o755))
 	python := fmt.Sprintf("#!/bin/sh\nexit %d\n", pipStatus)
-	if err := os.WriteFile(filepath.Join(root, "bin", "python3"), []byte(python), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(root, "bin", "python3"), []byte(python), 0o755))
 	bin := t.TempDir()
 	hermes := "#!/bin/sh\nprintf 'Install directory: %s\\n' " + tmux.ShellQuote(sitePackages) + "\n"
-	if err := os.WriteFile(filepath.Join(bin, "hermes"), []byte(hermes), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, "hermes"), []byte(hermes), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return filepath.Join(root, "bin", "python3")
 }
@@ -223,9 +201,7 @@ fi
 printf 'registration failed\n' >&2
 exit 7
 `
-	if err := os.WriteFile(filepath.Join(bin, "hermes"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, "hermes"), []byte(script), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	err := ensureHermesRegistered(context.Background(), "/opt/bin/agent-manager", t.TempDir())
 	var exitErr *exec.ExitError

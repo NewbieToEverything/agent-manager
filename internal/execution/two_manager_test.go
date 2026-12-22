@@ -47,17 +47,11 @@ func pair(t *testing.T, sameSocket bool) *twoManagers {
 	}
 	dbPath := filepath.Join(t.TempDir(), "state.db")
 	st, err := store.Open(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	driver, err := tmux.NewWithSocket(testSocket)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	engine, err := status.NewEngine(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	hooksM := hooks.NewManager(t.TempDir())
 	gitDrv, _ := git.New()
 	p := &twoManagers{store: st, driver: driver, cfg: cfg, engine: engine, hooks: hooksM, gitDrv: gitDrv, dbPath: dbPath}
@@ -66,9 +60,7 @@ func pair(t *testing.T, sameSocket bool) *twoManagers {
 		p.runnerB = New(Dependencies{Store: st, TMux: driver, Engine: engine, Hooks: hooksM, Git: gitDrv}, OptionsFromConfig(cfg))
 	} else {
 		other, err := tmux.NewWithSocket("amexectest-b")
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		p.runnerB = New(Dependencies{Store: st, TMux: other, Engine: engine, Hooks: hooksM, Git: gitDrv}, OptionsFromConfig(cfg))
 	}
 	t.Cleanup(func() {
@@ -83,18 +75,14 @@ func pair(t *testing.T, sameSocket bool) *twoManagers {
 func listAll(t *testing.T, st *store.Store) []store.Session {
 	t.Helper()
 	sessions, err := st.ListSessions(true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return sessions
 }
 
 func rawSQL(t *testing.T, dbPath, query string) {
 	t.Helper()
 	db, err := sql.Open("sqlite", dbPath+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer db.Close()
 	if _, err := db.Exec(query); err != nil {
 		t.Fatalf("fixture SQL: %v", err)
@@ -113,33 +101,23 @@ func (p *twoManagers) spawnReady(t *testing.T) store.Session {
 	plan := launch.Assemble("ready-tool", tool, "", false, false)
 	cwd := t.TempDir()
 	command, env, _, err := launch.Environment(p.hooks, "ready-tool", tool, plan.Command, id, cwd, time.Time{}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := p.driver.Create(id, cwd, command, env, 80, 24); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
+	testenv.Must(t, p.driver.Create(id, cwd, command, env, 80, 24))
 	now := time.Now()
 	sess := store.Session{
 		ID: id, Name: "worker", Tool: "ready-tool", Cwd: t.TempDir(),
 		Status: status.Starting, CreatedAt: now, LastStatusAt: now,
 		TmuxSocket: p.driver.SocketPath(),
 	}
-	if err := p.store.CreateSession(sess); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, p.store.CreateSession(sess))
 	return sess
 }
 
 func TestSecondManagerTakesOverOnlyWhenTheFirstAges(t *testing.T) {
 	p := pair(t, false)
 	legacy := store.Session{ID: "legacysess", Name: "legacy", Tool: "ready-tool", Cwd: t.TempDir(), Status: status.Working}
-	if err := p.store.CreateSession(legacy); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.store.SetTmuxSocket(legacy.ID, ""); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, p.store.CreateSession(legacy))
+	testenv.Must(t, p.store.SetTmuxSocket(legacy.ID, ""))
 	now := time.Now()
 	holder, err := p.store.ClaimPoller(p.driver.SocketPath(), now)
 	if err != nil || holder != p.driver.SocketPath() {
@@ -156,9 +134,7 @@ func TestSecondManagerTakesOverOnlyWhenTheFirstAges(t *testing.T) {
 		t.Fatal("B took the step but reads itself as not leading")
 	}
 	got, err := p.store.Get(legacy.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.Status != status.Dead {
 		t.Fatalf("legacy session = %q, want the new leading manager to speak for it (dead)", got.Status)
 	}
@@ -172,9 +148,7 @@ func TestSecondManagerTakesOverOnlyWhenTheFirstAges(t *testing.T) {
 		t.Fatal("A read itself as leading behind B's fresh stamp")
 	}
 	got, err = p.store.Get(legacy.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.Status != status.Dead {
 		t.Fatalf("fenced session = %q, want it left to the leading manager", got.Status)
 	}
@@ -202,9 +176,7 @@ func TestStaleClaimFromABlockedManagerIsRetiredNotRedelivered(t *testing.T) {
 		SessionID: sess.ID, SenderID: "sender01", SenderName: "payments-fix",
 		Body: body, Fingerprint: body, SentAt: time.Now(),
 	}, store.DefaultInboxLimits)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	now := time.Now()
 	claimed, err := p.store.ClaimMessage(id, now)
 	if err != nil || !claimed {
@@ -222,16 +194,12 @@ func TestStaleClaimFromABlockedManagerIsRetiredNotRedelivered(t *testing.T) {
 		t.Fatalf("B step = %v, want the stale claim retired with a drop report", res.Err)
 	}
 	state, err := p.store.Message(id, "sender01")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if state.DroppedAt.IsZero() || state.DeliveredAt.IsZero() {
 		t.Fatalf("retired message = %+v, want drop and terminal marks", state)
 	}
 	pane, err := p.driver.CapturePane(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if strings.Contains(pane, body) {
 		t.Fatalf("pane carries the retired message: %q", pane)
 	}
@@ -240,9 +208,7 @@ func TestStaleClaimFromABlockedManagerIsRetiredNotRedelivered(t *testing.T) {
 		t.Fatalf("A step after retirement: %v", res.Err)
 	}
 	pane, err = p.driver.CapturePane(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if strings.Contains(pane, body) {
 		t.Fatalf("late tick typed the retired message: %q", pane)
 	}
@@ -252,37 +218,26 @@ func TestInboxRetirementDuringInFlightSendPreservesTerminalState(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	p := pair(t, true)
 	sess := p.spawnReady(t)
-	deadline := time.Now().Add(5 * time.Second)
 	var pane string
-	for {
-		var err error
-		pane, err = p.driver.CapturePane(sess.ID)
-		if err == nil && strings.Contains(pane, "❯") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("fixture prompt not ready: %q, %v", pane, err)
-		}
-		time.Sleep(10 * time.Millisecond)
+	var paneErr error
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		pane, paneErr = p.driver.CapturePane(sess.ID)
+		return paneErr == nil && strings.Contains(pane, "❯")
+	}) {
+		t.Fatalf("fixture prompt not ready: %q, %v", pane, paneErr)
 	}
 	body := "inflight-retirement-probe"
 	id, err := p.store.Enqueue(store.InboxMessage{
 		SessionID: sess.ID, SenderID: "sender01", SenderName: "race-probe",
 		Body: body, Fingerprint: body, SentAt: time.Now(),
 	}, store.DefaultInboxLimits)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	peer, err := store.Open(p.dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { peer.Close() })
 	p.runnerB.store = peer
 	realTMux, err := exec.LookPath("tmux")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	fixture := t.TempDir()
 	blocked := filepath.Join(fixture, "blocked")
 	release := filepath.Join(fixture, "release")
@@ -292,14 +247,10 @@ func TestInboxRetirementDuringInFlightSendPreservesTerminalState(t *testing.T) {
 		"n=0\nwhile [ ! -f " + quote(release) + " ]; do\n" +
 		"n=$((n+1))\n[ \"$n\" -lt 1000 ] || exit 99\nsleep 0.01\ndone\nfi\ndone\n" +
 		"exec " + quote(realTMux) + " \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(fixture, "tmux"), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(fixture, "tmux"), []byte(script), 0o700))
 	t.Setenv("PATH", fixture+string(os.PathListSeparator)+os.Getenv("PATH"))
 	p.runnerA.tmux, err = tmux.NewWithSocket(testSocket)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	type outcome struct {
 		sent bool
 		err  error
@@ -320,15 +271,11 @@ func TestInboxRetirementDuringInFlightSendPreservesTerminalState(t *testing.T) {
 			}
 		}
 	})
-	deadline = time.Now().Add(5 * time.Second)
-	for {
-		if _, err := os.Stat(blocked); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("delivery did not reach the post-claim paste boundary")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		_, err := os.Stat(blocked)
+		return err == nil
+	}) {
+		t.Fatal("delivery did not reach the post-claim paste boundary")
 	}
 	claim, err := peer.Message(id, "sender01")
 	if err != nil || claim.ClaimedAt.IsZero() {
@@ -342,9 +289,7 @@ func TestInboxRetirementDuringInFlightSendPreservesTerminalState(t *testing.T) {
 	if err != nil || retired.DroppedAt.IsZero() || retired.DeliveredAt.IsZero() {
 		t.Fatalf("retired claim = %+v, %v", retired, err)
 	}
-	if err := os.WriteFile(release, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(release, nil, 0o600))
 	var result outcome
 	select {
 	case result = <-done:
@@ -357,8 +302,6 @@ func TestInboxRetirementDuringInFlightSendPreservesTerminalState(t *testing.T) {
 		t.Fatalf("late completion changed terminal retirement: before=%+v after=%+v err=%v", retired, final, err)
 	}
 	after, err := p.driver.CapturePane(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Logf("retirement probe: late_paste=%v runner_reported_sent=%v send_error=%v", strings.Contains(after, body), result.sent, result.err)
 }

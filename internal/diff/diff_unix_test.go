@@ -9,6 +9,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/git"
 	"golang.org/x/sys/unix"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestBuildSetSkipsUntrackedSpecialFiles(t *testing.T) {
@@ -16,21 +18,13 @@ func TestBuildSetSkipsUntrackedSpecialFiles(t *testing.T) {
 	write(t, dir, "tracked.go", "package a\n")
 	commit(t, dir, "init")
 	write(t, dir, "regular.go", "package a\n")
-	if err := unix.Mkfifo(filepath.Join(dir, "blocked.pipe"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, unix.Mkfifo(filepath.Join(dir, "blocked.pipe"), 0o600))
 	outside := filepath.Join(t.TempDir(), "outside.go")
-	if err := os.WriteFile(outside, []byte("package outside\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(dir, "escape.go")); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(outside, []byte("package outside\n"), 0o644))
+	testenv.Must(t, os.Symlink(outside, filepath.Join(dir, "escape.go")))
 
 	set, err := BuildSet(driver, dir, git.ScopeUncommitted, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(set.Files) != 1 || set.Files[0].File.Path != "regular.go" {
 		t.Fatalf("files = %+v, want only regular.go", set.Files)
 	}

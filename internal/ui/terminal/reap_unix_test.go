@@ -8,6 +8,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // A child of the manager that exits stays in the process table as a zombie
@@ -19,16 +21,12 @@ func TestStartReapedReapsTheExitedChild(t *testing.T) {
 		t.Fatalf("StartReaped: %v", err)
 	}
 	pid := cmd.Process.Pid
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		err := syscall.Kill(pid, 0)
-		if errors.Is(err, syscall.ESRCH) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pid %d still in the process table 5s after exiting (signal 0: %v): the child was never reaped", pid, err)
-		}
-		time.Sleep(10 * time.Millisecond)
+	var err error
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		err = syscall.Kill(pid, 0)
+		return errors.Is(err, syscall.ESRCH)
+	}) {
+		t.Fatalf("pid %d still in the process table 5s after exiting (signal 0: %v): the child was never reaped", pid, err)
 	}
 }
 

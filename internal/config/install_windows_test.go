@@ -7,13 +7,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func touch(t *testing.T, path string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte("@echo off\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte("@echo off\n"), 0o644))
 }
 
 func resolveTo(t *testing.T, path string) {

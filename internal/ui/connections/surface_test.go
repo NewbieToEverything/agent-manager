@@ -1,9 +1,11 @@
 package connections
 
 import (
+	"strings"
 	"testing"
 
 	remote "github.com/YoanWai/agent-manager/internal/remote/value"
+	uidialogs "github.com/YoanWai/agent-manager/internal/ui/dialogs"
 	"github.com/YoanWai/agent-manager/internal/ui/surface"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -97,5 +99,34 @@ func TestSurfaceReportsARefusedSave(t *testing.T) {
 	}
 	if root.report == nil {
 		t.Fatal("a name already taken must reach the status line")
+	}
+}
+
+// bodyHost keeps the body the card hands the stack, so its lines can be read.
+type bodyHost struct{ body string }
+
+func (h *bodyHost) CardSized(_ int, _ string, body string, _ [][2]string) string {
+	h.body = body
+	return ""
+}
+func (h *bodyHost) Size() (int, int) { return 100, 40 }
+func (h *bodyHost) Pop()             {}
+
+func TestSurfaceWrapsTheHintToTheCard(t *testing.T) {
+	const hint = "Its sessions show under this name. The host needs agent-manager, on its login PATH or at the binary path (/… or ~/…), and a key this machine's ssh can use without a prompt."
+	for _, width := range []int{64, 48} {
+		s := NewSurface(&stubRoot{width: width}, remote.Connection{}, nil, 1)
+		host := &bodyHost{}
+		s.View(host, "")
+		inner := uidialogs.CardInnerWidth(width)
+		for _, line := range strings.Split(host.body, "\n") {
+			if got := lipgloss.Width(line); got > inner {
+				t.Fatalf("width %d: line %q is %d columns, wider than the card's %d", width, line, got, inner)
+			}
+		}
+		joined := strings.Join(strings.Fields(host.body), " ")
+		if !strings.Contains(joined, hint) {
+			t.Fatalf("width %d: the card does not carry the whole hint:\n%s", width, host.body)
+		}
 	}
 }

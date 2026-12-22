@@ -49,6 +49,12 @@ func runTests(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	removeHome, err := testenv.IsolateAgentHome()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer removeHome()
 	cleanup, err := testfixture.Prepare(testSocket)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -120,12 +126,31 @@ func sessionTmuxCmd(t *testing.T, id string, args ...string) *exec.Cmd {
 // testServers names the server each top-level test's models run on. On a
 // server of its own a test never sees another test's sessions, key bindings
 // or global options, and its cleanup takes down that server alone, which is
-// what lets tests run in parallel. Subtests share their parent's server.
+// what lets tests run in parallel. Subtests share their parent's server,
+// unless they run in parallel with one another: see ownServer.
 var testServers = struct {
 	sync.Mutex
 	byTest map[string]string
+	own    map[string]bool
 	next   int
-}{byTest: map[string]string{}}
+}{byTest: map[string]string{}, own: map[string]bool{}}
+
+// ownServer gives the parallel subtest t a tmux server of its own. A server
+// is torn down by its owner's cleanup, and every model's cleanup kills each
+// pane on the server it ran on, so two subtests that run side by side on one
+// server take each other's sessions down when the first of them finishes.
+// Call it before the subtest builds a model.
+func ownServer(t *testing.T) {
+	t.Helper()
+	testServers.Lock()
+	testServers.own[t.Name()] = true
+	testServers.Unlock()
+	t.Cleanup(func() {
+		testServers.Lock()
+		delete(testServers.own, t.Name())
+		testServers.Unlock()
+	})
+}
 
 // testServer returns the socket of t's server, starting the server on first
 // use. Names keep one width, so none is a prefix of another or of
@@ -134,6 +159,9 @@ func testServer(t *testing.T) string {
 	t.Helper()
 	test, _, _ := strings.Cut(t.Name(), "/")
 	testServers.Lock()
+	if testServers.own[t.Name()] {
+		test = t.Name()
+	}
 	socket, ok := testServers.byTest[test]
 	if !ok {
 		testServers.next++

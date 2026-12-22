@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 const origReleaseFile = "/proc/sys/kernel/osrelease"
@@ -31,9 +33,7 @@ func TestDetect(t *testing.T) {
 			}
 			if tt.release != "" {
 				osReleaseFile = filepath.Join(t.TempDir(), "osrelease")
-				if err := os.WriteFile(osReleaseFile, []byte(tt.release), 0o644); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, os.WriteFile(osReleaseFile, []byte(tt.release), 0o644))
 			}
 			if got := Detect(); got != tt.want {
 				t.Fatalf("Detect() = %v, want %v", got, tt.want)

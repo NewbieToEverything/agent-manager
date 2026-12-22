@@ -15,6 +15,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/remote/remotetest"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestGroupsJSONKeepsStoredWorktreeAndBase(t *testing.T) {
@@ -22,18 +24,12 @@ func TestGroupsJSONKeepsStoredWorktreeAndBase(t *testing.T) {
 		t.Run("worktree="+worktree, func(t *testing.T) {
 			configDir := t.TempDir()
 			st := settingsStore(t, configDir)
-			if err := st.AddGroup("project", "", worktree, "main", ""); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, st.AddGroup("project", "", worktree, "main", ""))
 			var out bytes.Buffer
 			sessions := sessioncmd.NewSessions(configDir, sessioncmd.CLIVocabulary())
-			if err := runGroups(&out, sessions, []string{"--json"}, ""); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, runGroups(&out, sessions, []string{"--json"}, ""))
 			var groups []map[string]any
-			if err := json.Unmarshal(out.Bytes(), &groups); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, json.Unmarshal(out.Bytes(), &groups))
 			if len(groups) != 1 || groups[0]["path"] != "project" || groups[0]["base"] != "main" {
 				t.Fatalf("groups JSON = %s", &out)
 			}
@@ -58,7 +54,9 @@ func (e exitStatus) ExitCode() int { return int(e) }
 func gpuMove(t *testing.T, local *fakeSessions, answer func(words []string) ([]byte, []byte, error)) (moveLayer, *[][]string) {
 	t.Helper()
 	var calls [][]string
-	client := remote.New(t.TempDir(), remote.WithRunner(func(_ context.Context, argv []string) ([]byte, []byte, error) {
+	profile := t.TempDir()
+	testenv.RemoveIfNew(t, remote.ControlDir(profile))
+	client := remote.New(profile, remote.WithRunner(func(_ context.Context, argv []string) ([]byte, []byte, error) {
 		words, err := remotetest.Words(argv)
 		if err != nil || words[0] != "agent-manager" {
 			t.Fatalf("remote command %q: %v", argv, err)
@@ -111,6 +109,32 @@ func TestSessionCommandsParseArgumentsAndPrintSentences(t *testing.T) {
 			},
 			args: []string{"beef1234"},
 			want: "screen text",
+		},
+		{
+			name: "focus opens the session it names",
+			run: func(out *bytes.Buffer, f *fakeSessions, args []string) error {
+				return runFocus(out, f, args)
+			},
+			args: []string{"beef1234"},
+			want: "focused api-worker (id beef1234)",
+			inspect: func(t *testing.T, f *fakeSessions) {
+				if f.targetID != "beef1234" || !f.entered {
+					t.Fatalf("focus got target %q enter %v", f.targetID, f.entered)
+				}
+			},
+		},
+		{
+			name: "select only moves the cursor",
+			run: func(out *bytes.Buffer, f *fakeSessions, args []string) error {
+				return runSelect(out, f, args)
+			},
+			args: []string{"beef1234"},
+			want: "selected api-worker (id beef1234)",
+			inspect: func(t *testing.T, f *fakeSessions) {
+				if f.targetID != "beef1234" || f.entered {
+					t.Fatalf("select got target %q enter %v", f.targetID, f.entered)
+				}
+			},
 		},
 		{
 			name: "kill names what it stopped",
@@ -511,6 +535,7 @@ func TestRenameGroupReachesTheLayerWithItsName(t *testing.T) {
 
 func TestSnapshotPrintsOnlyJSON(t *testing.T) {
 	fake := &fakeSessions{session: sampleSession()}
+	fake.session.SpawnedBy = "a123"
 	err := runSnapshot(&bytes.Buffer{}, fake, nil, "")
 	if err == nil || err.Error() != "usage: agent-manager "+usageSnapshot {
 		t.Fatalf("snapshot without --json = %v, want the usage", err)
@@ -526,7 +551,7 @@ func TestSnapshotPrintsOnlyJSON(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &snapshot); err != nil {
 		t.Fatalf("snapshot --json is not JSON: %v (%q)", err, out.String())
 	}
-	if snapshot.Version != sessioncmd.SnapshotVersion || !snapshot.ManagerAwake || len(snapshot.Sessions) != 1 || fake.callerID != "" {
+	if snapshot.Version != 1 || !snapshot.ManagerAwake || len(snapshot.Sessions) != 1 || fake.callerID != "" || snapshot.Sessions[0].SpawnedBy != "a123" {
 		t.Fatalf("snapshot = %+v, caller %q", snapshot, fake.callerID)
 	}
 }
@@ -548,17 +573,16 @@ func TestSpawnAcceptsSessionPreset(t *testing.T) {
 func TestMoveRunsAHostIDOnThatHost(t *testing.T) {
 	local := &fakeSessions{session: sampleSession()}
 	layer, calls := gpuMove(t, local, func([]string) ([]byte, []byte, error) {
-		return []byte(`{"id":"r1","name":"remote-worker","tool":"claude","group":"work","directory":"/srv","running":true}`), nil, nil
+		return []byte(`{"id":"r1","name":"remote-worker","tool":"claude","group":"work","directory":"/srv","running":true,"spawned_by":"creator"}`), nil, nil
 	})
 	var out bytes.Buffer
-	if err := runMove(&out, layer, []string{"gpu::r1", "work"}, "cafe0001"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, runMove(&out, layer, []string{"--json", "gpu::r1", "work"}, "cafe0001"))
 	if len(*calls) != 1 || !slices.Equal((*calls)[0], []string{"move", "--json", "--", "r1", "work"}) {
 		t.Fatalf("remote calls = %q", *calls)
 	}
-	if got := out.String(); !strings.HasPrefix(got, "moved remote-worker (id gpu::r1) running claude in work") {
-		t.Fatalf("output = %q", got)
+	var moved map[string]any
+	if err := json.Unmarshal(out.Bytes(), &moved); err != nil || moved["id"] != "gpu::r1" || moved["spawned_by"] != "gpu::creator" || moved["group"] != "work" {
+		t.Fatalf("output = %q (%v)", out.String(), err)
 	}
 	if local.targetID != "" {
 		t.Fatalf("a remote move also ran here: %+v", local)
@@ -596,17 +620,11 @@ func TestAMoveToAnUnknownConnectionNeverReachesSSH(t *testing.T) {
 func TestStoredHostsReadsTheConnectionsSavedInTheManager(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.AddConnection(store.Connection{Name: "gpu", Destination: "me@gpu", Binary: "~/bin/agent-manager"}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
+	testenv.Must(t, st.AddConnection(store.Connection{Name: "gpu", Destination: "me@gpu", Binary: "~/bin/agent-manager"}))
 	st.Close()
 	client, err := storedHosts(dir)()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want := []remote.Connection{{Name: "gpu", Destination: "me@gpu", Binary: "~/bin/agent-manager"}}
 	if got := client.Connections(); !slices.Equal(got, want) {
 		t.Fatalf("connections = %+v, want %+v", got, want)
@@ -624,5 +642,59 @@ func TestARemoteMoveNeedsACallerInsideAgentManager(t *testing.T) {
 	}
 	if len(*calls) != 0 {
 		t.Fatalf("remote calls = %q", *calls)
+	}
+}
+
+func TestReviveResumeFlagReachesTheSessionCommand(t *testing.T) {
+	for _, args := range [][]string{
+		{"beef1234", "--resume", "conv-new"},
+		{"--resume=conv-new", "beef1234"},
+		{"beef1234", "--resume=conv-new", "--json"},
+	} {
+		fake := &fakeSessions{session: sessioncmd.Session{ID: "beef1234", Name: "api-worker", AgentSessionID: "conv-new"}}
+		var out bytes.Buffer
+		if err := runRevive(&out, fake, args, "cafe0001"); err != nil {
+			t.Fatalf("revive %q: %v", args, err)
+		}
+		if fake.resume != "conv-new" || fake.targetID != "beef1234" || fake.callerID != "cafe0001" {
+			t.Fatalf("revive %q got resume %q target %q caller %q", args, fake.resume, fake.targetID, fake.callerID)
+		}
+		if strings.Contains(strings.Join(args, " "), "--json") {
+			var got map[string]any
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+				t.Fatalf("revive JSON %q: %v", out.String(), err)
+			}
+			if got["agent_session_id"] != "conv-new" {
+				t.Fatalf("revive JSON = %s, want agent_session_id conv-new", out.String())
+			}
+			continue
+		}
+		if !strings.Contains(out.String(), "on conversation conv-new") {
+			t.Fatalf("revive text = %q, want the resumed conversation named", out.String())
+		}
+	}
+
+	fake := &fakeSessions{session: sessioncmd.Session{ID: "beef1234", Name: "api-worker"}}
+	var out bytes.Buffer
+	if err := runRevive(&out, fake, []string{"beef1234"}, "cafe0001"); err != nil {
+		t.Fatalf("plain revive: %v", err)
+	}
+	if fake.resume != "" {
+		t.Fatalf("plain revive passed resume %q", fake.resume)
+	}
+}
+
+func TestReviveHelpNamesTheResumeFlag(t *testing.T) {
+	fake := &fakeSessions{session: sessioncmd.Session{ID: "beef1234"}}
+	var out bytes.Buffer
+	if err := runRevive(&out, fake, []string{"--help"}, "cafe0001"); err != ErrUsageShown {
+		t.Fatalf("revive --help = %v, want usage shown", err)
+	}
+	if !strings.Contains(out.String(), "usage: agent-manager revive <session-id> [--resume <conversation-id>] [--json]") || !strings.Contains(out.String(), "-resume") {
+		t.Fatalf("revive help = %q", out.String())
+	}
+	out.Reset()
+	if err := runRevive(&out, fake, []string{"beef1234", "--resume"}, "cafe0001"); err == nil {
+		t.Fatal("revive --resume without a value succeeded")
 	}
 }

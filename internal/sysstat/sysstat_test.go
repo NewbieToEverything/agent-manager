@@ -292,9 +292,7 @@ func TestSampleMemoryMatchesVMStatOnDarwin(t *testing.T) {
 		t.Fatal("mem not ok")
 	}
 	out, err := exec.Command("vm_stat").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want, ok := parseVMStatMemoryUsed(string(out), snap.MemTotal, 0)
 	if !ok {
 		t.Fatal("vm_stat parse failed")
@@ -405,18 +403,14 @@ func TestTreesNamesDirectChildren(t *testing.T) {
 	})
 
 	var children []string
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	testenv.WaitFor(3*time.Second, func() bool {
 		stat, sampled := Trees([]int{os.Getpid()})[os.Getpid()]
 		if !sampled || !stat.OK {
 			t.Fatal("no tree sample for the test process")
 		}
 		children = stat.Children
-		if slices.ContainsFunc(children, func(c string) bool { return filepath.Base(c) == "sh" }) {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+		return slices.ContainsFunc(children, func(c string) bool { return filepath.Base(c) == "sh" })
+	})
 	if !slices.ContainsFunc(children, func(c string) bool { return filepath.Base(c) == "sh" }) {
 		t.Fatalf("children = %v, want one named sh", children)
 	}
@@ -446,16 +440,13 @@ func TestTreesNamesTheChildrenOfEachRoot(t *testing.T) {
 
 	wantSelf, wantShell := []string{"sh", "sleep"}, []string{"sleep"}
 	var gotSelf, gotShell []string
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	if !testenv.WaitFor(3*time.Second, func() bool {
 		stats := Trees([]int{self, shell})
 		gotSelf, gotShell = childNames(stats[self]), childNames(stats[shell])
-		if slices.Equal(gotSelf, wantSelf) && slices.Equal(gotShell, wantShell) {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
+		return slices.Equal(gotSelf, wantSelf) && slices.Equal(gotShell, wantShell)
+	}) {
+		t.Fatalf("children of the test process = %v, want %v; of its shell = %v, want %v", gotSelf, wantSelf, gotShell, wantShell)
 	}
-	t.Fatalf("children of the test process = %v, want %v; of its shell = %v, want %v", gotSelf, wantSelf, gotShell, wantShell)
 }
 
 func childNames(stat ProcStat) []string {

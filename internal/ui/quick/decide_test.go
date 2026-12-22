@@ -10,6 +10,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // effectsHost records the root work a bar key asked for.
@@ -117,9 +119,7 @@ func TestKeepWithoutAnAcceptedSendRelinksNothing(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	image := filepath.Join(dir, "paste-1.png")
-	if err := os.WriteFile(image, []byte("png"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(image, []byte("png"), 0o600))
 	h := &effectsHost{fakeHost: fakeHost{prompt: &fakePrompt{}, settings: map[string]string{}, selected: true, target: Target{Group: "web"}}}
 	q := NewSurface(h)
 	q.Input = textarea.New()

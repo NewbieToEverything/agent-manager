@@ -1,17 +1,19 @@
 package testenv
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 )
 
 func TestIsolateGit(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	RequireGit(t)
 	bound := map[string]string{
 		"GIT_DIR":        "/elsewhere/.git",
 		"GIT_WORK_TREE":  "/elsewhere",
@@ -57,5 +59,124 @@ func TestIsolateGitWithoutGit(t *testing.T) {
 	}
 	if got := os.Getenv("GIT_DIR"); got != "/elsewhere/.git" {
 		t.Fatalf("GIT_DIR = %q, want it left alone", got)
+	}
+}
+
+func TestIsolateAgentHome(t *testing.T) {
+	developer := t.TempDir()
+	for _, key := range []string{"HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "GROK_HOME"} {
+		t.Setenv(key, developer)
+	}
+	cleanup, err := IsolateAgentHome()
+	Must(t, err)
+	home, err := os.UserHomeDir()
+	Must(t, err)
+	if home == developer || os.Getenv("CLAUDE_CONFIG_DIR") != "" || os.Getenv("GROK_HOME") != "" {
+		t.Fatalf("home %q, CLAUDE_CONFIG_DIR %q, GROK_HOME %q still reach the developer's config", home, os.Getenv("CLAUDE_CONFIG_DIR"), os.Getenv("GROK_HOME"))
+	}
+	cleanup()
+	if _, err := os.Stat(home); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("cleanup left %s behind: %v", home, err)
+	}
+}
+
+func TestWaitForReportsWhenDoneTurnsTrue(t *testing.T) {
+	calls := 0
+	if !WaitFor(time.Second, func() bool { calls++; return calls == 3 }) {
+		t.Fatal("WaitFor gave up before done reported true")
+	}
+	if calls != 3 {
+		t.Fatalf("done ran %d times, want 3", calls)
+	}
+}
+
+func TestWaitForGivesUpAfterTheTimeout(t *testing.T) {
+	start := time.Now()
+	if WaitFor(50*time.Millisecond, func() bool { return false }) {
+		t.Fatal("WaitFor reported a condition that never held")
+	}
+	if waited := time.Since(start); waited < 50*time.Millisecond {
+		t.Fatalf("WaitFor gave up after %v, before its timeout", waited)
+	}
+}
+
+func TestRemoveIfNewKeepsADirectoryThatAlreadyExisted(t *testing.T) {
+	existing := t.TempDir()
+	created := filepath.Join(t.TempDir(), "created")
+	t.Run("register", func(t *testing.T) {
+		RemoveIfNew(t, existing)
+		RemoveIfNew(t, created)
+		Must(t, os.Mkdir(created, 0o700))
+	})
+	if _, err := os.Stat(existing); err != nil {
+		t.Fatalf("a directory that existed before was removed: %v", err)
+	}
+	if _, err := os.Stat(created); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a directory the test created was left behind: %v", err)
+	}
+}
+
+type recordingTB struct {
+	testing.TB
+	failures []string
+	cleanups []func()
+}
+
+func (r *recordingTB) Helper() {}
+
+func (r *recordingTB) Fatalf(format string, args ...any) {
+	r.failures = append(r.failures, fmt.Sprintf(format, args...))
+	runtime.Goexit()
+}
+
+func (r *recordingTB) Errorf(format string, args ...any) {
+	r.failures = append(r.failures, fmt.Sprintf(format, args...))
+}
+
+func (r *recordingTB) Cleanup(cleanup func()) { r.cleanups = append(r.cleanups, cleanup) }
+
+func runRecording(t *testing.T, call func(tb *recordingTB)) *recordingTB {
+	t.Helper()
+	tb := &recordingTB{TB: t}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		call(tb)
+	}()
+	<-done
+	return tb
+}
+
+func TestRemoveIfNewFailsWhenItCannotCheckThePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows reports a path below a file as missing")
+	}
+	file := filepath.Join(t.TempDir(), "file")
+	Must(t, os.WriteFile(file, nil, 0o600))
+	tb := runRecording(t, func(tb *recordingTB) { RemoveIfNew(tb, filepath.Join(file, "child")) })
+	if len(tb.failures) != 1 || len(tb.cleanups) != 0 {
+		t.Fatalf("failures %q, cleanups %d, want one failure and no cleanup", tb.failures, len(tb.cleanups))
+	}
+}
+
+func TestRemoveIfNewReportsAFailedRemoval(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows ignores directory write permission")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root removes any directory regardless of mode")
+	}
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "control")
+	tb := runRecording(t, func(tb *recordingTB) { RemoveIfNew(tb, dir) })
+	Must(t, os.Mkdir(dir, 0o700))
+	Must(t, os.WriteFile(filepath.Join(dir, "socket"), nil, 0o600))
+	Must(t, os.Chmod(parent, 0o500))
+	t.Cleanup(func() { os.Chmod(parent, 0o700) })
+	for _, cleanup := range tb.cleanups {
+		cleanup()
+	}
+	if len(tb.failures) != 1 {
+		t.Fatalf("failures %q, want the failed removal reported", tb.failures)
 	}
 }

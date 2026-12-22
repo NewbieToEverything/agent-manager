@@ -2,23 +2,30 @@ package cli
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestReserveParsesPathsAndFlags(t *testing.T) {
 	fake := &fakeSessions{reserve: sessioncmd.ReserveResult{
 		Reserved: []sessioncmd.Reservation{{Pattern: "internal/cli", Mode: "exclusive"}},
 	}}
+	dir := t.TempDir()
+	t.Chdir(dir)
 	out := &bytes.Buffer{}
 	args := []string{"internal/cli", "internal/ui", "--mode", "shared", "--note", "wiring", "--ttl", "45m"}
 	if err := runReserve(out, fake, args, "cafe0001"); err != nil {
 		t.Fatalf("reserve: %v", err)
 	}
-	if len(fake.patterns) != 2 || fake.patterns[1] != "internal/ui" {
+	if len(fake.patterns) != 2 || fake.patterns[1] != filepath.Join(dir, "internal/ui") {
 		t.Fatalf("patterns = %v", fake.patterns)
 	}
 	if fake.mode != "shared" || fake.note != "wiring" || fake.ttl != 45*time.Minute {
@@ -77,5 +84,46 @@ func TestReservationsAndReleaseReadTheSameLeases(t *testing.T) {
 	}
 	if released.String() != "released 2 reservation(s)\n" {
 		t.Fatalf("release-files output = %q", released.String())
+	}
+}
+
+// The shell's directory, not the session's stored one, is where the agent
+// typed the path, and a rooted name such as a /live/ lease is left alone.
+func TestReserveAndReleaseResolvePathsAgainstTheShellDirectory(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	fake := &fakeSessions{}
+	if err := runReserve(&bytes.Buffer{}, fake, []string{"docs/../dir/file.md", "dir/*.md", "/live/vps/hermes"}, "cafe0001"); err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	want := []string{filepath.Join(dir, "dir/file.md"), filepath.Join(dir, "dir/*.md"), "/live/vps/hermes"}
+	if strings.Join(fake.patterns, "|") != strings.Join(want, "|") {
+		t.Fatalf("reserve patterns = %v, want %v", fake.patterns, want)
+	}
+	if err := runReleaseFiles(&bytes.Buffer{}, fake, []string{"dir/file.md"}, "cafe0001"); err != nil {
+		t.Fatalf("release-files: %v", err)
+	}
+	if len(fake.patterns) != 1 || fake.patterns[0] != want[0] {
+		t.Fatalf("release patterns = %v, want %v", fake.patterns, want[:1])
+	}
+}
+
+func TestReserveAndReleaseRefuseAPathWhenTheShellDirectoryIsGone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows refuses to remove the working directory")
+	}
+	dir := filepath.Join(t.TempDir(), "gone")
+	testenv.Must(t, os.Mkdir(dir, 0o755))
+	t.Chdir(dir)
+	testenv.Must(t, os.Remove(dir))
+	fake := &fakeSessions{}
+	if err := runReserve(&bytes.Buffer{}, fake, []string{"file.md"}, "cafe0001"); err == nil {
+		t.Error("reserve resolved a path against a directory that is gone")
+	}
+	if err := runReleaseFiles(&bytes.Buffer{}, fake, []string{"file.md"}, "cafe0001"); err == nil {
+		t.Error("release-files resolved a path against a directory that is gone")
+	}
+	if fake.callerID != "" {
+		t.Errorf("an unresolved path reached the layer: %v", fake.patterns)
 	}
 }

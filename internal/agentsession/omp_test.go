@@ -7,31 +7,23 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // writeOmpSession writes a session file the way omp 18 does: a fixed-width
 // title slot record, then the session header, then the conversation.
 func writeOmpSession(t *testing.T, dir, id, cwd string, created, modified time.Time) string {
 	t.Helper()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(dir, 0o755))
 	title, err := json.Marshal(map[string]any{"type": "title", "v": 1, "title": "", "updatedAt": created.Format(time.RFC3339Nano), "pad": strings.Repeat(" ", 120)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	header, err := json.Marshal(map[string]any{"type": "session", "version": 3, "id": id, "timestamp": created.UTC().Format("2006-01-02T15:04:05.000Z"), "cwd": cwd})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	path := ompSessionPath(dir, id, created)
 	body := string(title) + "\n" + string(header) + "\n" + `{"type":"message","message":{"role":"assistant"}}` + "\n"
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(path, modified, modified); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte(body), 0o600))
+	testenv.Must(t, os.Chtimes(path, modified, modified))
 	return path
 }
 
@@ -40,21 +32,15 @@ func writeOmpSession(t *testing.T, dir, id, cwd string, created, modified time.T
 func writeOmpBreadcrumb(t *testing.T, tty, cwd, sessionFile string, fresh bool, modified time.Time) {
 	t.Helper()
 	dir := filepath.Join(filepath.Dir(ompRoot(managerEnv)), "terminal-sessions")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(dir, 0o755))
 	body := cwd + "\n" + sessionFile + "\n"
 	if fresh {
 		body += "fresh\n"
 	}
 	body += "cwdstat 44 455492\n"
 	path := filepath.Join(dir, strings.ReplaceAll(strings.TrimPrefix(tty, "/dev/"), "/", "-"))
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(path, modified, modified); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte(body), 0o600))
+	testenv.Must(t, os.Chtimes(path, modified, modified))
 }
 
 // Two sessions share a directory and the later launch answers first: the
@@ -187,9 +173,7 @@ func TestOmpSnapshotAndRecapture(t *testing.T) {
 		t.Fatalf("Recapture without new activity = %q", id)
 	}
 	later := now.Add(time.Minute)
-	if err := os.Chtimes(path, later, later); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Chtimes(path, later, later))
 	if id, ok := Recapture("omp", cwd, snapshot, nil); !ok || id != firstID {
 		t.Fatalf("Recapture = %q, %v", id, ok)
 	}
@@ -206,18 +190,14 @@ func TestOmpMetaSkipsMalformedHeaders(t *testing.T) {
 		"empty-file": "",
 	} {
 		path := filepath.Join(dir, name+".jsonl")
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(path, []byte(body), 0o600))
 		id, cwd, _, err := ompMeta(path)
 		if err != nil || id != "" || cwd != "" {
 			t.Fatalf("%s: ompMeta = %q, %q, %v", name, id, cwd, err)
 		}
 	}
 	path := filepath.Join(dir, "header-first.jsonl")
-	if err := os.WriteFile(path, []byte(`{"type":"session","id":"abc","timestamp":"2026-09-27T09:44:11.661Z","cwd":"/p"}`+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte(`{"type":"session","id":"abc","timestamp":"2026-09-27T09:44:11.661Z","cwd":"/p"}`+"\n"), 0o600))
 	if id, cwd, _, err := ompMeta(path); err != nil || id != "abc" || cwd != "/p" {
 		t.Fatalf("header on line 1: ompMeta = %q, %q, %v", id, cwd, err)
 	}

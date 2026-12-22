@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestCompareSnapshotsAcceptsCallInitializerReordering(t *testing.T) {
@@ -41,12 +43,8 @@ func TestLoadWorktreeUsesSelectedPackageRoot(t *testing.T) {
 	previous := sourceRoot
 	t.Cleanup(func() { sourceRoot = previous })
 	sourceRoot = t.TempDir()
-	if err := os.WriteFile(filepath.Join(sourceRoot, "kept.go"), []byte("package selected\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(sourceRoot, "ignored.txt"), []byte("not Go"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(sourceRoot, "kept.go"), []byte("package selected\n"), 0600))
+	testenv.Must(t, os.WriteFile(filepath.Join(sourceRoot, "ignored.txt"), []byte("not Go"), 0600))
 	files := loadFiles("WORKTREE", nil)
 	if len(files) != 1 || filepath.Base(files[0].Path) != "kept.go" {
 		t.Fatalf("wrong package files: %+v", files)

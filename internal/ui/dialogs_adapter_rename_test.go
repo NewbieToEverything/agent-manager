@@ -17,6 +17,8 @@ import (
 	uiapply "github.com/YoanWai/agent-manager/internal/ui/dialogs/apply"
 	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // saveGroupEdit presses enter on the Edit Group card and hands its submit to
@@ -177,9 +179,7 @@ func TestRenameSessionRefusesSharedWorktree(t *testing.T) {
 	forked := spawned
 	forked.ID = "shared-fork"
 	forked.Name = "forked"
-	if err := m.services.store.CreateSession(forked); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateSession(forked))
 	m.applyCmd(t, m.refreshCmd())
 
 	m.selectSessionRow(t, "owner")
@@ -385,9 +385,7 @@ func TestRenameDirtyWorktreeThenDeleteKeepsDirectory(t *testing.T) {
 	if m.errBar.text != "" {
 		t.Fatalf("rename reported: %s", m.errBar.text)
 	}
-	if err := os.WriteFile(filepath.Join(spawned.Cwd, "wip.txt"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(spawned.Cwd, "wip.txt"), []byte("x"), 0o644))
 
 	deleteSession(t, m, "dirty after")
 	if _, err := os.Stat(spawned.Cwd); err != nil {
@@ -424,12 +422,8 @@ func TestRenameThenSharedSessionKeepsSpawnPath(t *testing.T) {
 	forked := stored
 	forked.ID = "shared-fork"
 	forked.Name = "child fork"
-	if err := m.services.tmux.Create(forked.ID, forked.Cwd, "cat", nil, m.previewPaneWidth(), m.previewPaneHeight()); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.services.store.CreateSession(forked); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.tmux.Create(forked.ID, forked.Cwd, "cat", nil, m.previewPaneWidth(), m.previewPaneHeight()))
+	testenv.Must(t, m.services.store.CreateSession(forked))
 	m.applyCmd(t, m.refreshCmd())
 
 	m.selectSessionRow(t, "shared source")
@@ -765,9 +759,7 @@ func TestGroupedSessionRenameEditorIsVisible(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	m.layout.width, m.layout.height = 100, 30
-	if err := m.services.store.CreateGroup("work/inner", ""); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work/inner", ""))
 	m.applyCmd(t, m.refreshCmd())
 	createSession(t, m, "before", t.TempDir(), "work/inner")
 	m.selectSessionRow(t, "before")
@@ -955,9 +947,7 @@ func TestRenameShellChildCheckRunsInWorker(t *testing.T) {
 		t.Fatalf("worker child precondition = %q", m.errBar.text)
 	}
 	stored, err := m.services.store.Get(openRename(m).SessionID())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if stored.Name != "coder" || m.isShell(stored.Tool) {
 		t.Fatalf("failed precondition mutated the session: %+v", stored)
 	}
@@ -966,9 +956,7 @@ func TestRenameShellChildCheckRunsInWorker(t *testing.T) {
 func TestRenameGroupDirectoryCheckRunsBeforeMutation(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if err := m.services.store.CreateGroup("old", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("old", t.TempDir()))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "old")
 	m.openRename()
@@ -1024,9 +1012,7 @@ func TestRenameChainedWhileQueuedActsOnThePreviousResult(t *testing.T) {
 	}
 
 	stored, err := m.services.store.Get(spawned.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if stored.Name != "gamma" || stored.WorktreeBranch != "am/gamma" {
 		t.Fatalf("stored name/branch = %q/%q, want gamma/am/gamma", stored.Name, stored.WorktreeBranch)
 	}
@@ -1048,9 +1034,7 @@ func TestRenameFollowsARelaunchButRefusesAReplacedRow(t *testing.T) {
 	openRename(m).SetName("after")
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	id := openRename(m).SessionID()
-	if err := m.services.store.SetAgentLaunchedAt(id, time.Now().Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentLaunchedAt(id, time.Now().Add(time.Hour)))
 	m.applyCmd(t, cmd)
 	if stored, err := m.services.store.Get(id); err != nil || stored.Name != "after" {
 		t.Fatalf("relaunched session not renamed: %q, %v", stored.Name, err)
@@ -1059,9 +1043,7 @@ func TestRenameFollowsARelaunchButRefusesAReplacedRow(t *testing.T) {
 	m.openRename()
 	openRename(m).SetName("replaced")
 	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if err := m.services.store.SetTmuxSocket(id, "elsewhere"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetTmuxSocket(id, "elsewhere"))
 	m.applyCmd(t, cmd)
 	if !strings.Contains(m.errBar.text, "was replaced") {
 		t.Fatalf("replaced target error = %q", m.errBar.text)
@@ -1256,9 +1238,7 @@ func TestMoveSessionDefersPlacement(t *testing.T) {
 		t.Fatal("move dispatch returned no command")
 	}
 	got, err := m.services.store.Get(moved)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.Group != "" {
 		t.Fatalf("session placed on the update path: %+v", got)
 	}
@@ -1280,9 +1260,7 @@ func TestMoveWorkerRejectsChangedSourcePrecondition(t *testing.T) {
 	m := buildModel(t)
 	dir := t.TempDir()
 	for _, group := range []string{"target", "concurrent"} {
-		if err := m.services.store.CreateGroup(group, dir); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.CreateGroup(group, dir))
 	}
 	m.applyCmd(t, m.refreshCmd())
 	createSession(t, m, "wanderer", dir, "")
@@ -1291,14 +1269,10 @@ func TestMoveWorkerRejectsChangedSourcePrecondition(t *testing.T) {
 	moved := movingSession(m)
 	pickGroup(t, m, "target")
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if err := m.services.store.PlaceSession(moved, "concurrent", ""); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.PlaceSession(moved, "concurrent", ""))
 	m.applyCmd(t, cmd)
 	stored, err := m.services.store.Get(moved)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if stored.Group != "concurrent" {
 		t.Fatalf("stale move overwrote concurrent placement: %+v", stored)
 	}
@@ -1380,9 +1354,7 @@ func TestMoveCompletionDoesNotReplaceNewerDialog(t *testing.T) {
 	}
 	m.drainEffects(t)
 	got, err := m.services.store.Get(moved)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.Group != "other" {
 		t.Fatalf("second move not committed: %+v", got)
 	}
@@ -1763,9 +1735,7 @@ func TestMoveAgentPickerHasNoSessionTargets(t *testing.T) {
 func TestMoveCompletionDoesNotCloseReopenedSameTargetDialog(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if err := m.services.store.CreateGroup("target", ""); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("target", ""))
 	m.applyCmd(t, m.refreshCmd())
 	createSession(t, m, "wanderer", t.TempDir(), "")
 	m.selectSessionRow(t, "wanderer")

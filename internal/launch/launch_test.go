@@ -219,19 +219,15 @@ func TestReviveCommandKeepsACapturedIDOutOfTheShell(t *testing.T) {
 	t.Cleanup(func() { _ = driver.Kill(sessID) })
 
 	echoed := "resume " + id
-	deadline := time.Now().Add(10 * time.Second)
 	var pane string
-	for time.Now().Before(deadline) {
+	testenv.WaitFor(10*time.Second, func() bool {
 		if _, err := os.Stat(marker); err == nil {
 			pane, _ = driver.CapturePane(sessID)
 			t.Fatalf("the id ran as a shell command: %s was created; pane:\n%s", marker, strings.TrimSpace(pane))
 		}
 		pane, _ = driver.CapturePane(sessID)
-		if strings.Contains(pane, echoed) {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+		return strings.Contains(pane, echoed)
+	})
 	// Echoing the whole id as one argument is what proves the command ran
 	// and the shell read the id as text, rather than nothing having run.
 	if !strings.Contains(pane, echoed) {
@@ -296,9 +292,7 @@ func skipUntracked(t *testing.T) {
 func TestEnvironmentRefusesACLIOlderThanItsMinimum(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	cli := filepath.Join(t.TempDir(), "old-cli")
-	if err := os.WriteFile(cli, []byte("#!/bin/sh\necho 'old-cli 0.1.0'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(cli, []byte("#!/bin/sh\necho 'old-cli 0.1.0'\n"), 0o755))
 	manager := hooks.NewManager(t.TempDir())
 	tool := config.Tool{Command: cli, MinimumVersion: "9.0.0", MCP: mcpreg.StyleNone}
 
@@ -459,7 +453,7 @@ func TestEnvironmentReportsClaudeConversationsThroughItsSettings(t *testing.T) {
 			t.Fatalf("read settings: %v", err)
 		}
 		want := tc.want && tracksConversations
-		if got := strings.Contains(string(raw), " track-conversation --tool claude --key session_id"); got != want {
+		if got := strings.Contains(string(raw), " track-conversation --tool claude --key session_id --source source"); got != want {
 			t.Fatalf("session_report %q: settings report the conversation = %v, want %v:\n%s", tc.report, got, want, raw)
 		}
 		if !strings.Contains(string(raw), `"`+hooks.EnvLaunch+`": "5000000000"`) {
@@ -527,9 +521,7 @@ func TestAssembleCarriesTheDirectiveOverAPastedImagePath(t *testing.T) {
 
 func TestMuseLaunchAndRevive(t *testing.T) {
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	tool := cfg.Tools["muse"]
 	plan := Assemble("muse", tool, "fix the bug", false, true)
 	// Muse carries the MCP tools, whose descriptions stand in for the note.
@@ -549,9 +541,7 @@ func TestMuseLaunchAndRevive(t *testing.T) {
 
 func TestAntigravityLaunchAndRevive(t *testing.T) {
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	tool := cfg.Tools["antigravity"]
 	plan := Assemble("antigravity", tool, "fix the bug", false, true)
 	// agy carries the MCP tools, whose descriptions stand in for the note.
@@ -579,9 +569,7 @@ func TestEnvironmentStartsWithoutMCPWhenRegistrationTimesOut(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("GROK_HOME", "")
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "grok"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, "grok"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	saved := mcpreg.RegistrationTimeout
 	mcpreg.RegistrationTimeout = 300 * time.Millisecond
@@ -638,17 +626,11 @@ func TestStableExecutableIgnoresAnUnrelatedArgv(t *testing.T) {
 func executableBehindLink(t *testing.T) (exe, link string) {
 	t.Helper()
 	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	dir := t.TempDir()
 	exe = filepath.Join(dir, "0.1.0", "agent-manager"+filepath.Ext(self))
-	if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(exe, []byte("binary"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(exe), 0o755))
+	testenv.Must(t, os.WriteFile(exe, []byte("binary"), 0o755))
 	link = filepath.Join(dir, "agent-manager"+filepath.Ext(self))
 	if err := os.Symlink(exe, link); err != nil {
 		t.Skipf("no symlinks here: %v", err)
@@ -658,9 +640,7 @@ func executableBehindLink(t *testing.T) (exe, link string) {
 
 func TestAssembleResumesEveryAgentCLIByID(t *testing.T) {
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, name := range cfg.AgentToolNames() {
 		tool := cfg.Tools[name]
 		want := strings.ReplaceAll(tool.ResumeByIDCommand, "{id}", "'conv-1'")

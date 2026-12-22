@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -93,14 +94,17 @@ func (m Model) cursorCell() (row, col int, ok bool) {
 }
 
 func (m Model) renderPaneRow(row int, raw string, width int, cursorStyle, selectionStyle lipgloss.Style) string {
-	clean := safePaneLine(raw)
-	line := ansi.Strip(clean)
-	if start, end, ok := m.selectionSpan(row, ansi.StringWidth(line)); ok {
-		startByte, endByte := graphemeRangeAtColumns(line, start, end)
-		selected := line[startByte:endByte]
-		before := ansi.Truncate(clean, ansi.StringWidth(line[:startByte]), "")
-		after := ansi.TruncateLeft(clean, ansi.StringWidth(line[:endByte]), "")
-		return fitPaneLine(before+selectionStyle.Render(selected)+after, width)
+	// Only a selection needs the row measured before it is fitted.
+	if m.selection.active {
+		clean := safePaneLine(raw)
+		line := plainPaneLine(clean)
+		if start, end, ok := m.selectionSpan(row, ansi.StringWidth(line)); ok {
+			startByte, endByte := graphemeRangeAtColumns(line, start, end)
+			selected := line[startByte:endByte]
+			before := ansi.Truncate(clean, ansi.StringWidth(line[:startByte]), "")
+			after := ansi.TruncateLeft(clean, ansi.StringWidth(line[:endByte]), "")
+			return fitPaneLine(before+selectionStyle.Render(selected)+after, width)
+		}
 	}
 	return m.withCursor(row, raw, width, cursorStyle)
 }
@@ -166,7 +170,36 @@ func splitCursorLine(line string, startByte, endByte int) (string, string) {
 	return head.String(), tail.String()
 }
 
+// A pane's rows mostly repeat from one frame to the next, and each one is
+// cleaned, stripped and fitted several times on its way into a frame, so the
+// results are kept by the row they came from.
+var (
+	safePaneLines   = presentation.LineMemo[string]{Own: strings.Clone}
+	plainPaneLines  = presentation.LineMemo[string]{Own: strings.Clone}
+	fittedPaneLines = presentation.LineMemo[fittedPaneLine]{Own: fittedPaneLine.owned}
+)
+
+type fittedPaneLine struct {
+	line  string
+	width int
+}
+
+func (key fittedPaneLine) owned() fittedPaneLine {
+	key.line = strings.Clone(key.line)
+	return key
+}
+
 func fitPaneLine(line string, width int) string {
+	key := fittedPaneLine{line: line, width: width}
+	if fitted, kept := fittedPaneLines.Get(key); kept {
+		return fitted
+	}
+	fitted := fitPaneLineFresh(line, width)
+	fittedPaneLines.Put(key, fitted)
+	return fitted
+}
+
+func fitPaneLineFresh(line string, width int) string {
 	line = safePaneLine(line)
 	line = strings.Map(func(r rune) rune {
 		if r < 0x20 && r != 0x1b && r != '\t' {
@@ -189,8 +222,27 @@ func fitPaneLine(line string, width int) string {
 }
 
 func safePaneLine(line string) string {
+	if safe, kept := safePaneLines.Get(line); kept {
+		return safe
+	}
+	safe := safePaneLineFresh(line)
+	safePaneLines.Put(line, safe)
+	return safe
+}
+
+func safePaneLineFresh(line string) string {
 	line = strings.ReplaceAll(line, capturedCursorMarker, "")
 	return dangerousPaneSequences.ReplaceAllString(line, "")
+}
+
+// plainPaneLine is a cleaned row without its escapes.
+func plainPaneLine(safe string) string {
+	if plain, kept := plainPaneLines.Get(safe); kept {
+		return plain
+	}
+	plain := ansi.Strip(safe)
+	plainPaneLines.Put(safe, plain)
+	return plain
 }
 
 func paneExact(pane string, rows, width, caretRow int) ([]string, int) {

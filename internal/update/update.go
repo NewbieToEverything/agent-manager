@@ -6,9 +6,6 @@ package update
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -26,13 +23,14 @@ import (
 const (
 	cacheFile       = "release-catalog.json"
 	legacyCacheFile = "update-check.json"
-	// catalogParser names the shape this build parses a release into. Raise it when that shape changes.
-	catalogParser        = 2
+	// catalogParser pins catalog parsing, including which releases it retains.
+	catalogParser        = 5
 	checkInterval        = 10 * time.Minute
 	requestBudget        = 4 * time.Second
 	refreshBudget        = 2 * time.Minute
 	maxPayload           = 16 << 20
 	maxReleases          = 100
+	maxReleasePages      = 10
 	maxChangesPerRelease = 100
 	maxLineLength        = 160
 	maxHighlights        = 8
@@ -137,30 +135,33 @@ type Change struct {
 	Author string `json:"author,omitempty"`
 }
 
-// Release is one stable GitHub release with a compact, terminal-safe summary.
+// Release is one GitHub release with a compact, terminal-safe summary.
 // Changes holds every generated line up to a bound that TotalChanges may exceed.
 // Summary and highlight text keep their accent backticks. A highlight's Label is stored without them.
 type Release struct {
-	Version      string      `json:"version"`
-	URL          string      `json:"url"`
-	PublishedAt  time.Time   `json:"published_at,omitempty"`
-	Headline     string      `json:"headline,omitempty"`
-	Summary      string      `json:"summary,omitempty"`
-	Highlights   []Highlight `json:"highlights,omitempty"`
-	Thanks       []Thanks    `json:"thanks,omitempty"`
-	Changes      []Change    `json:"changes,omitempty"`
-	TotalChanges int         `json:"total_changes"`
+	ID               int64       `json:"id,omitempty"`
+	Version          string      `json:"version"`
+	URL              string      `json:"url"`
+	PublishedAt      time.Time   `json:"published_at,omitempty"`
+	Headline         string      `json:"headline,omitempty"`
+	Summary          string      `json:"summary,omitempty"`
+	Highlights       []Highlight `json:"highlights,omitempty"`
+	Thanks           []Thanks    `json:"thanks,omitempty"`
+	Changes          []Change    `json:"changes,omitempty"`
+	TotalChanges     int         `json:"total_changes"`
+	ChangesTruncated bool        `json:"changes_truncated,omitempty"`
 }
 
-// Result is the locally known release catalog plus an optional release newer
-// than the running build. Releases are ordered newest first.
+// Result is the locally known release catalog plus an optional selected release.
+// An explicit channel can select a build of unknown chronology. Releases are newest first.
 type Result struct {
-	Latest   string
-	URL      string
-	Releases []Release
+	Chronology Chronology
+	Latest     string
+	URL        string
+	Releases   []Release
 }
 
-// ReleaseRange is the stable release history inside an exclusive/inclusive
+// ReleaseRange is the release history inside an exclusive/inclusive
 // version range. Releases are ordered oldest first for reading. Complete is
 // false when GitHub's bounded catalog did not reach one of the range edges.
 type ReleaseRange struct {
@@ -170,9 +171,12 @@ type ReleaseRange struct {
 
 type cache struct {
 	CheckedAt time.Time `json:"checked_at"`
-	Parser    int       `json:"parser"`
-	ETag      string    `json:"etag,omitempty"`
-	Releases  []Release `json:"releases,omitempty"`
+	// CheckedFor is the running version whose check wrote the catalog, so a
+	// build the release list no longer holds still waits out the interval.
+	CheckedFor string        `json:"checked_for,omitempty"`
+	Parser     int           `json:"parser"`
+	Pages      []releasePage `json:"pages,omitempty"`
+	Releases   []Release     `json:"releases,omitempty"`
 }
 
 // legacyCache is update-check.json from releases before v0.40.0, whose change rows carry no kind and seed as other.
@@ -188,38 +192,41 @@ type legacyCache struct {
 }
 
 type githubRelease struct {
+	ID          int64     `json:"id"`
 	TagName     string    `json:"tag_name"`
 	HTMLURL     string    `json:"html_url"`
 	Body        string    `json:"body"`
 	PublishedAt time.Time `json:"published_at"`
 	Draft       bool      `json:"draft"`
 	Prerelease  bool      `json:"prerelease"`
+	Author      struct {
+		Login string `json:"login"`
+	} `json:"author"`
 }
 
 // Check returns a cache-backed release catalog. Every build checks at most once
 // per ten minutes, using an ETag after the first response so unchanged checks
 // transfer no release body.
 func Check(ctx context.Context, configDir, current string) (Result, error) {
-	return check(ctx, configDir, current, false)
+	return check(ctx, configDir, current, false, "")
 }
 
 // Refresh bypasses the cache age and asks GitHub for the current catalog.
 func Refresh(ctx context.Context, configDir, current string) (Result, error) {
-	return check(ctx, configDir, current, true)
+	return check(ctx, configDir, current, true, "")
 }
 
 // Cached returns a catalog already on disk without making a network request.
 // It is used during startup so post-update summaries can paint immediately.
 func Cached(configDir, current string) Result {
-	currentParts, ok := parseVersion(current)
-	if !ok || !IsRelease(current) {
+	if !IsRelease(current) {
 		return Result{}
 	}
 	cached, _ := loadCatalog(configDir)
 	if len(cached.Releases) == 0 {
 		return Result{}
 	}
-	return resultFor(currentParts, cached.Releases)
+	return resultFor(current, cached.Releases)
 }
 
 // loadCatalog reports parsedHere false for a catalog it must neither trust as fresh nor revalidate by ETag.
@@ -257,9 +264,8 @@ func legacyCatalog(path string) cache {
 	return seeded
 }
 
-func check(ctx context.Context, configDir, current string, force bool) (Result, error) {
-	currentParts, ok := parseVersion(current)
-	if !ok || !IsRelease(current) {
+func check(ctx context.Context, configDir, current string, force bool, channel string) (Result, error) {
+	if !IsRelease(current) {
 		return Result{}, nil
 	}
 
@@ -271,13 +277,18 @@ func check(ctx context.Context, configDir, current string, force bool) (Result, 
 	// release that is now installed, so however recently that was, it cannot
 	// name what the update brought. Updating within the interval lands in
 	// exactly that state, which is when the notes are read.
-	if !force && parsedHere && haveCatalog && cacheFresh(cached.CheckedAt, time.Now()) && !Newer(current, newest) {
-		return resultFor(currentParts, cached.Releases), nil
+	coversCurrent := !Newer(current, newest)
+	if IsNightly(current) {
+		coversCurrent = catalogHas(cached.Releases, current)
+	}
+	answersCurrent := coversCurrent || cached.CheckedFor == current
+	if !force && parsedHere && haveCatalog && cacheFresh(cached.CheckedAt, time.Now()) && answersCurrent {
+		return resultForChannel(current, cached.Releases, channel), nil
 	}
 
-	etag := ""
-	if parsedHere && haveCatalog {
-		etag = cached.ETag
+	var pages []releasePage
+	if parsedHere {
+		pages = cached.Pages
 	}
 	// A background Check gives up quickly and silently; a Refresh answers
 	// a user who is waiting on it, so it waits like the download does.
@@ -285,25 +296,21 @@ func check(ctx context.Context, configDir, current string, force bool) (Result, 
 	if force {
 		budget = refreshBudget
 	}
-	releases, nextETag, notModified, err := fetchReleases(ctx, etag, budget)
+	releases, nextPages, err := fetchReleases(ctx, pages, budget)
 	if err != nil {
 		if haveCatalog {
-			return resultFor(currentParts, cached.Releases), err
+			return resultForChannel(current, cached.Releases, channel), err
 		}
 		return Result{}, err
 	}
-	if notModified {
-		cached.CheckedAt = time.Now()
-		_ = atomicfile.WriteJSON(cachePath, cached, 0o644)
-		return resultFor(currentParts, cached.Releases), nil
-	}
 	_ = atomicfile.WriteJSON(cachePath, cache{
-		CheckedAt: time.Now(),
-		Parser:    catalogParser,
-		ETag:      nextETag,
-		Releases:  releases,
+		CheckedAt:  time.Now(),
+		CheckedFor: current,
+		Parser:     catalogParser,
+		Pages:      nextPages,
+		Releases:   releases,
 	}, 0o644)
-	return resultFor(currentParts, releases), nil
+	return resultForChannel(current, releases, channel), nil
 }
 
 func cacheFresh(checkedAt, now time.Time) bool {
@@ -311,13 +318,32 @@ func cacheFresh(checkedAt, now time.Time) bool {
 	return age >= 0 && age < checkInterval
 }
 
-func resultFor(current [3]int, releases []Release) Result {
+func resultFor(current string, releases []Release) Result {
+	return resultForChannel(current, releases, "")
+}
+
+func resultForChannel(current string, releases []Release, channel string) Result {
+	if channel == "nightly" || channel == "" && IsNightly(current) {
+		selection := newerNightly
+		if channel == "nightly" {
+			selection = explicitNightly
+		}
+		return nightlyResult(current, releases, selection)
+	}
+	stable := make([]Release, 0, len(releases))
+	for _, release := range releases {
+		if !IsNightly(release.Version) {
+			stable = append(stable, release)
+		}
+	}
+	releases = stable
+	currentParts, _ := parseVersion(current)
 	result := Result{Releases: releases}
 	if len(releases) == 0 {
 		return result
 	}
 	latestParts, ok := parseVersion(releases[0].Version)
-	if ok && greater(latestParts, current) {
+	if ok && (greater(latestParts, currentParts) || IsNightly(current)) {
 		result.Latest = releases[0].Version
 		result.URL = releases[0].URL
 	}
@@ -329,70 +355,6 @@ func latestRelease(releases []Release) (string, string) {
 		return "", ""
 	}
 	return releases[0].Version, releases[0].URL
-}
-
-func fetchReleases(ctx context.Context, etag string, budget time.Duration) ([]Release, string, bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, budget)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releasesURL, nil)
-	if err != nil {
-		return nil, "", false, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	if etag != "" {
-		req.Header.Set("If-None-Match", etag)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, "", false, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotModified && etag != "" {
-		return nil, etag, true, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, "", false, fmt.Errorf("update: github returned %s", resp.Status)
-	}
-
-	var raw []githubRelease
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxPayload)).Decode(&raw); err != nil {
-		return nil, "", false, err
-	}
-
-	releases := make([]Release, 0, min(len(raw), maxReleases))
-	seen := make(map[string]bool, len(raw))
-	for _, item := range raw {
-		if len(releases) == maxReleases {
-			break
-		}
-		if item.Draft || item.Prerelease || seen[item.TagName] {
-			continue
-		}
-		if _, ok := parseVersion(item.TagName); !ok || !safeReleaseURL(item.HTMLURL) {
-			continue
-		}
-		changes, total := extractChanges(item.Body)
-		headline, summary := extractLead(item.Body, item.TagName)
-		releases = append(releases, Release{
-			Version:      item.TagName,
-			URL:          item.HTMLURL,
-			PublishedAt:  item.PublishedAt,
-			Headline:     headline,
-			Summary:      summary,
-			Highlights:   extractHighlights(item.Body, item.TagName),
-			Thanks:       extractThanks(item.Body),
-			Changes:      changes,
-			TotalChanges: total,
-		})
-		seen[item.TagName] = true
-	}
-	sort.Slice(releases, func(i, j int) bool {
-		a, _ := parseVersion(releases[i].Version)
-		b, _ := parseVersion(releases[j].Version)
-		return greater(a, b)
-	})
-	return releases, resp.Header.Get("ETag"), false, nil
 }
 
 func safeReleaseURL(raw string) bool {
@@ -678,6 +640,50 @@ func Between(releases []Release, after, through string) ReleaseRange {
 	return result
 }
 
+// Only is the range holding just version, the notes a move onto another
+// channel lands on. A stable version matches its tag with or without the v.
+func Only(releases []Release, version string) ReleaseRange {
+	want, stable := parseVersion(version)
+	stable = stable && IsRelease(version) && !IsNightly(version)
+	for _, release := range releases {
+		parts, ok := parseVersion(release.Version)
+		if release.Version == version || stable && ok && parts == want {
+			return ReleaseRange{Releases: []Release{release}, Complete: true}
+		}
+	}
+	return ReleaseRange{}
+}
+
+// NightlyBetween selects nightlies by publication time, oldest first.
+func NightlyBetween(releases []Release, after, through string) ReleaseRange {
+	if !IsRelease(after) || !IsNightly(through) {
+		return ReleaseRange{}
+	}
+	var lower, upper Release
+	for _, release := range releases {
+		if release.Version == after && IsNightly(after) {
+			lower = release
+		}
+		if release.Version == through {
+			upper = release
+		}
+	}
+	if upper.Version == "" || lower.Version != "" && compareNightlies(lower, upper) > 0 {
+		return ReleaseRange{}
+	}
+	result := ReleaseRange{Complete: lower.Version != ""}
+	for _, release := range releases {
+		if IsNightly(release.Version) && compareNightlies(release, upper) <= 0 &&
+			(lower.Version == "" || compareNightlies(release, lower) > 0) {
+			result.Releases = append(result.Releases, release)
+		}
+	}
+	sort.SliceStable(result.Releases, func(i, j int) bool {
+		return compareNightlies(result.Releases[i], result.Releases[j]) < 0
+	})
+	return result
+}
+
 // Newer reports whether version is a stable semantic version newer than base.
 func Newer(version, base string) bool {
 	versionParts, versionOK := parseVersion(version)
@@ -708,12 +714,10 @@ func parseVersion(v string) ([3]int, bool) {
 	return parts, true
 }
 
-// IsRelease reports whether v names a published release, such as "0.47.1".
-// A dev build and a git describe stamp such as "v0.47.1-10-g1656b508-dirty"
-// do not, so they never take an update or a what's-new greeting.
+// IsRelease reports whether v names a stable release or a nightly build.
 func IsRelease(v string) bool {
 	_, ok := parseVersion(v)
-	return ok && !strings.ContainsAny(v, "-+")
+	return IsNightly(v) || ok && !strings.ContainsAny(v, "-+")
 }
 
 // VersionWithin reports whether version falls inside the inclusive

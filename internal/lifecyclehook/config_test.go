@@ -7,13 +7,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestLoadMissingFile(t *testing.T) {
 	file, err := Load(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if file.Found {
 		t.Fatal("a missing hooks.toml is not an error")
 	}
@@ -21,9 +21,7 @@ func TestLoadMissingFile(t *testing.T) {
 
 func TestLoadRejectsAnEmptyFile(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, HooksFile), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, HooksFile), nil, 0o600))
 	_, err := Load(dir)
 	if err == nil || !strings.Contains(err.Error(), "schema_version") {
 		t.Fatalf("empty file error = %v", err)
@@ -51,9 +49,7 @@ command = ["echo", "one"]
 command = ["echo", "two"]
 timeout = "2s"
 `)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if file.SchemaVersion != 1 || len(file.Hooks) != 3 {
 		t.Fatalf("hooks = %+v", file.Hooks)
 	}
@@ -104,9 +100,7 @@ command = ["echo", "hi"]
 events = ["waiting", "errored", "finished"]
 timeout = "15s"
 `)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	hook := file.Hooks[0]
 	if hook.Timeout != 15*time.Second || len(hook.Events) != 3 {
 		t.Fatalf("hook = %+v", hook)
@@ -127,9 +121,7 @@ command = ["echo", "kill"]
 command = ["echo", "second-all"]
 timeout = "10s"
 `)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	var got []string
 	for _, hook := range file.Hooks {
 		got = append(got, hook.Event+" "+hook.Command[1])
@@ -146,8 +138,6 @@ timeout = "10s"
 func loadText(t *testing.T, text string) (File, error) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, HooksFile), []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, HooksFile), []byte(text), 0o600))
 	return Load(dir)
 }

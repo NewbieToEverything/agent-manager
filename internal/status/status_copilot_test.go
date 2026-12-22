@@ -5,15 +5,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // copilotFrame reads a capture the way the poller does, through Plain.
 func copilotFrame(t *testing.T, engine *Engine, name string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("testdata", "copilot", "1.0.114", name+".txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return engine.Plain("copilot", strings.ReplaceAll(string(data), "\r\n", "\n"))
 }
 

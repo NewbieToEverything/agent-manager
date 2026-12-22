@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/testenv"
 	uifocus "github.com/YoanWai/agent-manager/internal/ui/focus"
 	focusruntime "github.com/YoanWai/agent-manager/internal/ui/focus/runtime"
 	focuswatch "github.com/YoanWai/agent-manager/internal/ui/focus/watch"
@@ -161,12 +162,8 @@ func TestPushedPreviewWinsOverStalePoll(t *testing.T) {
 	m.focus.runtime.Watch = newFocusWatch(m.services.tmux, func(tea.Msg) {})
 	m.focus.runtime.Watch.SetFocus(sess.ID)
 	t.Cleanup(m.focus.runtime.Watch.Close)
-	deadline := time.Now().Add(5 * time.Second)
-	for !m.focus.runtime.Watch.Serving(sess.ID) {
-		if time.Now().After(deadline) {
-			t.Skip("control client never came up on this host")
-		}
-		time.Sleep(20 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool { return m.focus.runtime.Watch.Serving(sess.ID) }) {
+		t.Skip("control client never came up on this host")
 	}
 
 	fresh := "typed-just-now"

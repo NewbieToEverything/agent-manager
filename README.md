@@ -50,17 +50,51 @@ Instead of hunting through terminal tabs to see which agent is done and which is
 
 Press `f` on a session to continue its conversation in a separate named fork.
 
-The mouse works across the whole manager. The wheel moves the cursor, a click on a session focuses it, and a click on its row or the mouse back button brings you back. Drag a row by its handle (`⠿` in Advanced, `=` in Compatible) to reorder it or move it into another group, and the `[…]` at the end of every row opens its actions. The divider between the list and the preview drags, and while any message is left, a click on `messages` in the key legend opens it. In a focused pane a drag selects and copies text, and a click on a link opens it in your browser. Settings has a mouse toggle for terminals where you want native selection back. Settings → **symbols** switches between **Advanced** geometric marks (the default) and **Compatible** ASCII marks, with a live preview.
+The mouse works across the whole manager. The wheel moves the cursor, a click on a session focuses it, and a click on its row or the mouse back button brings you back. Drag a row by its handle (`⠿` in Advanced, `=` in Compatible) to reorder it or move it into another group, and the `[…]` at the end of every row opens its actions. The divider between the list and the preview drags, and while any message is left, a click on `messages` in the key legend opens it. In a focused pane a drag selects and copies text, and a click on a link opens it in your browser. Settings has a mouse toggle for terminals where you want native selection back. Settings → **symbols** switches between **Advanced** geometric marks (the default), **Nerd Font** icons and **Compatible** ASCII marks, with a live preview.
 
 ![Mouse demo with the geometric marks used by Advanced mode: the wheel moves the cursor, clicks focus and leave sessions, the ⠿ handle drags rows, and […] opens row actions](docs/demo-mouse.gif)
 
-The tools you use alongside agents live in the same list: `T` opens a shell under the selected agent, or in the selected group, for builds, Git, and one-off commands. An agent can spawn another, send it a message, and wait until it is done: every MCP-capable session carries those tools on launch.
+The tools you use alongside agents live in the same list: `T` opens a shell under the selected agent, or in the selected group, for builds, Git, and one-off commands.
 
 Save named instructions in Settings and reuse them from the New Session form, the quick prompt, a focused session, `spawn --saved`, `send --saved`, or `create_session`. See [Saved prompts](docs/usage.md#saved-prompts).
 
 Not here yet: cost tracking.
 
 **Jump to:** [Install](#install) · [Usage](#usage) · [Keys](docs/usage.md#keys) · [Diff review](docs/usage.md#diff-review) · [Configuration](docs/configuration.md) · [Docs site](https://agent-manager.dev/docs/)
+
+## Agents working together
+
+Agents can hand off work to each other, across CLIs. Ask in plain words, such as "start a Codex agent in its own worktree to fix the login bug, wait for it, then review its diff". Every MCP-capable CLI gets the tools for it on launch, and the same commands work in a terminal you open with `T`, from inside your project's Git repository:
+
+```bash
+agent-manager spawn --tool codex --name api-login-fix --worktree --prompt "Fix the token expiry check in the login API"
+agent-manager send <session-id> "Add a test for the expired token too"
+agent-manager wait <session-id> --timeout 5m
+```
+
+- **Hand off work.** `spawn` starts another agent on its own task. `send` queues a message and types it in once that agent is at rest, so it never lands on an approval prompt.
+- **Wait for the result.** `wait` returns when the other agent stops working or needs an answer, or when its timeout runs out.
+- **Share a task list.** Agents create, claim and finish tasks with `agent-manager task`. A task can depend on others, and only one agent can claim it.
+- **Share a checkout.** `agent-manager reserve` lists the files an agent is about to edit and reports conflicts with other agents' reservations. It is advisory and blocks nothing. See [File reservations](docs/usage.md#file-reservations).
+
+Agents coordinate only when you ask. The **coordination** row in Settings lets them do it on their own. See [Spawning and steering other agents](docs/usage.md#spawning-and-steering-other-agents).
+
+## Multiple accounts and subscriptions
+
+Every session runs on the login its CLI already has, so your Claude, ChatGPT and other subscriptions work side by side. To run two accounts of the same CLI, such as work and personal, give the second one its own config folder in an environment profile:
+
+```bash
+mkdir -p ~/.claude-work ~/.codex-work
+agent-manager env set claude-work CLAUDE_CONFIG_DIR="$HOME/.claude-work"
+agent-manager env set codex-work CODEX_HOME="$HOME/.codex-work"
+agent-manager spawn --tool claude --env claude-work
+```
+
+Sign in once in that session, and every session on the profile uses that account. Pick a profile on the `n` form, or set it as a group's default so new sessions in the group start on it. See [Environment profiles](docs/usage.md#environment-profiles).
+
+Use accounts that are yours, and check each vendor's terms first, since some allow one account per person.
+
+Coming soon: adding and switching accounts from the UI ([#1324](https://github.com/wainmann/agent-manager/issues/1324)).
 
 ## Supported tools
 
@@ -176,6 +210,19 @@ Bug reports, feature ideas, and pull requests are welcome. See [CONTRIBUTING.md]
 <p align="center">
   <a href="https://github.com/sponsors/YoanWai"><img src="https://img.shields.io/badge/Sponsor_this_project-bf4b78?style=for-the-badge&logo=githubsponsors&logoColor=white&labelColor=1f2328" alt="Sponsor this project" height="28"></a>
 </p>
+
+<p align="center">
+  <a href="https://www.jetbrains.com/community/opensource/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JetBrains/logos/master/web/jetbrains/jetbrains-white.svg"><img src="https://resources.jetbrains.com/storage/products/company/brand/logos/jetbrains.svg" alt="JetBrains logo" height="28"></picture></a>
+  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+  <a href="https://sentry.io"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/sponsors/sentry-dark.svg"><img src="docs/brand/sponsors/sentry-light.svg" alt="Sentry logo" height="28"></picture></a>
+  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+  <a href="https://signpath.io"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/sponsors/signpath-dark.svg"><img src="docs/brand/sponsors/signpath-light.svg" alt="SignPath logo" height="28"></picture></a>
+</p>
+
+## Code signing policy
+
+See the [Code signing policy](docs/code-signing.md) for signing scope, team roles, and privacy.
+Crash reports are off by default. [Opt in through Settings or the shell](docs/configuration.md#crash-reports).
 
 ## License
 

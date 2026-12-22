@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestFocusRequestRoundTrip(t *testing.T) {
@@ -15,9 +17,7 @@ func TestFocusRequestRoundTrip(t *testing.T) {
 	if _, ok := TakeFocus(dir); ok {
 		t.Fatal("nothing should be pending in an empty directory")
 	}
-	if err := RequestFocus(dir, os.Getpid(), "sess-3"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, RequestFocus(dir, os.Getpid(), "sess-3"))
 	id, ok := TakeFocus(dir)
 	if !ok || id != "sess-3" {
 		t.Fatalf("TakeFocus = %q, %v; want sess-3", id, ok)
@@ -32,9 +32,7 @@ func TestFocusRequestRoundTrip(t *testing.T) {
 // which is the intent: the newest click is the one the user meant.
 func TestTakeFocusClaimsEachRequestOnce(t *testing.T) {
 	dir := t.TempDir()
-	if err := RequestFocus(dir, os.Getpid(), "sess-first"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, RequestFocus(dir, os.Getpid(), "sess-first"))
 	var mu sync.Mutex
 	taken := map[string]int{}
 	var writes, reads sync.WaitGroup
@@ -94,9 +92,7 @@ func TestTakeFocusClaimsEachRequestOnce(t *testing.T) {
 		}
 	}
 	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, entry := range entries {
 		if entry.Name() != filepath.Base(focusPath(dir, os.Getpid())) {
 			t.Fatalf("temporary file left behind: %s", entry.Name())
@@ -108,15 +104,11 @@ func TestTakeFocusClaimsEachRequestOnce(t *testing.T) {
 // whose banner was clicked.
 func TestTakeFocusLeavesAnotherManagersClick(t *testing.T) {
 	dir := t.TempDir()
-	if err := RequestFocus(dir, os.Getpid()+1, "sess-elsewhere"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, RequestFocus(dir, os.Getpid()+1, "sess-elsewhere"))
 	if id, ok := TakeFocus(dir); ok {
 		t.Fatalf("claimed %q, which belongs to another manager", id)
 	}
-	if err := RequestFocus(dir, os.Getpid(), "sess-mine"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, RequestFocus(dir, os.Getpid(), "sess-mine"))
 	id, ok := TakeFocus(dir)
 	if !ok || id != "sess-mine" {
 		t.Fatalf("TakeFocus = %q, %v; want sess-mine", id, ok)
@@ -129,16 +121,10 @@ func TestTakeFocusLeavesAnotherManagersClick(t *testing.T) {
 func TestSweepAbandonedFocusKeepsLiveRequests(t *testing.T) {
 	dir := t.TempDir()
 	abandoned := focusPath(dir, os.Getpid()+1)
-	if err := RequestFocus(dir, os.Getpid()+1, "sess-abandoned"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, RequestFocus(dir, os.Getpid()+1, "sess-abandoned"))
 	aged := time.Now().Add(-clickTimeout - time.Minute)
-	if err := os.Chtimes(abandoned, aged, aged); err != nil {
-		t.Fatal(err)
-	}
-	if err := RequestFocus(dir, os.Getpid(), "sess-fresh"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Chtimes(abandoned, aged, aged))
+	testenv.Must(t, RequestFocus(dir, os.Getpid(), "sess-fresh"))
 	sweepAbandonedFocus(dir)
 	if _, err := os.Stat(abandoned); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("a request older than the click window should be gone")

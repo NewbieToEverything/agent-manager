@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func newTestStore(t *testing.T) *Store {
@@ -35,13 +37,9 @@ func TestOpenLeavesTheDatabaseToItsOwner(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	st.Close()
-	if err := os.WriteFile(path+"-wal", nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path+"-wal", nil, 0o644))
 	for _, name := range []string{path, path + "-wal"} {
-		if err := os.Chmod(name, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.Chmod(name, 0o644))
 	}
 	if st, err = Open(path); err != nil {
 		t.Fatalf("reopen: %v", err)

@@ -63,7 +63,7 @@ each of these with the reason behind it.
 
 ## Setup
 
-You need Go 1.27.4+ and tmux.
+You need Go 1.27.5+ and tmux.
 
 ```bash
 git clone https://github.com/wainmann/agent-manager.git
@@ -188,7 +188,7 @@ Two clauses are worth knowing as a contributor. Section 3 licenses the patent cl
 
 [REVIEW.md](../REVIEW.md) states what a review here covers, so you can see what a finding will be about before you open the PR. CodeRabbit reviews every pull request automatically, usually within minutes. Work through its findings first: fix what it got right, and reply on the comment when you disagree, so the thread records why. Maintainer review starts once the CodeRabbit round is handled; a PR with open, unanswered findings waits.
 
-Any collaborator may merge a pull request once another collaborator or the maintainer has approved it. Nobody approves their own pull request. GitHub enforces this with a required code-owner review. [CODEOWNERS](CODEOWNERS) lists `@YoanWai` and `@wainmann/collaborators` as default owners, with maintainer-only paths for everything under `.github`, security, governance, the installers, the Go module files, the license, and release publishing. One approving code-owner review is required. A push after approval needs a fresh approval. The required checks must pass, and conversations must be resolved. Expect a first response within a few days.
+Any collaborator may merge a pull request once another collaborator or the maintainer has approved it. Nobody approves their own pull request. GitHub enforces this with a required code-owner review. [CODEOWNERS](CODEOWNERS) lists `@YoanWai` and `@wainmann/collaborators` as default owners, with maintainer-only paths for everything else under `.github`, security, governance, the installers, the license, and release publishing. Workflow files under `.github/workflows/` and the Go module files are owned by both. One approving code-owner review is required. A push after approval needs a fresh approval. The required checks must pass, and conversations must be resolved. Expect a first response within a few days.
 
 ## Governance
 

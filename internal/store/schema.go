@@ -162,6 +162,9 @@ CREATE TABLE IF NOT EXISTS settings (
 		// One statement so a database that already has the column skips it
 		// through the duplicate-column swallow below.
 		`ALTER TABLE sessions ADD COLUMN spawned_by TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE session_inbox ADD COLUMN unsubmitted_at INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE file_reservations ADD COLUMN glob TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE session_inbox ADD COLUMN submitted_at INTEGER NOT NULL DEFAULT 0`,
 	}
 	for _, migration := range migrations {
 		if _, err := s.db.Exec(migration); err != nil {

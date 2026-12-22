@@ -116,11 +116,18 @@ func (s *State) View(ctx ViewContext) Frame {
 	}
 	g := presentation.GlyphsFor(s.GlyphMode)
 	glyphLabel := "Compatible"
-	if s.GlyphMode.Effective() == presentation.GlyphModeAdvanced {
+	if s.GlyphMode.Effective() != presentation.GlyphModeBasic {
 		glyphLabel = "Advanced"
 	}
+	if s.GlyphMode == presentation.GlyphModeNerd {
+		glyphLabel = "Nerd Font"
+	}
+	// A failed save can put the symbols back under the cursor.
+	if s.Field == FieldAgentIcons && s.hidden(FieldAgentIcons) {
+		s.Field = FieldGlyphs
+	}
 	palette := uitheme.Palettes[s.ThemeIndex]
-	symbolsRow := row(FieldGlyphs, label(FieldGlyphs), glyphLabel) + "  " + g.WorkingGlyph + " " + g.WaitingGlyph + " " + g.ReorderGrip + " " + g.BranchGlyph
+	symbolsRow := row(FieldGlyphs, label(FieldGlyphs), glyphLabel) + "  " + g.WorkingGlyph + " " + g.WaitingGlyph + " " + g.ReorderGrip + " " + g.BranchGlyph + " " + g.InboxGlyph
 	statusMarks := g.StatusGlyph("errored") + " " + g.StatusGlyph("dead")
 	if ansi.StringWidth(symbolsRow+"  "+statusMarks) <= ctx.InnerWidth {
 		statusMark := lipgloss.NewStyle().Foreground(lipgloss.Color(palette.Errored))
@@ -142,7 +149,7 @@ func (s *State) View(ctx ViewContext) Frame {
 	fields := make([]int, 0, FieldCount)
 	lines := make([]string, 0, FieldCount)
 	for field := range FieldCount {
-		if field == FieldEnvs && s.envsHidden {
+		if s.hidden(field) {
 			continue
 		}
 		fields = append(fields, field)
@@ -155,6 +162,12 @@ func (s *State) View(ctx ViewContext) Frame {
 			lines = append(lines, symbolsRow)
 		case FieldReviewScope:
 			lines = append(lines, row(FieldReviewScope, label(FieldReviewScope), reviewScopeLabel(s.ReviewScope)))
+		case FieldScrollStep:
+			unit := " lines"
+			if s.ScrollStep == "1" {
+				unit = " line"
+			}
+			lines = append(lines, row(FieldScrollStep, label(FieldScrollStep), s.ScrollStep+unit))
 		case FieldEditor:
 			lines = append(lines, editorLine)
 		case FieldKeybindings:
@@ -176,7 +189,7 @@ func (s *State) View(ctx ViewContext) Frame {
 		case FieldUpdate:
 			lines = append(lines, versionRow(ctx, lead, actionRow))
 		case FieldArrowStep:
-			name := label(FieldArrowStep)
+			name := presentation.KeyLabel(ctx.GlyphMode, label(FieldArrowStep))
 			if ctx.GlyphMode.Effective() == presentation.GlyphModeBasic {
 				name = "arrow step in/out"
 			}

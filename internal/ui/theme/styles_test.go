@@ -1,6 +1,7 @@
 package theme
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/charmbracelet/lipgloss"
@@ -75,5 +76,54 @@ func TestThemeStylesApplyReplacement(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A color resolved ahead of time has to paint exactly what the plain hex
+// would under every profile.
+func TestCompleteColorRendersAsThePlainColor(t *testing.T) {
+	previous := lipgloss.ColorProfile()
+	t.Cleanup(func() { lipgloss.SetColorProfile(previous) })
+	tokens := []string{"#fff", "#000000", "#ABCDEF"}
+	for _, palette := range Palettes {
+		tokens = append(tokens, palette.Bg, palette.Surface, palette.Overlay, palette.Border, palette.Bright, palette.Text,
+			palette.Dim, palette.Subtle, palette.Accent, palette.Accent2, palette.Remote, palette.Working, palette.Waiting,
+			palette.Finished, palette.Errored, palette.Idle, Mix(palette.Bg, palette.Text, 0.3), Mix(palette.Accent, palette.Dim, 0.5))
+	}
+	// Twice over the profiles, so the second pass reads what the first kept.
+	for range 2 {
+		for _, profile := range []termenv.Profile{termenv.TrueColor, termenv.ANSI256, termenv.ANSI, termenv.Ascii} {
+			lipgloss.SetColorProfile(profile)
+			for _, token := range tokens {
+				want := lipgloss.NewStyle().Foreground(lipgloss.Color(token)).Background(lipgloss.Color(token)).Render("cell")
+				if got := lipgloss.NewStyle().Foreground(CompleteColor(token)).Background(CompleteColor(token)).Render("cell"); got != want {
+					t.Fatalf("%s %q: CompleteColor rendered %q, want %q", profile.Name(), token, got, want)
+				}
+				if got := lipgloss.NewStyle().Foreground(StyleColor(token)).Background(StyleColor(token)).Render("cell"); got != want {
+					t.Fatalf("%s %q: StyleColor rendered %q, want %q", profile.Name(), token, got, want)
+				}
+				// A style outlives the profile it was built under.
+				built := lipgloss.NewStyle().Foreground(StyleColor(token))
+				for _, later := range []termenv.Profile{termenv.ANSI256, termenv.TrueColor, termenv.ANSI} {
+					lipgloss.SetColorProfile(later)
+					if got, want := built.Render("cell"), lipgloss.NewStyle().Foreground(lipgloss.Color(token)).Render("cell"); got != want {
+						t.Fatalf("built under %s, rendered under %s, %q: got %q, want %q", profile.Name(), later.Name(), token, got, want)
+					}
+				}
+				lipgloss.SetColorProfile(profile)
+			}
+		}
+	}
+}
+
+func TestCompleteColorCacheStaysBounded(t *testing.T) {
+	for i := range completeColorCap + 50 {
+		CompleteColor(fmt.Sprintf("#%06x", i))
+	}
+	completeColors.RLock()
+	kept := len(completeColors.byHex)
+	completeColors.RUnlock()
+	if kept > completeColorCap {
+		t.Fatalf("kept %d resolved colors, cap is %d", kept, completeColorCap)
 	}
 }

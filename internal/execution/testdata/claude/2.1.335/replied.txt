@@ -1,0 +1,30 @@
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;246mOpus 5.5 · API Usage Billing[39m
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;246m~/proj[39m
+
+
+[38;5;220m●[39m [38;5;220mUserPromptSubmit operation blocked by hook:[39m
+  [38;5;220m[~/bin/prompt-policy.sh]: blocked by policy[39m
+
+
+  [38;5;220mOriginal prompt: [39m
+
+  [38;5;220m<pasted_content id="a9dd">[39m
+  [38;5;220mMessage from payments-fix BLOCKME[39m
+  [38;5;220mrebase on main[39m
+  [38;5;220mthen run the suite[39m
+  [38;5;220mreply with send_session[39m
+  [38;5;220m</pasted_content id="a9dd">[39m
+
+[38;5;246m[48;5;237m❯ [38;5;231mMessage from payments-fix SLOWPASS[39m
+  [38;5;231mrebase on main[39m
+  [38;5;231mthen run the suite[39m
+  [38;5;231mreply with send_session[39m
+
+[38;5;231m[49m●[39m Reply from stand-in.
+
+[38;5;246m✻[39m [38;5;246mCooked for 3s · done 7:03 PM[39m
+
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7m [0m
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;220m⏵⏵ auto mode on[38;5;246m (shift+tab to cycle)[39m

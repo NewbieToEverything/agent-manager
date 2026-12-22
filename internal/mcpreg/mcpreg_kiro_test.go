@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/hooks"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestApplyKiroRegistersGloballyWithTheSessionID(t *testing.T) {
@@ -21,16 +23,12 @@ exit 1
 	exe := "/opt/bin/agent-manager"
 	env := map[string]string{hooks.EnvSessionID: "sess-abcd"}
 	command, err := Apply("kiro", exe, dir, "kiro-cli chat", env)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if command != "kiro-cli chat" || env[hooks.EnvSessionID] != "sess-abcd" || len(env) != 1 {
 		t.Fatalf("command = %q, env = %v", command, env)
 	}
 	args, err := os.ReadFile(argsPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want := strings.Join([]string{"mcp", "add", "--scope", "global", "--name", "agent-manager",
 		"--command", exe, "--args", "mcp",
 		"--env", "AGENT_MANAGER_SESSION_ID=${AGENT_MANAGER_SESSION_ID}", "--force"}, "\n") + "\n"
@@ -51,9 +49,7 @@ done
 echo "MCP server 'agent-manager' already exists in global config. Use --force to overwrite." >&2
 exit 1
 `)
-	if err := os.WriteFile(filepath.Join(dir, "mcp-kiro-registered"), []byte("/old/agent-manager"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "mcp-kiro-registered"), []byte("/old/agent-manager"), 0o644))
 	if _, err := Apply("kiro", "/opt/bin/agent-manager", dir, "kiro-cli chat", map[string]string{}); err != nil {
 		t.Fatal(err)
 	}
@@ -65,9 +61,7 @@ exit 1
 
 func TestApplyKiroSkipsWhenMarkerMatches(t *testing.T) {
 	dir := fakeCLI(t, "kiro-cli", "exit 1\n")
-	if err := os.WriteFile(filepath.Join(dir, "mcp-kiro-registered"), []byte("/opt/bin/agent-manager"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "mcp-kiro-registered"), []byte("/opt/bin/agent-manager"), 0o644))
 	if _, err := Apply("kiro", "/opt/bin/agent-manager", dir, "kiro-cli chat", map[string]string{}); err != nil {
 		t.Fatalf("a matching marker still ran kiro-cli: %v", err)
 	}

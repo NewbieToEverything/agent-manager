@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // parseGoPackage parses the non-test Go sources in dir, which the
@@ -15,9 +17,7 @@ import (
 func parseGoPackage(t *testing.T, dir string, mode parser.Mode) []*ast.File {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	fset := token.NewFileSet()
 	var files []*ast.File
 	for _, entry := range entries {
@@ -26,9 +26,7 @@ func parseGoPackage(t *testing.T, dir string, mode parser.Mode) []*ast.File {
 			continue
 		}
 		file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, mode)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		files = append(files, file)
 	}
 	return files

@@ -169,10 +169,8 @@ func (m Model) band(p palette, wordmark string, width int) string {
 }
 
 func (m Model) progress(p palette) string {
-	current, done, ahead := "●", "●", "○"
-	if p.mode.Effective() == presentation.GlyphModeBasic {
-		current, done, ahead = "*", "*", "."
-	}
+	g := presentation.GlyphsFor(p.mode)
+	current, done, ahead := g.LoaderHead, g.LoaderHead, g.DiffPendingGlyph
 	var b strings.Builder
 	for i, step := range m.steps {
 		if i > 0 {
@@ -295,7 +293,7 @@ func selectable(p palette, on bool, body string, width int) string {
 }
 
 func checkbox(p palette, on bool) string {
-	mark := "✓"
+	mark := presentation.GlyphsFor(p.mode).DiffCleanGlyph
 	if p.mode.Effective() == presentation.GlyphModeBasic {
 		mark = "x"
 	}
@@ -322,9 +320,10 @@ func (m Model) agentRow(p palette, agent Agent, cursor bool, width int) string {
 }
 
 func radioRow(p palette, on bool, name, note string, width int) string {
-	mark, nameStyle := p.subtle.Render("○"), p.text
+	g := presentation.GlyphsFor(p.mode)
+	mark, nameStyle := p.subtle.Render(g.DiffPendingGlyph), p.text
 	if on {
-		mark, nameStyle = p.accent.Render("●"), p.bright
+		mark, nameStyle = p.accent.Render(g.LoaderHead), p.bright
 	}
 	if p.mode.Effective() == presentation.GlyphModeBasic {
 		mark = p.subtle.Render("( )")

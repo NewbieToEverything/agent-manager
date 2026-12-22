@@ -3,6 +3,12 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/YoanWai/agent-manager/internal/diff"
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/status"
@@ -17,11 +23,8 @@ import (
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
-	"os"
-	"path/filepath"
-	"strings"
-	"testing"
-	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // Ctrl+C quits from the comment editor and the send-confirm prompt, not just
@@ -30,9 +33,7 @@ import (
 func TestReviewCtrlCQuitsFromSubmodes(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "subquit", gitRepoWithTwoChangedFiles(t))
 	m.openAnnotate()
 	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC}); cmd == nil {
@@ -49,9 +50,7 @@ func TestReviewCtrlCQuitsFromSubmodes(t *testing.T) {
 func TestReviewCtrlCQuits(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "quitter", gitRepoWithTwoChangedFiles(t))
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
 	if cmd == nil {
@@ -103,9 +102,7 @@ func TestDiffHelpKeepsLoaderRunningOnReturn(t *testing.T) {
 func reviewModel(t *testing.T) *Model {
 	t.Helper()
 	dir := gitRepoWithLongFile(t, 40)
-	if err := os.WriteFile(filepath.Join(dir, "second.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "second.txt"), []byte("one\ntwo\n"), 0o644))
 	m := buildModel(t)
 	m.layout.width, m.layout.height = 160, 40
 	createSession(t, m, "coder", dir, "")
@@ -183,9 +180,7 @@ func TestClickOnTheSendQuestionAnswersIt(t *testing.T) {
 func TestInSessionReviewRemembersOriginAndReattaches(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	createSession(t, m, "reviewme", t.TempDir(), "")
 	m.selectSessionRow(t, "reviewme")
 	sess, ok := m.selected()
@@ -227,9 +222,7 @@ func TestInSessionReviewRemembersOriginAndReattaches(t *testing.T) {
 func TestListReviewLeavesToListWithoutReattach(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	createSession(t, m, "listreview", t.TempDir(), "")
 	m.selectSessionRow(t, "listreview")
 
@@ -256,9 +249,7 @@ func TestListReviewLeavesToListWithoutReattach(t *testing.T) {
 func TestReattachAcknowledgesFinished(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	createSession(t, m, "finisher", t.TempDir(), "")
 	m.selectSessionRow(t, "finisher")
 	sess, ok := m.selected()
@@ -314,9 +305,7 @@ func TestStaleReattachDoesNotInterruptReopenedReview(t *testing.T) {
 func TestReviewCloseReleasesStateAndIgnoresLateLoad(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "close", gitRepoWithTwoChangedFiles(t))
 	load := m.switchDiffFile(1)
 	if load == nil {
@@ -345,9 +334,7 @@ func TestReviewCloseReleasesStateAndIgnoresLateLoad(t *testing.T) {
 func TestCtrlRFromListOpensReview(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	createSession(t, m, "ctrlr", gitRepoWithTwoChangedFiles(t), "")
 	m.selectSessionRow(t, "ctrlr")
 
@@ -374,9 +361,7 @@ func (r *reviewReadProbe) Setting(string) (string, error)     { r.calls++; retur
 func TestReviewOpeningDefersPreferencesAndKeepsReadErrors(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git unavailable")
-	}
+	testenv.RequireGit(t)
 	s := store.Session{ID: "review-read", Name: "read", Cwd: t.TempDir(), Tool: "claude"}
 	m.workspace.sessions = []store.Session{s}
 	m.rebuildRows()
@@ -399,9 +384,7 @@ func TestReviewOpeningDefersPreferencesAndKeepsReadErrors(t *testing.T) {
 func TestReviewPreferencesCannotRetargetReopenedReview(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git unavailable")
-	}
+	testenv.RequireGit(t)
 	s := store.Session{ID: "review-stale", Name: "read", Cwd: t.TempDir(), Tool: "claude"}
 	m.workspace.sessions = []store.Session{s}
 	m.rebuildRows()
@@ -420,9 +403,7 @@ func TestReviewPreferencesCannotOpenDuringQuitOrAfterRelaunch(t *testing.T) {
 	for _, quitting := range []bool{false, true} {
 		t.Run(map[bool]string{false: "relaunch", true: "quit"}[quitting], func(t *testing.T) {
 			m := buildModel(t)
-			if m.services.gitDrv == nil {
-				t.Skip("git unavailable")
-			}
+			testenv.RequireGit(t)
 			s := store.Session{ID: "review-changed", Name: "read", Cwd: t.TempDir(), Tool: "claude"}
 			m.workspace.sessions = []store.Session{s}
 			m.rebuildRows()
@@ -445,9 +426,7 @@ func TestReviewPreferencesCannotOpenDuringQuitOrAfterRelaunch(t *testing.T) {
 func TestReviewPreferencesFinishBehindHelpWithoutStealingIt(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git unavailable")
-	}
+	testenv.RequireGit(t)
 	s := store.Session{ID: "review-help", Name: "read", Cwd: t.TempDir(), Tool: "claude"}
 	m.workspace.sessions = []store.Session{s}
 	m.rebuildRows()
@@ -463,9 +442,7 @@ func TestReviewPreferencesFinishBehindHelpWithoutStealingIt(t *testing.T) {
 func TestReviewPreferencesFinishBehindPickerWithoutLeavingLoadingStuck(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git unavailable")
-	}
+	testenv.RequireGit(t)
 	s := store.Session{ID: "review-picker-prefs", Name: "read", Cwd: t.TempDir(), Tool: "claude"}
 	m.workspace.sessions = []store.Session{s}
 	m.rebuildRows()
@@ -664,9 +641,7 @@ func TestDiffReviewReachesEndWithWrappedLines(t *testing.T) {
 func TestSpaceAdvanceKeepsHighlight(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "hl", gitRepoWithTwoChangedFiles(t))
 	if len(m.review.Snapshot().Set.Files) != 2 {
 		t.Fatalf("want 2 files, got %d (err=%q)", len(m.review.Snapshot().Set.Files), m.review.Snapshot().Error)
@@ -688,9 +663,7 @@ func TestSpaceAdvanceKeepsHighlight(t *testing.T) {
 func TestScrollDoesNotLeakAcrossSessions(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitRepoWithTwoChangedFiles(t)
 	openReviewOn(t, m, "one", dir)
 	firstFile := m.review.Snapshot().Set.Files[0].File.Path
@@ -715,9 +688,7 @@ func TestScrollDoesNotLeakAcrossSessions(t *testing.T) {
 func TestReviewCodeOnlyHidesBinaryFiles(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "filter", gitRepoWithBinaryBetweenTextFiles(t))
 
 	binary := -1
@@ -778,9 +749,7 @@ func TestReviewCodeOnlyHidesBinaryFiles(t *testing.T) {
 func TestReviewCodeOnlyHidesUntrackedAndLockFiles(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := writeGitRepo(t,
 		map[string]string{
 			"a.go":   "package a\n\nfunc A() int { return 1 }\n",
@@ -835,9 +804,7 @@ func TestReviewCodeOnlyHidesUntrackedAndLockFiles(t *testing.T) {
 func TestReviewCodeOnlyCarriesCursorOffASniffedBlob(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	var long, edited strings.Builder
 	for i := 1; i <= 200; i++ {
 		fmt.Fprintf(&long, "line %d\n", i)
@@ -880,9 +847,7 @@ func TestReviewCodeOnlyCarriesCursorOffASniffedBlob(t *testing.T) {
 func TestReviewCodeOnlySpaceSkipsHiddenFile(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "queue", writeGitRepo(t,
 		map[string]string{
 			"a.go":  "package a\n\nfunc A() int { return 1 }\n",
@@ -928,9 +893,7 @@ func TestReviewCodeOnlySpaceSkipsHiddenFile(t *testing.T) {
 func TestReviewCodeOnlyWithNoCodeFiles(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "onlybin", writeGitRepo(t,
 		map[string]string{
 			"b.dat":    "\x00\x01\x02one",
@@ -988,9 +951,7 @@ func TestDiffPageKeysMoveAViewport(t *testing.T) {
 func TestNarrowReviewKeepsBothPanesMeasurable(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "narrow", gitTestRepo(t))
 	for _, width := range []int{29, 24, 10, 1} {
 		m.layout.width = width

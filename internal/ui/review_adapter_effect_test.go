@@ -3,6 +3,15 @@ package ui
 import (
 	"database/sql"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+	"unicode"
+
 	"github.com/YoanWai/agent-manager/internal/diff"
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/store"
@@ -14,14 +23,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
-	"strings"
-	"testing"
-	"time"
-	"unicode"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // A reviewed mark placed on a path in one repo must not bleed onto a
@@ -29,9 +32,7 @@ import (
 func TestReviewMarksIsolatedPerRepo(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, dirtyName := umbrellaWithTwoRepos(t)
 	openReviewOn(t, m, "umbrella", umbrella)
 	if got := filepath.Base(m.review.Snapshot().RepoSelected); got != dirtyName {
@@ -64,9 +65,7 @@ func TestReviewMarksIsolatedPerRepo(t *testing.T) {
 func TestRepoSelectionSurvivesReload(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, _ := umbrellaWithTwoRepos(t)
 	openReviewOn(t, m, "umbrella", umbrella)
 
@@ -89,19 +88,15 @@ func TestSavedReviewRoundsGainStableIDsAndPointNumbers(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	const sessionID, repo = "abc123", "/repo"
-	if err := m.services.store.SetReviewState(sessionID, repo, store.ReviewState{
+	testenv.Must(t, m.services.store.SetReviewState(sessionID, repo, store.ReviewState{
 		Comments: []store.ReviewComment{
 			{File: "a.go", Line: 2, Text: "first", Round: 3},
 			{File: "b.go", Line: 4, Text: "second", Round: 3},
 		},
 		Round: store.ReviewRound{Number: 3},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	state, err := uireviewsource.ReadState(m.services.store, sessionID, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	notes := state.Comments
 	if len(notes) != 2 || len(notes[0].ID) != 16 || len(notes[1].ID) != 16 ||
 		notes[0].ID == notes[1].ID || notes[0].Point != 1 || notes[1].Point != 2 {
@@ -116,9 +111,7 @@ func TestSavedReviewRoundsGainStableIDsAndPointNumbers(t *testing.T) {
 func TestReviewProgressAndDraftsRestoreFromStore(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "restore", gitRepoWithTwoChangedFiles(t))
 	m.pressDiffKey(t, 'n')
 	m.openAnnotate()
@@ -137,9 +130,7 @@ func TestReviewProgressAndDraftsRestoreFromStore(t *testing.T) {
 		t.Fatal("review session disappeared")
 	}
 	state, err := uireviewsource.ReadState(m.services.store, snapshot.SessionID, snapshot.RepoSelected)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	seedReviewStateForTest(m, uireviewsource.Target(sess), snapshot.Scope, snapshot.RepoSelected, m.review.SetCopy(), uireviewsource.StateFromStore(state))
 	if got := m.review.SavedState().Reviewed[m.reviewedMarkKey(path)]; got != wantHash {
 		t.Fatalf("restored reviewed hash = %d, want %d", got, wantHash)
@@ -156,9 +147,7 @@ func TestReviewProgressAndDraftsRestoreFromStore(t *testing.T) {
 func TestRestoreDropsPreScopeReviewedMarks(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "baremarks", gitTestRepo(t))
 	snapshot := m.review.Snapshot()
 	sess, ok := m.diffSession()
@@ -215,9 +204,7 @@ func TestDiffAnnotateAndSend(t *testing.T) {
 	}
 	sess := m.sessionRows()[0]
 	state, err := m.services.store.ReviewState(sess.ID, m.review.Snapshot().RepoSelected)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if state.Round.Number != 1 || state.Round.Fingerprint != m.review.Snapshot().Fingerprint ||
 		len(state.Comments) != 1 || state.Comments[0].Round != 1 || state.Comments[0].Point != 1 || state.Comments[0].ID != notes[0].ID {
 		t.Fatalf("persisted review round = %+v", state)
@@ -238,23 +225,17 @@ func TestDiffAnnotateAndSend(t *testing.T) {
 			strings.Contains(pane, "Code review of the uncommitted changes on `main` (`") &&
 			strings.Contains(pane, "in `"+m.review.Snapshot().RepoSelected+"`")
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	var pane string
+	if !testenv.WaitFor(5*time.Second, func() bool {
 		out, err := tmuxCmd(t, capture...).CombinedOutput()
-		if err != nil {
-			t.Fatal(err)
-		}
-		pane := string(out)
+		testenv.Must(t, err)
+		pane = string(out)
 		if runtime.GOOS == "windows" {
 			pane = strings.NewReplacer("\r", "", "\n", "").Replace(pane)
 		}
-		if delivered(pane) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("prompt not delivered:\n%s", pane)
-		}
-		time.Sleep(50 * time.Millisecond)
+		return delivered(pane)
+	}) {
+		t.Fatalf("prompt not delivered:\n%s", pane)
 	}
 
 	m.openAnnotate()
@@ -267,9 +248,7 @@ func TestDiffAnnotateAndSend(t *testing.T) {
 		t.Fatalf("review history = %+v, want rounds 1 and 2", notes)
 	}
 	state, err = m.services.store.ReviewState(sess.ID, m.review.Snapshot().RepoSelected)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if state.Round.Number != 2 || len(state.Comments) != 2 {
 		t.Fatalf("second persisted review round = %+v", state)
 	}
@@ -307,9 +286,7 @@ func TestSendAnnotationsDoesNotDeliverAnUnpersistedRound(t *testing.T) {
 	typeReviewAnnotation(m, "do not deliver without durable state")
 	m.applyCmd(t, m.saveAnnotation())
 	db, err := sql.Open("sqlite", dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer db.Close()
 	if _, err := db.Exec(`CREATE TRIGGER refuse_review_round BEFORE UPDATE ON review_states BEGIN SELECT RAISE(ABORT, 'review round write refused'); END`); err != nil {
 		t.Fatal(err)
@@ -329,9 +306,7 @@ func TestSendAnnotationsDoesNotDeliverAnUnpersistedRound(t *testing.T) {
 		t.Fatal("review session disappeared")
 	}
 	out, err := tmuxCmd(t, "capture-pane", "-p", "-J", "-t", "am_"+sess.ID).CombinedOutput()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if strings.Contains(string(out), "do not deliver without durable state") {
 		t.Fatalf("unpersisted review reached the pane:\n%s", out)
 	}
@@ -403,9 +378,7 @@ func TestHandledCommentsStayVisibleWithAMutedColor(t *testing.T) {
 func TestAnnotationsReanchorAfterRefresh(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitRepoWithTwoChangedFiles(t)
 	openReviewOn(t, m, "anchor", dir)
 	m.pressDiffKey(t, 'n') // jump to the changed line (return 10)
@@ -418,9 +391,7 @@ func TestAnnotationsReanchorAfterRefresh(t *testing.T) {
 	}
 
 	shifted := "package a\n\n// pushed down\nfunc A() int { return 10 }\n"
-	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte(shifted), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "a.go"), []byte(shifted), 0o644))
 	m.refreshDiff(t)
 	if notes = m.review.Annotations(); len(notes) != 1 || notes[0].Line != 4 {
 		t.Fatalf("annotation after refresh = %+v, want line 4", notes)
@@ -430,9 +401,7 @@ func TestAnnotationsReanchorAfterRefresh(t *testing.T) {
 func TestReviewRoundTracksOutdatedAndHandledComments(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitRepoWithTwoChangedFiles(t)
 	openReviewOn(t, m, "rounds", dir)
 	m.pressDiffKey(t, 'n')
@@ -443,9 +412,7 @@ func TestReviewRoundTracksOutdatedAndHandledComments(t *testing.T) {
 	m.applyCmd(t, cmd)
 
 	shifted := "package a\n\n// pushed down\nfunc A() int { return 10 }\n"
-	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte(shifted), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "a.go"), []byte(shifted), 0o644))
 	m.refreshDiff(t)
 	notes := m.review.Annotations()
 	if len(notes) != 1 || notes[0].Line != 4 || notes[0].Outdated {
@@ -453,9 +420,7 @@ func TestReviewRoundTracksOutdatedAndHandledComments(t *testing.T) {
 	}
 
 	replaced := "package a\n\n// pushed down\nfunc A() int { return 11 }\n"
-	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte(replaced), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "a.go"), []byte(replaced), 0o644))
 	m.refreshDiff(t)
 	notes = m.review.Annotations()
 	if !notes[0].Outdated {
@@ -477,9 +442,7 @@ func TestReviewRoundTracksOutdatedAndHandledComments(t *testing.T) {
 		t.Fatal("d should mark a sent comment handled")
 	}
 	state, err := m.services.store.ReviewState(m.review.Snapshot().SessionID, m.review.Snapshot().RepoSelected)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(state.Comments) != 1 || !state.Comments[0].Resolved || !state.Comments[0].Outdated {
 		t.Fatalf("persisted handled comment = %+v", state.Comments)
 	}
@@ -500,9 +463,7 @@ func TestReviewRoundTracksOutdatedAndHandledComments(t *testing.T) {
 func TestAgentHandledUpdateReloadsWithoutDroppingTheComment(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "handled", gitRepoWithTwoChangedFiles(t))
 	m.pressDiffKey(t, 'n')
 	m.openAnnotate()
@@ -746,21 +707,17 @@ func TestMigratedPointsNeverRepeatWithinARound(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	const repo = "/repo"
-	if err := m.services.store.SetReviewState("pts123", repo, store.ReviewState{
+	testenv.Must(t, m.services.store.SetReviewState("pts123", repo, store.ReviewState{
 		Comments: []store.ReviewComment{
 			{ID: "aaaaaaaaaaaaaaa1", File: "a.go", Line: 1, Text: "no point", Round: 1},
 			{ID: "aaaaaaaaaaaaaaa2", File: "a.go", Line: 2, Text: "point one", Round: 1, Point: 1},
 			{ID: "aaaaaaaaaaaaaaa3", File: "a.go", Line: 3, Text: "also none", Round: 1},
 		},
 		Round: store.ReviewRound{Number: 1},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 
 	state, err := uireviewsource.ReadState(m.services.store, "pts123", repo)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	seen := map[int]string{}
 	for _, note := range state.Comments {
 		if note.Point == 0 {
@@ -812,9 +769,7 @@ func TestAnnotateSkipsHunkGaps(t *testing.T) {
 func TestReviewedMarkClearsOnContentChange(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitRepoWithTwoChangedFiles(t)
 	openReviewOn(t, m, "reset", dir)
 	if len(m.review.Snapshot().Set.Files) == 0 {
@@ -828,13 +783,9 @@ func TestReviewedMarkClearsOnContentChange(t *testing.T) {
 	}
 
 	original, err := os.ReadFile(filepath.Join(dir, path))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	changed := string(original) + "\nfunc Added() {}"
-	if err := os.WriteFile(filepath.Join(dir, path), []byte(changed), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, path), []byte(changed), 0o644))
 
 	m.refreshDiff(t)
 	if m.fileReviewed(path) {
@@ -847,9 +798,7 @@ func TestReviewedMarkClearsOnContentChange(t *testing.T) {
 func TestAScopeMissingAFileKeepsItsReviewedMark(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "scopemarks", gitTestRepo(t))
 	fd := m.currentFileDiff()
 	if fd == nil {
@@ -876,9 +825,7 @@ func TestAScopeMissingAFileKeepsItsReviewedMark(t *testing.T) {
 func TestScopeCycleKeepsReviewedMark(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitTestRepo(t)
 	runGit := func(args ...string) {
 		cmd := exec.Command("git", args...)
@@ -890,10 +837,8 @@ func TestScopeCycleKeepsReviewedMark(t *testing.T) {
 	// Stage the current edit and add another on top, so the staged and
 	// uncommitted scopes both list main.go with different rendered diffs.
 	runGit("add", "main.go")
-	if err := os.WriteFile(filepath.Join(dir, "main.go"),
-		[]byte("package main\n\nfunc main() { println(2) }\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "main.go"),
+		[]byte("package main\n\nfunc main() { println(2) }\n"), 0o644))
 	openReviewOn(t, m, "scopecycle", dir)
 	target := -1
 	for i, fd := range m.review.Snapshot().Set.Files {
@@ -936,9 +881,7 @@ func TestReviewSendCommandCapturesSessionIncarnation(t *testing.T) {
 		Target: uireview.Target{ID: session.ID, Name: session.Name}, RepoRoot: "/repo", Prompt: "prompt",
 		State: uireview.SavedState{Round: uireview.Round{Number: 1}}, Round: 1, Count: 1,
 	})
-	if err := m.services.store.SetAgentLaunchedAt(session.ID, time.Now().Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentLaunchedAt(session.ID, time.Now().Add(time.Second)))
 
 	m.drainEffects(t)
 	state, err := m.services.store.ReviewState(session.ID, "/repo")
@@ -953,9 +896,7 @@ func TestReviewSendCommandCapturesSessionIncarnation(t *testing.T) {
 func TestReviewSaveDefersToEffectLane(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "savelane", gitRepoWithTwoChangedFiles(t))
 	sess := reviewSessionByName(t, m, "savelane")
 	path := m.currentFileDiff().File.Path
@@ -963,17 +904,13 @@ func TestReviewSaveDefersToEffectLane(t *testing.T) {
 
 	cmd := m.toggleReviewed()
 	state, err := m.services.store.ReviewState(sess.ID, m.review.Snapshot().RepoSelected)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if _, set := state.Reviewed[mark]; set {
 		t.Fatal("save wrote the store on the update path")
 	}
 	m.applyCmd(t, cmd)
 	state, err = m.services.store.ReviewState(sess.ID, m.review.Snapshot().RepoSelected)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if _, set := state.Reviewed[mark]; !set {
 		t.Fatal("accepted save did not persist through the effect lane")
 	}
@@ -1009,27 +946,21 @@ func TestReviewSaveFailureSurfacesAfterReviewChanges(t *testing.T) {
 func TestReviewStatusSeesPriorSave(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "statuslane", gitRepoWithTwoChangedFiles(t))
 	sess := reviewSessionByName(t, m, "statuslane")
 	repo := m.review.Snapshot().RepoSelected
 
-	if err := m.services.store.MergeReviewState(sess.ID, repo, store.ReviewState{
+	testenv.Must(t, m.services.store.MergeReviewState(sess.ID, repo, store.ReviewState{
 		Comments: []store.ReviewComment{{ID: "sent1", File: "a.go", Line: 1, Text: "t", Round: 2, Resolved: true}},
 		Round:    store.ReviewRound{Number: 2},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	m.toggleReviewed() // enqueues a save behind which the status rides
 	m.reviewStatusCmd(uireview.StatusRequest{TargetID: sess.ID, RepoRoot: repo, Generation: m.review.Snapshot().Generation})
 	m.drainEffects(t)
 
 	state, err := m.services.store.ReviewState(sess.ID, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(state.Reviewed) == 0 {
 		t.Fatal("save did not persist")
 	}
@@ -1041,9 +972,7 @@ func TestReviewStatusSeesPriorSave(t *testing.T) {
 func TestReviewSendDrainsOnQuit(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "sendquit", gitRepoWithTwoChangedFiles(t))
 	sess := reviewSessionByName(t, m, "sendquit")
 
@@ -1065,9 +994,7 @@ func TestReviewSendDrainsOnQuit(t *testing.T) {
 		t.Fatalf("quit left review work in the queue: %d pending", len(m.effects.Main.Pending))
 	}
 	state, err := m.services.store.ReviewState(sess.ID, m.review.Snapshot().RepoSelected)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if state.Round.Number == 0 {
 		t.Fatal("accepted send did not drain to a persisted round on quit")
 	}
@@ -1079,21 +1006,17 @@ func TestReviewSendDrainsOnQuit(t *testing.T) {
 func TestReviewLoadNormalizesThroughLane(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	repo := uireviewsource.Canonical(gitRepoWithTwoChangedFiles(t))
 	createSession(t, m, "norm", repo, "")
 	sess := reviewSessionByName(t, m, "norm")
-	if err := m.services.store.SetReviewState(sess.ID, repo, store.ReviewState{
+	testenv.Must(t, m.services.store.SetReviewState(sess.ID, repo, store.ReviewState{
 		Comments: []store.ReviewComment{
 			{File: "a.go", Line: 2, Text: "first", Round: 3},
 			{File: "b.go", Line: 4, Text: "second", Round: 3},
 		},
 		Round: store.ReviewRound{Number: 3},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	m.selectSessionRow(t, "norm")
 	m.drainCmds(t, m.openDiff())
 	if m.base != baseReview {
@@ -1101,9 +1024,7 @@ func TestReviewLoadNormalizesThroughLane(t *testing.T) {
 	}
 
 	state, err := m.services.store.ReviewState(sess.ID, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(state.Comments) != 2 || state.Comments[0].ID == "" || state.Comments[0].Point != 1 || state.Comments[1].Point != 2 {
 		t.Fatalf("stored state not normalized through the lane: %+v", state.Comments)
 	}
@@ -1117,9 +1038,7 @@ func TestReviewLoadNormalizesThroughLane(t *testing.T) {
 		t.Fatalf("reload left review work in the lane: active=%v pending=%d", m.effects.Main.Active, len(m.effects.Main.Pending))
 	}
 	state, err = m.services.store.ReviewState(sess.ID, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(state.Comments) != 2 || state.Comments[0].ID == "" {
 		t.Fatalf("reload changed the normalized state: %+v", state.Comments)
 	}
@@ -1128,9 +1047,7 @@ func TestReviewLoadNormalizesThroughLane(t *testing.T) {
 func TestReviewSendOnceRefusesDuplicateSubmit(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "sendonce", gitRepoWithTwoChangedFiles(t))
 
 	m.openAnnotate()
@@ -1155,18 +1072,14 @@ func TestReviewSendOnceRefusesDuplicateSubmit(t *testing.T) {
 func TestReviewNormalizeDispatchesAsNormalizeOp(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	repo := uireviewsource.Canonical(gitRepoWithTwoChangedFiles(t))
 	createSession(t, m, "normop", repo, "")
 	sess := reviewSessionByName(t, m, "normop")
-	if err := m.services.store.SetReviewState(sess.ID, repo, store.ReviewState{
+	testenv.Must(t, m.services.store.SetReviewState(sess.ID, repo, store.ReviewState{
 		Comments: []store.ReviewComment{{File: "a.go", Line: 2, Text: "first", Round: 3}},
 		Round:    store.ReviewRound{Number: 3},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	m.selectSessionRow(t, "normop")
 	open := m.openDiff()
 	_, ready := m.handleReviewPreferences(open().(uireviewsource.PreferencesMsg))
@@ -1190,9 +1103,7 @@ func TestReviewNormalizeDispatchesAsNormalizeOp(t *testing.T) {
 		t.Fatalf("normalize captured %s in %s, want %s in %s", load.Normalize.TargetID, load.Normalize.RepoRoot, sess.ID, repo)
 	}
 
-	if err := m.services.store.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.Close())
 	m.applyTestMsg(t, load)
 	m.drainEffects(t)
 	if !strings.Contains(m.errBar.text, "persisting review normalization") {
@@ -1206,9 +1117,7 @@ func TestReviewNormalizeDispatchesAsNormalizeOp(t *testing.T) {
 func TestStaleNormalizeDoesNotOverwriteNewerSave(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	repo := uireviewsource.Canonical(gitRepoWithTwoChangedFiles(t))
 	createSession(t, m, "stalenorm", repo, "")
 	sess := reviewSessionByName(t, m, "stalenorm")
@@ -1221,18 +1130,14 @@ func TestStaleNormalizeDoesNotOverwriteNewerSave(t *testing.T) {
 		Comments: []store.ReviewComment{{ID: "n1", File: "b.go", Line: 9, Text: "new", Round: 4, Point: 1}},
 		Round:    store.ReviewRound{Number: 4},
 	}
-	if err := m.services.store.SetReviewState(sess.ID, repo, oldShape); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetReviewState(sess.ID, repo, oldShape))
 	m.enqueueEffect(uireviewsource.Change{Request: uireviewsource.Request{Op: uireviewsource.Save, TargetID: sess.ID, RepoRoot: repo, State: uireviewsource.StateFromStore(newer)}}, 0, false)
 	stale, _ := uireview.NormalizeSavedState(uireviewsource.StateFromStore(oldShape))
 	m.enqueueEffect(uireviewsource.Change{Request: uireviewsource.Request{Op: uireviewsource.Normalize, TargetID: sess.ID, RepoRoot: repo, State: stale}}, 0, false)
 	m.drainEffects(t)
 
 	got, err := m.services.store.ReviewState(sess.ID, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.Round.Number != 4 || len(got.Comments) != 1 || got.Comments[0].ID != "n1" || got.Comments[0].Text != "new" {
 		t.Fatalf("stale normalize overwrote the newer state: %+v", got)
 	}

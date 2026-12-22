@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestTerminalVerbsDispatch(t *testing.T) {
@@ -132,12 +134,8 @@ func TestReadStyledKeepsColors(t *testing.T) {
 		{"terminal read", func(out *bytes.Buffer, args []string) error { return runTerminalRead(out, terminals, args, "") }},
 	} {
 		var plain, styled bytes.Buffer
-		if err := tc.run(&plain, []string{"--json", "--", "t1"}); err != nil {
-			t.Fatal(err)
-		}
-		if err := tc.run(&styled, []string{"--styled", "--json", "--", "t1"}); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, tc.run(&plain, []string{"--json", "--", "t1"}))
+		testenv.Must(t, tc.run(&styled, []string{"--styled", "--json", "--", "t1"}))
 		if strings.Contains(plain.String(), `\u001b[32m`) || !strings.Contains(styled.String(), `\u001b[32m`) {
 			t.Fatalf("%s: plain %s styled %s", tc.name, plain.String(), styled.String())
 		}

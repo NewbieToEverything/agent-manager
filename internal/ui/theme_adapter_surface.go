@@ -59,7 +59,7 @@ func (m *Model) boundedRuleRow(paneWidth, width int, edge string) string {
 // margin beside it inherits the cell's background — the terminal's own —
 // so the pane's left edge lands exactly on the cell grid.
 func railEdgeCell(tone string) string {
-	return uitheme.Plain(lipgloss.NewStyle().Foreground(lipgloss.Color(tone)).Render("█"), 1)
+	return uitheme.Plain(lipgloss.NewStyle().Foreground(uitheme.StyleColor(tone)).Render("█"), 1)
 }
 
 // vruleColumn is the seam between two painted columns. It doubles as the

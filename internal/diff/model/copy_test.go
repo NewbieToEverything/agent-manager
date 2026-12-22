@@ -6,6 +6,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/diff/model"
 	"github.com/YoanWai/agent-manager/internal/git/value"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestCloneDoesNotRetainSourceLinesOrCachedRows(t *testing.T) {
@@ -31,13 +33,9 @@ func TestCloneCopiesNestedSpansAndChangeIndices(t *testing.T) {
 
 func TestAdapterFlagsRemainOutsideSerializedDiff(t *testing.T) {
 	encoded, err := json.Marshal(model.FileDiff{HasStat: true, IsLoaded: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(encoded, &fields); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal(encoded, &fields))
 	for _, name := range []string{"HasStat", "IsLoaded"} {
 		if _, found := fields[name]; found {
 			t.Fatalf("adapter flag %s changed serialized diff shape", name)

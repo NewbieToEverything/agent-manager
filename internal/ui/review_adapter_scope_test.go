@@ -7,6 +7,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/git"
 	uireview "github.com/YoanWai/agent-manager/internal/ui/review"
 	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // The scope picked with s is the one the session's review opens in next,
@@ -41,17 +43,13 @@ func TestReviewRemembersScopePerSession(t *testing.T) {
 // one with a scope stored keeps it. The row offers the scopes review stores.
 func TestReviewOpensInTheDefaultScope(t *testing.T) {
 	m := buildModel(t)
-	if err := m.services.store.SetSetting(uisettings.ReviewScopeSetting, "commit"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetSetting(uisettings.ReviewScopeSetting, "commit"))
 	openReviewOn(t, m, "stack", gitRepoWithCommitStack(t))
 	if got := m.review.Scope(); got != git.ScopeCommit {
 		t.Fatalf("opened in %v, want the commit scope Settings picks", got)
 	}
 	sess, _ := m.diffSession()
-	if err := m.services.store.SetReviewScope(sess.ID, "staged"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetReviewScope(sess.ID, "staged"))
 	m.drainCmds(t, m.closeDiff())
 	m.selectSessionRow(t, "stack")
 	m.drainCmds(t, m.openDiff())

@@ -146,6 +146,8 @@ func (s *State) Values() []Value {
 			values = append(values, Value{Key: ReviewScopeSetting, Value: s.ReviewScope})
 		case ArrowStepSetting:
 			values = append(values, Value{Key: ArrowStepSetting, Value: s.ArrowStep})
+		case ScrollStepSetting:
+			values = append(values, Value{Key: ScrollStepSetting, Value: s.ScrollStep})
 		case EditorSetting:
 			values = append(values, Value{Key: EditorSetting, Value: s.Editor.Line()})
 		default:
@@ -193,6 +195,8 @@ func (s *State) Restore(restored []Readback, hiddenRaw string, hiddenErr error, 
 			s.ReviewScope = reviewScope(value.Value)
 		case ArrowStepSetting:
 			s.ArrowStep = ArrowStep(value.Value)
+		case ScrollStepSetting:
+			s.ScrollStep = scrollStep(value.Value)
 		case EditorSetting:
 			s.Editor = NewEditorRow(value.Value, editors)
 		default:

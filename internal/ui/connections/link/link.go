@@ -60,12 +60,23 @@ func New(client *remote.Client, stored []store.Connection) State {
 }
 
 func (s *State) SetList(stored []store.Connection) {
+	list := connectionList(stored)
+	s.Connections.SetList(list)
+	s.Client.SetConnections(list)
+}
+
+func (s *State) AdoptOrder(stored []store.Connection) {
+	list := connectionList(stored)
+	s.Connections.AdoptOrder(list)
+	s.Client.SetConnections(list)
+}
+
+func connectionList(stored []store.Connection) []remote.Connection {
 	list := make([]remote.Connection, len(stored))
 	for i, conn := range stored {
 		list[i] = remote.Connection(conn)
 	}
-	s.Connections.SetList(list)
-	s.Client.SetConnections(list)
+	return list
 }
 
 func (s *State) Row(selection uirail.Selection) (uiconnections.Row, bool) {
@@ -107,6 +118,7 @@ func (s *State) RailHosts() []uirail.Host {
 			host.Sessions = append(host.Sessions, uirail.Session{
 				ID: sess.ID, Name: sess.Name, Tool: sess.Tool, Cwd: sess.Directory,
 				Group: sess.Group, Status: sess.Status, Archived: sess.Archived,
+				Branch: sess.Branch, AgentSessionID: sess.AgentSessionID,
 			})
 		}
 		for _, term := range state.Terminals {
@@ -136,6 +148,7 @@ func Facts(state remote.HostState) uiconnections.Host {
 		host.Sessions = append(host.Sessions, uiconnections.Session{
 			ID: sess.ID, Name: sess.Name, Tool: sess.Tool, Directory: sess.Directory,
 			Group: sess.Group, Status: sess.Status, Archived: sess.Archived,
+			Branch: sess.Branch, AgentSessionID: sess.AgentSessionID,
 		})
 	}
 	for _, term := range state.Snapshot.Terminals {
@@ -178,20 +191,27 @@ func (s *State) PollHost(host string) tea.Cmd {
 	if !s.StartRefresh(host, time.Now()) {
 		return nil
 	}
+	return s.refresh(host)
+}
+
+// Poll refreshes every connection whose own wait has passed. The workspace
+// poll calls it on every pass, off the update path.
+func (s *State) Poll() tea.Cmd {
+	var commands []tea.Cmd
+	now := time.Now()
+	for _, conn := range s.List() {
+		if s.StartPoll(conn.Name, now) {
+			commands = append(commands, s.refresh(conn.Name))
+		}
+	}
+	return tea.Batch(commands...)
+}
+
+func (s *State) refresh(host string) tea.Cmd {
 	client, gen := s.Client, s.Gen()
 	return func() tea.Msg {
 		return RefreshMsg{Host: host, Gen: gen, State: Facts(client.Refresh(context.Background(), host))}
 	}
-}
-
-// Poll refreshes every connection that has no refresh in flight. It rides
-// the workspace poll, off the update path.
-func (s *State) Poll() tea.Cmd {
-	var commands []tea.Cmd
-	for _, conn := range s.List() {
-		commands = append(commands, s.PollHost(conn.Name))
-	}
-	return tea.Batch(commands...)
 }
 
 // Follow tracks the selected row: a remote session or terminal it has not
@@ -242,7 +262,11 @@ func (s *State) Route(root Root, msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		root.RebuildRows()
-		return root.SyncPreview(), true
+		var owed tea.Cmd
+		if s.TakeOwed(msg.Host) {
+			owed = s.PollHost(msg.Host)
+		}
+		return tea.Batch(root.SyncPreview(), owed), true
 
 	case PreviewMsg:
 		s.Preview.Apply(msg.Read, msg.Text, msg.Err)

@@ -230,3 +230,65 @@ func TestActiveShowsANewCarryOverNoticeAfterTheOldOneWasDismissed(t *testing.T) 
 		t.Fatalf("a different notify_command raised %q after %q was dismissed", again, first)
 	}
 }
+
+func TestActiveNightlyOffersUpdateWithChanges(t *testing.T) {
+	src := Sources{
+		Store: true,
+		Update: Update{
+			Nightly:   true,
+			Version:   "nightly-12345678",
+			Latest:    "nightly-abcdef01",
+			URL:       RepoURL + "/releases/tag/nightly-abcdef01",
+			Available: ReleaseRange{Releases: []Release{{Headline: "Nightly abcdef01", Changes: []Change{{Kind: KindFix, Text: "Keep nightly changes"}}}}},
+		},
+	}
+	active := NewPanel(nil, nil).Active(src)
+	if len(active) != 1 || active[0].Title != "Nightly abcdef01 available" || !active[0].IsUpdate() {
+		t.Fatalf("nightly notices = %+v", active)
+	}
+	if len(active[0].Releases) != 1 || active[0].Headline != "Nightly abcdef01" {
+		t.Fatalf("nightly notice = %+v", active[0])
+	}
+	assertGuideWithoutCommand(t, active[0].Body, "return to stable")
+
+	src.Update.Latest = ""
+	src.WhatsNewVersion = src.Update.Version
+	active = NewPanel(nil, nil).Active(src)
+	if len(active) != 1 || active[0].Title != "Updated to Nightly 12345678" {
+		t.Fatalf("installed nightly notices = %+v", active)
+	}
+	assertGuideWithoutCommand(t, active[0].Body, "return to stable")
+}
+
+func assertGuideWithoutCommand(t *testing.T, lines []string, wants ...string) {
+	t.Helper()
+	body := strings.Join(lines, " ")
+	if strings.Contains(body, "agent-manager ") || strings.Contains(body, "--channel") {
+		t.Fatalf("notice body %q spells out a command", body)
+	}
+	for _, want := range append(wants, "installation guide") {
+		if !strings.Contains(body, want) {
+			t.Fatalf("notice body %q lacks %q", body, want)
+		}
+	}
+}
+
+func TestActiveUnlistedNightlyExplainsRecoveryWithoutOfferingAnUpdate(t *testing.T) {
+	src := Sources{Store: true, Update: Update{Nightly: true, Unlisted: true, Version: "nightly-12345678", Checked: true}}
+	active := NewPanel(nil, nil).Active(src)
+	if len(active) != 1 || active[0].IsUpdate() || active[0].Kind != KindHeadsUp || active[0].Title != "Nightly 12345678 is no longer listed" {
+		t.Fatalf("unlisted notices = %+v", active)
+	}
+	assertGuideWithoutCommand(t, active[0].Body, "latest published nightly", "which can be older", "return to stable")
+	if active[0].Action != "Read about nightly builds" || !strings.HasSuffix(active[0].URL, "/docs/install.md#experimental-nightly-archives") {
+		t.Fatalf("unlisted notice points at %q via %q, want the nightly section of the installation guide", active[0].URL, active[0].Action)
+	}
+	dismissed := NewPanel(map[string]bool{active[0].ID: true}, nil).Active(src)
+	if len(dismissed) != 0 {
+		t.Fatalf("dismissed unlisted notice came back: %+v", dismissed)
+	}
+	src.Update.Unlisted = false
+	if active := NewPanel(nil, nil).Active(src); len(active) != 0 {
+		t.Fatalf("listed nightly shows %+v", active)
+	}
+}

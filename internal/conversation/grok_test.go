@@ -6,17 +6,15 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func appendFile(t *testing.T, path, content string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer file.Close()
 	if _, err := file.WriteString(content); err != nil {
 		t.Fatal(err)
@@ -58,9 +56,7 @@ not json
 	if id := current(88360); id != "a2" {
 		t.Fatalf("after the switch = %q, want a2", id)
 	}
-	if err := os.Remove(log); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Remove(log))
 	appendFile(t, log, `{"ts":"2026-10-08T00:00:00Z","pid":88394,"sid":"b2"}`+"\n")
 	if a, b := current(88360), current(88394); a != "" || b != "b2" {
 		t.Fatalf("after the log started over = %q %q, want none and b2", a, b)
@@ -74,9 +70,7 @@ func grokRecord(pid int, id string, at time.Time) string {
 func TestGrokOnlyReadsRecordsFromTheAgentsLifetime(t *testing.T) {
 	t.Setenv("GROK_HOME", t.TempDir())
 	path, err := grokLogPath()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	since := time.Now().Add(-time.Minute)
 	ended := since.Add(30 * time.Second)
 	agent := Agent{PID: 88360, Ended: true, Recorded: ended}
@@ -101,9 +95,7 @@ func TestGrokOnlyReadsRecordsFromTheAgentsLifetime(t *testing.T) {
 func TestGrokDoesNotReadAnUnmarkedAgentWhosePIDWasReused(t *testing.T) {
 	t.Setenv("GROK_HOME", t.TempDir())
 	path, err := grokLogPath()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	appendFile(t, path, grokRecord(os.Getpid(), "unrelated", time.Now()))
 	agent := Agent{PID: os.Getpid(), Recorded: time.Now().Add(-time.Hour)}
 	if id, err := (&Reader{}).Current("grok", agent, agent.Recorded); err != nil || id != "" {

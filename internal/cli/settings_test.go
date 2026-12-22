@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func sampleSpecs() ([]store.SettingSpec, error) {
@@ -22,18 +24,14 @@ func sampleSpecs() ([]store.SettingSpec, error) {
 func settingsStore(t *testing.T, configDir string) *store.Store {
 	t.Helper()
 	st, err := store.Open(filepath.Join(configDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { st.Close() })
 	return st
 }
 
 func TestSettingsListNamesEveryKeyWithItsValueRowAndChoices(t *testing.T) {
 	configDir := t.TempDir()
-	if err := settingsStore(t, configDir).SetSetting("theme", "nord"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, settingsStore(t, configDir).SetSetting("theme", "nord"))
 	var out bytes.Buffer
 	if err := runSettingsList(&out, sampleSpecs, nil, configDir); err != nil {
 		t.Fatalf("settings list: %v", err)
@@ -73,9 +71,7 @@ func TestSettingsGetPrintsTheStoredValueOrTheDefault(t *testing.T) {
 	if out.String() != "classic\n" {
 		t.Fatalf("settings get theme on a fresh store = %q, want the default", out.String())
 	}
-	if err := settingsStore(t, configDir).SetSetting("theme", "nord"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, settingsStore(t, configDir).SetSetting("theme", "nord"))
 	out.Reset()
 	if err := runSettingsGet(&out, sampleSpecs, []string{"theme", "--json"}, configDir); err != nil {
 		t.Fatalf("settings get --json: %v", err)
@@ -194,9 +190,7 @@ func TestSettingsVerbsCheckTheirOperands(t *testing.T) {
 func TestSettingsSetClearsNotifyCommandAndRefusesAnyOtherValue(t *testing.T) {
 	configDir := t.TempDir()
 	st := settingsStore(t, configDir)
-	if err := st.SetSetting(store.NotifyCommandKey, "curl"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetSetting(store.NotifyCommandKey, "curl"))
 	specs := func() ([]store.SettingSpec, error) {
 		return []store.SettingSpec{{Key: store.NotifyCommandKey}}, nil
 	}
@@ -207,9 +201,7 @@ func TestSettingsSetClearsNotifyCommandAndRefusesAnyOtherValue(t *testing.T) {
 	if got, err := st.Setting(store.NotifyCommandKey); err != nil || got != "curl" {
 		t.Fatalf("stored = %q, %v", got, err)
 	}
-	if err := runSettingsSet(&bytes.Buffer{}, specs, []string{store.NotifyCommandKey, "   "}, configDir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, runSettingsSet(&bytes.Buffer{}, specs, []string{store.NotifyCommandKey, "   "}, configDir))
 	if got, err := st.Setting(store.NotifyCommandKey); err != nil || got != "" {
 		t.Fatalf("cleared = %q, %v", got, err)
 	}

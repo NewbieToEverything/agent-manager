@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -12,7 +13,7 @@ import (
 func TestCompatibleHelpSearchUsesDisplayedKeys(t *testing.T) {
 	ctx := testContext(84)
 	ctx.Glyphs.Mode = presentation.GlyphModeBasic
-	ctx.ListKeys = ctx.ListKeys.With(keybind.Prompt, bindingOf(t, "backspace"))
+	ctx.ListKeys = ctx.ListKeys.With(keybind.Prompt, keybindtest.Binding(t, "backspace"))
 	for _, scope := range []Scope{Global, Review} {
 		s := New(scope)
 		body := strings.Join(s.Content(ctx).Lines, "\n")
@@ -37,7 +38,7 @@ func TestCompatibleHelpSearchUsesDisplayedKeys(t *testing.T) {
 func TestNavigationHelpPreservesLiteralBindingsAndSearch(t *testing.T) {
 	for _, tc := range []struct{ key, basic string }{{"left", "left"}, {"shift+up", "shift+up"}, {"←", "←"}, {"↑", "↑"}, {"→", "→"}, {"↕", "↕"}} {
 		ctx := testContext(100)
-		ctx.ListKeys = ctx.ListKeys.With(keybind.Prompt, bindingOf(t, tc.key))
+		ctx.ListKeys = ctx.ListKeys.With(keybind.Prompt, keybindtest.Binding(t, tc.key))
 		for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced} {
 			ctx.Glyphs.Mode = mode
 			sections := helpSections(ctx)

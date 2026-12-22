@@ -8,6 +8,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/store"
 	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestConfirmedArchiveShowsOnTheRowAndRefusesARepeat(t *testing.T) {
@@ -51,9 +53,7 @@ func TestFailedActionPutsTheRowBackAndReports(t *testing.T) {
 	agent, _ := m.selected()
 	m.archiveSelected()
 	late := store.Session{ID: newID(), Name: "late-terminal", Tool: shellToolName, Cwd: dir, ParentID: agent.ID, Status: status.Dead}
-	if err := m.services.store.CreateSession(late); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateSession(late))
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 	m.applyCmd(t, cmd)
 
@@ -73,9 +73,7 @@ func TestGroupActionWithAMemberInFlightIsIgnored(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	dir := t.TempDir()
-	if err := m.services.store.CreateGroup("work", dir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", dir))
 	m.applyCmd(t, m.refreshCmd())
 	createSession(t, m, "one", dir, "work")
 	createSession(t, m, "two", dir, "work")
@@ -113,9 +111,7 @@ func TestKillWithAPendingDeadChildIsIgnored(t *testing.T) {
 	m.selectSessionRow(t, "agent")
 	agent, _ := m.selected()
 	child := store.Session{ID: newID(), Name: "child-terminal", Tool: shellToolName, Cwd: dir, ParentID: agent.ID, Status: status.Dead}
-	if err := m.services.store.CreateSession(child); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateSession(child))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectSessionRow(t, "agent")
 	m.ledger.lifecycle.MarkPending(uilifecycle.Target{Action: uilifecycle.Revive, Sessions: []store.Session{child}})

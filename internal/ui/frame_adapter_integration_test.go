@@ -9,14 +9,18 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/diff"
 	"github.com/YoanWai/agent-manager/internal/git"
+	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/ui/composer"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	uireview "github.com/YoanWai/agent-manager/internal/ui/review"
 	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
+	uistartup "github.com/YoanWai/agent-manager/internal/ui/startup"
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestSessionLayoutDefaultsToSplit(t *testing.T) {
@@ -25,9 +29,7 @@ func TestSessionLayoutDefaultsToSplit(t *testing.T) {
 	if m.prefs.fullLayout {
 		t.Fatal("split should be the default sessions layout")
 	}
-	if err := m.services.store.SetSetting(uisettings.SessionLayoutSetting, "full"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetSetting(uisettings.SessionLayoutSetting, "full"))
 	if !storedFlag(t, m, uisettings.SessionLayoutSetting) {
 		t.Fatal("stored full choice should turn the full layout on")
 	}
@@ -359,31 +361,62 @@ func TestFullLayoutAStillAttaches(t *testing.T) {
 	}
 }
 
-// A working session with nothing quotable yet animates a loader on its
-// state line rather than holding a dash, and that loader keeps the
-// startup tick alive so the frames actually advance.
-func TestFullRowWorkingWithoutPaneLineAnimatesLoader(t *testing.T) {
-	m := shotModel()
-	m.prefs.fullLayout = true
-	m.prefs.comfortableRows = true
-	m.workspace.paneLines = nil
-	row := sessionRow(t, m, "add-rate-limiting")
-	lines := uitheme.SplitLines(m.renderTreeRow(row, false, m.layout.width-1, 4, uitheme.PanelHex()))
-	if len(lines) != 3 {
-		t.Fatalf("comfortable row painted %d lines, want 3", len(lines))
-	}
-	frame := presentation.GlyphsFor("").StartupFrames[m.startup.LoadPhase%len(presentation.GlyphsFor("").StartupFrames)]
-	state := ansi.Strip(lines[2])
-	if !strings.Contains(state, frame+" working") {
-		t.Fatalf("working row without a pane line should animate a loader, got %q", state)
-	}
-	if !m.needsLoaderTick() {
-		t.Fatal("a loader row should keep the startup tick alive")
-	}
-	m.workspace.paneLines = map[string]string{"add-rate-limiting": "Running tests…", "ui-polish": "Compiling…"}
-	m.rebuildRows()
-	if m.rail.HasWorkingLoader() {
-		t.Fatal("a quotable pane line should retire the loader")
+func TestFullRowAnimatesLoaderWithoutPaneLine(t *testing.T) {
+	for _, density := range []struct {
+		name string
+		rows int
+	}{{"compact", 1}, {"comfortable", 3}} {
+		for _, state := range []string{status.Starting, status.Working} {
+			for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced} {
+				t.Run(density.name+"/"+state+"/"+string(mode), func(t *testing.T) {
+					m := previewModel(state, "")
+					m.prefs.fullLayout = true
+					m.prefs.comfortableRows = density.rows == 3
+					m.prefs.glyphMode = mode
+					m.workspace.sessions[0].LastPrompt = "Run the tests"
+					m.rebuildRows()
+
+					cell := func() string {
+						t.Helper()
+						row := sessionRow(t, m, "boot")
+						lines := uitheme.SplitLines(m.renderTreeRow(row, false, m.layout.width-1, 0, uitheme.PanelHex()))
+						if len(lines) != density.rows {
+							t.Fatalf("row painted %d lines, want %d", len(lines), density.rows)
+						}
+						return ansi.Strip(lines[density.rows-1])
+					}
+					glyphs := presentation.GlyphsFor(mode)
+					for phase := range 2 {
+						want := glyphs.StartupFrame(phase) + " " + state
+						if got := cell(); !strings.Contains(got, want) || strings.Contains(got, "Run the tests") {
+							t.Fatalf("reply cell = %q, want loader %q", got, want)
+						}
+						if _, cmd := m.Update(uistartup.TickMsg{}); cmd == nil {
+							t.Fatal("loader row should keep the startup tick alive")
+						}
+					}
+
+					m.workspace.paneLines = map[string]string{"boot": "Running tests…"}
+					m.rebuildRows()
+					loader := glyphs.StartupFrame(m.startup.LoadPhase) + " " + state
+					if got := cell(); !strings.Contains(got, glyphs.ReplyGlyph+" Running tests…") || strings.Contains(got, loader) {
+						t.Fatalf("reply cell = %q, want pane line in place of loader %q", got, loader)
+					}
+					if m.rail.HasWorkingLoader() {
+						t.Fatal("a quotable pane line should retire the working loader")
+					}
+
+					m.workspace.paneLines = nil
+					setRailSessionStatus(m, "boot", status.Idle)
+					if got := cell(); strings.Contains(got, loader) {
+						t.Fatalf("settled row kept loader %q in %q", loader, got)
+					}
+					if m.needsLoaderTick() {
+						t.Fatal("settled row should let the startup tick stop")
+					}
+				})
+			}
+		}
 	}
 }
 

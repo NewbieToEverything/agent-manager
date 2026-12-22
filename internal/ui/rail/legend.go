@@ -64,10 +64,11 @@ func (m Model) RowLegend(ctx LegendContext) Legend {
 		})}
 	}
 	if m.showArchived {
-		return Legend{Title: "Archived", Pairs: boundPairs([][2]string{
-			{k(keybind.Editor), "editor"}, {k(keybind.Rename), "rename"}, {k(keybind.Move), "move"},
-			m.archiveRestoreLegend(ctx), {k(keybind.Delete), "delete"},
-		})}
+		pairs := [][2]string{{k(keybind.Editor), "editor"}, {k(keybind.Rename), "rename"}, {k(keybind.Move), "move"}}
+		if ctx.Row.Kind == SessionRow {
+			pairs = append(pairs, [2]string{k(keybind.CopyReply), "copy"})
+		}
+		return Legend{Title: "Archived", Pairs: boundPairs(append(pairs, m.archiveRestoreLegend(ctx), [2]string{k(keybind.Delete), "delete"}))}
 	}
 	if ctx.Row.Kind == GroupRow {
 		foldAction := "fold"
@@ -99,7 +100,8 @@ func (m Model) RowLegend(ctx LegendContext) Legend {
 	if session.IsShell {
 		// A shell has no conversation, so the keys that would prompt,
 		// review or fork one are left off rather than offered and refused.
-		title, leads, hint, conversation = "Shell", nil, "", nil
+		// Its copy menu still holds its name, id and directory.
+		title, leads, hint, conversation = "Shell", nil, "", conversation[:1]
 	}
 	pairs := [][2]string{{k(keybind.Open), enterHint}, {k(keybind.Attach), attachHint}}
 	if !ctx.MouseDisabled {
@@ -250,7 +252,7 @@ func boundPairs(pairs [][2]string) [][2]string {
 func (ctx LegendContext) glyph(actions ...string) string {
 	joined := ""
 	for _, action := range actions {
-		glyph := ctx.ListKeys.Binding(action).Text("/", ctx.GlyphMode.Effective() == presentation.GlyphModeAdvanced)
+		glyph := ctx.ListKeys.Binding(action).Text("/", ctx.GlyphMode.Effective() != presentation.GlyphModeBasic)
 		if glyph == "" {
 			continue
 		}
@@ -296,7 +298,7 @@ func (m Model) RemoteLegend(ctx LegendContext, row RemoteRow, collapsed bool) Le
 	if row.Terminal {
 		title, kill, leads = "Shell", "close", nil
 	}
-	pairs := [][2]string{{k(keybind.Open, keybind.Attach), "attach over SSH"}, {k(keybind.Kill), kill}, {k(keybind.Rename), "rename"}}
+	pairs := [][2]string{{k(keybind.Open, keybind.Attach), "attach over SSH"}, {k(keybind.Kill), kill}, {k(keybind.Rename), "rename"}, {k(keybind.CopyReply), "copy"}}
 	if !row.Terminal {
 		pairs = append(pairs, [2]string{k(keybind.Delete), "delete"})
 	}

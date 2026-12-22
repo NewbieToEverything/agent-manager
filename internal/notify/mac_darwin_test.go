@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestInstallHelperSound(t *testing.T) {
@@ -20,35 +22,25 @@ func TestInstallHelperSound(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			name, err := installHelperSound(detail.macSound)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if want := "agent-manager-" + detail.macSound + ".aiff"; name != want {
 				t.Fatalf("sound name = %q, want %q", name, want)
 			}
 			path := filepath.Join(home, "Library", "Sounds", name)
 			got, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			want, err := os.ReadFile(filepath.Join("/System/Library/Sounds", detail.macSound+".aiff"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if !bytes.Equal(got, want) {
 				t.Fatal("installed sound differs from the system sound")
 			}
 			installed := time.Unix(1000, 0)
-			if err := os.Chtimes(path, installed, installed); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, os.Chtimes(path, installed, installed))
 			if reused, err := installHelperSound(detail.macSound); err != nil || reused != name {
 				t.Fatalf("reuse sound = %q, %v", reused, err)
 			}
 			info, err := os.Stat(path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if !info.ModTime().Equal(installed) {
 				t.Fatal("existing sound was rewritten")
 			}
@@ -59,9 +51,7 @@ func TestInstallHelperSound(t *testing.T) {
 func TestInstallHelperSoundWriteFailure(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	if err := os.WriteFile(filepath.Join(home, "Library"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(home, "Library"), nil, 0o644))
 	if _, err := installHelperSound("Funk"); err == nil {
 		t.Fatal("install succeeded with a file blocking the sound directory")
 	}
@@ -84,15 +74,11 @@ func TestHelperPostsLiveBanner(t *testing.T) {
 		t.Skip("set AM_NOTIFY_LIVE=1 to post a real banner")
 	}
 	base, err := os.UserConfigDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	// Notification Center refuses bundles under the temp directory, so the
 	// live bundle sits beside the real one under Application Support.
 	dir := filepath.Join(base, "agent-manager-live-test")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(dir, 0o755))
 	defer restore()()
 	configDir = func() (string, error) { return dir, nil }
 	for _, kind := range []Kind{Waiting, Finished, Errored} {
@@ -104,16 +90,12 @@ func TestHelperPostsLiveBanner(t *testing.T) {
 		})
 	}
 	source, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if source, err = filepath.EvalSymlinks(source); err != nil {
 		t.Fatal(err)
 	}
 	helperPath, err := materializeHelper(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	bundle := filepath.Dir(filepath.Dir(filepath.Dir(helperPath)))
 	if _, err := os.Stat(filepath.Join(bundle, "Contents", "Resources", "source")); err != nil {
 		t.Fatalf("bundle stamp missing: %v", err)
@@ -122,9 +104,7 @@ func TestHelperPostsLiveBanner(t *testing.T) {
 		t.Fatalf("the bundle the manager posts through is not sealed: %v", err)
 	}
 	entries, err := os.ReadDir(helperHome(dir, source))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, entry := range entries {
 		if strings.HasPrefix(entry.Name(), ".staging.") {
 			t.Fatalf("staging left behind: %s", entry.Name())
@@ -139,36 +119,24 @@ func TestUpgradePublishesBesideTheRunningBuild(t *testing.T) {
 		t.Skip("set AM_NOTIFY_LIVE=1 to build a real signed bundle")
 	}
 	base, err := os.UserConfigDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	dir := filepath.Join(base, "agent-manager-live-test")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(dir, 0o755))
 	defer restore()()
 	configDir = func() (string, error) { return dir, nil }
 	running, err := materializeHelper(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	source, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if source, err = filepath.EvalSymlinks(source); err != nil {
 		t.Fatal(err)
 	}
 	// An in-place upgrade is a new mtime on the same path, which is what
 	// the build is named after.
 	later := time.Now().Add(time.Hour)
-	if err := os.Chtimes(source, later, later); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Chtimes(source, later, later))
 	upgraded, err := materializeHelper(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if upgraded == running {
 		t.Fatal("the upgrade reused the path the running manager launches from")
 	}
@@ -185,13 +153,9 @@ func TestConcurrentMaterializeAgreesOnOneBundle(t *testing.T) {
 		t.Skip("set AM_NOTIFY_LIVE=1 to build a real signed bundle")
 	}
 	base, err := os.UserConfigDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	dir := filepath.Join(base, "agent-manager-live-test")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(dir, 0o755))
 	defer restore()()
 	configDir = func() (string, error) { return dir, nil }
 	var wg sync.WaitGroup

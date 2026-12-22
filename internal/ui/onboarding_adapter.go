@@ -168,7 +168,7 @@ func (m *Model) setupKeys() uionboarding.Keys {
 		if len(keys) == 0 {
 			return ""
 		}
-		return keybind.Keys(keys[0]).Text("", m.prefs.glyphMode.Effective() == presentation.GlyphModeAdvanced)
+		return keybind.Keys(keys[0]).Text("", m.prefs.glyphMode.Effective() != presentation.GlyphModeBasic)
 	}
 	list := m.services.listKeys
 	enter, detach := first(list, keybind.Open), first(m.services.keys, keybind.Detach)

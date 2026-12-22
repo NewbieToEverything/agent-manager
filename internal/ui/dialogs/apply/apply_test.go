@@ -11,6 +11,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func openStore(t *testing.T) *store.Store {
@@ -109,9 +111,7 @@ func TestRenameRefusesAReplacedRow(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	captured, err := st.Get(id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	captured.TmuxSocket = "elsewhere"
 
 	_, err = Rename(Sources{Store: st, Panes: noPanes{}}, fixedProbe{}, Request{
@@ -135,15 +135,9 @@ func TestForkRefusesASourceThatRestartedWhileQueued(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	source, err := st.Get("source")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SetAgentSessionID("source", "restarted-conversation"); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SetAgentLaunchedAt("source", time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
+	testenv.Must(t, st.SetAgentSessionID("source", "restarted-conversation"))
+	testenv.Must(t, st.SetAgentLaunchedAt("source", time.Now()))
 
 	_, err = Fork(Sources{Store: st, Lifecycle: placedLauncher{}, Config: config.Config{Tools: map[string]config.Tool{"claude": {Command: "cat", ForkCommand: "tool {id}"}}}}, fixedProbe{}, ForkRequest{
 		Source: source,

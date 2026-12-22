@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // Production code reaches the status bar through reportErr, clearErr,
@@ -15,18 +17,14 @@ import (
 // instead of the whole bar.
 func TestStatusBarWritesGoThroughItsMethods(t *testing.T) {
 	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	fset := token.NewFileSet()
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") || strings.HasPrefix(name, "statusbar_adapter") {
 			continue
 		}
 		src, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		file, err := parser.ParseFile(fset, name, src, 0)
 		if err != nil {
 			t.Fatalf("parse %s: %v", name, err)

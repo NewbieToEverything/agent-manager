@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestLineKeepsThePromptOutAndSplitsWorktreePaths(t *testing.T) {
@@ -28,9 +30,7 @@ func TestLineKeepsThePromptOutAndSplitsWorktreePaths(t *testing.T) {
 		t.Fatalf("line = %s", raw)
 	}
 	var payload envelope
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal([]byte(raw), &payload))
 	if payload.Session.Directory != "/src/api" || payload.Session.Worktree != "/src/api-worktrees/am-x" || payload.Session.SpawnedBy != "" || payload.Session.Conversation != "conv-1" {
 		t.Fatalf("session = %+v", payload.Session)
 	}
@@ -67,9 +67,7 @@ func TestLineCarriesTheNotificationTitleAndBody(t *testing.T) {
 		Notification: &NotificationInfo{Kind: "waiting", Title: "deploy · api · claude", Body: "◆ Waiting: ship it?"},
 	}
 	var payload envelope
-	if err := json.Unmarshal(Line(ev, "dev"), &payload); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal(Line(ev, "dev"), &payload))
 	if payload.Event != EventNotification || payload.Notification == nil || *payload.Notification != (notificationJSON{Kind: "waiting", Title: "deploy · api · claude", Body: "◆ Waiting: ship it?"}) {
 		t.Fatalf("payload = %+v", payload)
 	}

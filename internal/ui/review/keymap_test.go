@@ -9,6 +9,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // The footer reads the keymap, so it still says what it said when it was
@@ -130,9 +132,7 @@ func defaultHelpKey() keybind.Binding { return keybind.DefaultList().Binding(key
 // answers to, and leaves the footer and the map when nothing is left.
 func TestHelpRowNamesTheConfiguredKey(t *testing.T) {
 	key, err := keybind.Parse("H")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	m := New(false)
 	for _, tc := range []struct {
 		binding keybind.Binding

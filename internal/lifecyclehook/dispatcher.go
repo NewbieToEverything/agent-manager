@@ -92,17 +92,22 @@ func New(opts Options) *Dispatcher {
 	return d
 }
 
-func (d *Dispatcher) Emit(ev Event) {
+func (d *Dispatcher) Emit(ev Event) { d.TryEmit(ev) }
+
+// TryEmit queues one event and reports whether it did. A dispatcher that is
+// shutting down refuses it. An event dropped from a full queue counts as
+// accepted, because the drop is recorded as a hook failure.
+func (d *Dispatcher) TryEmit(ev Event) bool {
 	d.mu.Lock()
 	if d.shutdown {
 		d.mu.Unlock()
-		return
+		return false
 	}
 	d.startLocked()
 	if len(d.waiting) >= QueueCap {
 		if !d.allow(ev.Name) {
 			d.mu.Unlock()
-			return
+			return true
 		}
 		d.failWG.Add(1)
 		d.mu.Unlock()
@@ -110,11 +115,12 @@ func (d *Dispatcher) Emit(ev Event) {
 			defer d.failWG.Done()
 			d.writeAllowed(ev.Name, ev, "", "queue full, dropped "+ev.Name, "")
 		}()
-		return
+		return true
 	}
 	d.waiting = append(d.waiting, ev)
 	d.cond.Signal()
 	d.mu.Unlock()
+	return true
 }
 
 func (d *Dispatcher) startLocked() {

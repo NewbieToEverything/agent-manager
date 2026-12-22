@@ -3,14 +3,14 @@ package cli
 import (
 	"bytes"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestPromptsAddReplacesANameGivenWithSurroundingSpaces(t *testing.T) {
 	configDir := t.TempDir()
 	var out bytes.Buffer
-	if err := runPromptsAdd(&out, []string{"Role", "one"}, configDir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, runPromptsAdd(&out, []string{"Role", "one"}, configDir))
 	if err := runPromptsAdd(&out, []string{" Role ", "two"}, configDir); err != nil {
 		t.Fatalf("re-adding with spaces: %v", err)
 	}

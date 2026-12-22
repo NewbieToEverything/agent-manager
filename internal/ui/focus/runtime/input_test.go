@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/tmux"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // A row whose creation, launch or socket moved since the write was queued
@@ -51,9 +53,7 @@ func TestWriterRecordsAPromptOnTheCurrentLaunch(t *testing.T) {
 		t.Fatalf("result = %+v, want the prompt recorded on %q", result, current.ID)
 	}
 	updated, err := st.Get(current.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if updated.LastPrompt != "hello" {
 		t.Fatalf("LastPrompt = %q, want the receipt", updated.LastPrompt)
 	}
@@ -70,9 +70,7 @@ func TestWriterRefusesAStalePromptReceipt(t *testing.T) {
 		t.Fatal("a stale prompt receipt was accepted")
 	}
 	updated, err := st.Get(current.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if updated.LastPrompt != "" {
 		t.Fatalf("LastPrompt = %q, want it untouched", updated.LastPrompt)
 	}

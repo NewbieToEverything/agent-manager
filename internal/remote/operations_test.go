@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // recorder answers every call with stdout and keeps the words each one ran.
@@ -162,9 +165,7 @@ func TestOperationArgv(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			c, calls := recorder(t, `{"version":1,"id":"a1","terminal_id":"a1","session":{"id":"a1"},"terminal":{"id":"a1"}}`)
-			if err := tc.run(context.Background(), c); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, tc.run(context.Background(), c))
 			want := append([]string{"agent-manager"}, tc.want...)
 			if len(*calls) != 1 || !slices.Equal((*calls)[0], want) {
 				t.Fatalf("ran %q, want %q", *calls, want)
@@ -295,10 +296,25 @@ func TestSnapshot(t *testing.T) {
 			if trouble := TroubleOf(err); err != nil && trouble != tc.trouble {
 				t.Fatalf("TroubleOf = %d, want %d", trouble, tc.trouble)
 			}
-			if tc.want == "" && (!snapshot.ManagerAwake || len(snapshot.Sessions) != 1 || snapshot.Sessions[0].ID != "a1" || snapshot.Groups[0].Path != "team") {
+			if tc.want == "" && (!snapshot.ManagerAwake || len(snapshot.Sessions) != 1 || snapshot.Sessions[0].ID != "a1" || snapshot.Sessions[0].SpawnedBy != "" || snapshot.Groups[0].Path != "team") {
 				t.Fatalf("Snapshot = %+v", snapshot)
 			}
 		})
+	}
+}
+
+func TestSnapshotWithCreatorDecodesIntoOldShape(t *testing.T) {
+	snapshot := sessioncmd.Snapshot{Version: sessioncmd.SnapshotVersion, Sessions: []sessioncmd.Session{{ID: "a1", SpawnedBy: "creator"}}}
+	raw, err := json.Marshal(snapshot)
+	testenv.Must(t, err)
+	c, _ := recorder(t, string(raw))
+	var old struct {
+		Version  int
+		Sessions []struct{ ID string }
+	}
+	testenv.Must(t, c.decode(context.Background(), "gpu", time.Second, &old, "snapshot", "--json"))
+	if old.Version != 1 || len(old.Sessions) != 1 || old.Sessions[0].ID != "a1" {
+		t.Fatalf("old snapshot = %+v", old)
 	}
 }
 

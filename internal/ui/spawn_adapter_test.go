@@ -14,6 +14,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
 	tea "github.com/charmbracelet/bubbletea"
 	"path/filepath"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func formOpen(m *Model) bool { return m.form() != nil }
@@ -119,9 +121,7 @@ func TestWheelScrollsTheQuickModelSheet(t *testing.T) {
 	m.layout.width, m.layout.height = 120, 40
 	answered(m, claudeLike, claudeAnswer)
 	dir := t.TempDir()
-	if err := m.services.store.CreateGroup("work", dir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", dir))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
@@ -246,9 +246,7 @@ func TestFormSpawnsWithTheSavedPromptItShowed(t *testing.T) {
 	m.formPromptFor().Input.SetValue("  task  ")
 	m.form().SetName("saved-launch")
 	m.form().SetDir(t.TempDir())
-	if err := m.services.store.SaveSessionPreset("Role", store.SessionPreset{Name: "Role", Instructions: "external replacement"}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SaveSessionPreset("Role", store.SessionPreset{Name: "Role", Instructions: "external replacement"}))
 	_, cmd := m.submitForm()
 	m.applyCmd(t, cmd)
 	rows := m.sessionRows()

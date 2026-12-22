@@ -102,3 +102,14 @@ func appendLog(path, line string) error {
 	_, err = file.WriteString(line)
 	return errors.Join(err, file.Close())
 }
+
+// LogAnnounceError records in hooks.log a store error that kept an update
+// event from being reported. The manager keeps running, and a later start or
+// check can report the event.
+func LogAnnounceError(dir, event string, err error) {
+	if err == nil {
+		return
+	}
+	line := fmt.Sprintf("%s %s: %s\n", time.Now().UTC().Format(time.RFC3339), event, err.Error())
+	_ = appendLog(filepath.Join(dir, LogFile), line)
+}

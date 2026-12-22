@@ -11,6 +11,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/launch"
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestSessionsCreatePresetPreservesLiteralInstructions(t *testing.T) {
@@ -22,21 +24,15 @@ func TestSessionsCreatePresetPreservesLiteralInstructions(t *testing.T) {
 					h.sessions.loadConfig = testConfigLoader(t, sessionConfig+"\n[tools.sender]\ncommand = \"cat\"\nprompt_mode = \"send\"\n")
 				}
 				instructions := "- keep literal 界 ⇥␍\r\n\t  indented\n\n "
-				if err := h.store.SaveSessionPreset("", store.SessionPreset{Name: "project/reviewer", Instructions: instructions}); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, h.store.SaveSessionPreset("", store.SessionPreset{Name: "project/reviewer", Instructions: instructions}))
 				opts := CreateSessionOptions{Name: "literal", Preset: "project/reviewer", Prompt: task}
 				if mode == "send" {
 					opts.Tool = "sender"
 				}
 				created, err := h.sessions.Create(h.caller.ID, opts)
-				if err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, err)
 				stored, err := h.store.Get(created.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, err)
 				payload := instructions
 				if task := strings.TrimSpace(task); task != "" {
 					payload += "\n\n" + task
@@ -62,9 +58,7 @@ func TestSessionsCreatePresetRefusesBeforeSpawnSideEffects(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newSessionHarness(t)
 			before, err := h.driver.Panes()
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			h.sessions.newGit = func() (*git.Driver, error) {
 				t.Fatal("preset refusal reached worktree preparation")
 				return nil, errors.New("unexpected git")
@@ -89,9 +83,7 @@ func TestSessionsCreatePresetRefusesBeforeSpawnSideEffects(t *testing.T) {
 func TestSessionsCreatePresetCatalogFailureDoesNotFallBack(t *testing.T) {
 	h := newSessionHarness(t)
 	db, err := sql.Open("sqlite", filepath.Join(h.sessions.configDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer db.Close()
 	if _, err := db.Exec("ALTER TABLE session_presets RENAME COLUMN instructions TO unavailable"); err != nil {
 		t.Fatal(err)
@@ -111,13 +103,9 @@ func TestSessionsCreatePresetCatalogFailureDoesNotFallBack(t *testing.T) {
 	}
 	// No selection still uses the existing native task path even if the catalog cannot be read.
 	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "plain", Prompt: " \t plain task \r\n"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	stored, err := h.store.Get(created.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	expected := launch.OnRequestCoordinationNote + "\n\n" + launch.RenameAvailableNote + "\n\nplain task"
 	if stored.LaunchPrompt != expected {
 		t.Fatalf("plain task changed: %q", stored.LaunchPrompt)
@@ -128,35 +116,23 @@ func TestSessionsCreatePresetReadsFreshWithoutRewritingQueuedPrompt(t *testing.T
 	h := newSessionHarness(t)
 	h.sessions.loadConfig = testConfigLoader(t, sessionConfig+"\n[tools.sender]\ncommand = \"cat\"\nprompt_mode = \"send\"\nrevive_command = \"cat\"\n")
 	preset := store.SessionPreset{Name: "project/reviewer", Instructions: "  old instructions\n"}
-	if err := h.store.SaveSessionPreset("", preset); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.SaveSessionPreset("", preset))
 	opts := CreateSessionOptions{Name: "old", Tool: "sender", Preset: preset.Name, Prompt: " \t task \n"}
 	old, err := h.sessions.Create(h.caller.ID, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	original, err := h.store.Get(old.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	expectedOld := launch.OnRequestCoordinationNote + "\n\n" + launch.RenameAvailableNote + "\n\n  old instructions\n\n\ntask"
 	if !slices.Equal(original.PendingInputs, []string{expectedOld}) {
 		t.Fatalf("old queued prompt: %q", original.PendingInputs)
 	}
 	preset.Instructions = "\t new instructions\r\n"
-	if err := h.store.SaveSessionPreset(preset.Name, preset); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.SaveSessionPreset(preset.Name, preset))
 	opts.Name = "new"
 	fresh, err := h.sessions.Create(h.caller.ID, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	current, err := h.store.Get(fresh.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	expectedNew := launch.OnRequestCoordinationNote + "\n\n" + launch.RenameAvailableNote + "\n\n\t new instructions\r\n\n\ntask"
 	if !slices.Equal(current.PendingInputs, []string{expectedNew}) {
 		t.Fatalf("fresh prompt: %q", current.PendingInputs)
@@ -181,9 +157,7 @@ func TestSessionsCreatePresetReadsFreshWithoutRewritingQueuedPrompt(t *testing.T
 	if _, err := h.sessions.Create(h.caller.ID, opts); err == nil {
 		t.Fatal("deleted preset silently fell back")
 	}
-	if err := h.driver.Kill(fresh.ID); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.driver.Kill(fresh.ID))
 	if _, err := h.sessions.Revive(h.caller.ID, fresh.ID); err != nil {
 		t.Fatalf("revive reread deleted preset: %v", err)
 	}
@@ -191,25 +165,17 @@ func TestSessionsCreatePresetReadsFreshWithoutRewritingQueuedPrompt(t *testing.T
 
 func TestSessionsCreateWithoutPresetKeepsTaskNormalization(t *testing.T) {
 	h := newSessionHarness(t)
-	if err := h.store.SaveSessionPreset("", store.SessionPreset{Name: "unused", Instructions: "unselected instructions"}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.SaveSessionPreset("", store.SessionPreset{Name: "unused", Instructions: "unselected instructions"}))
 	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "plain", Prompt: " \t plain task \r\n"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	stored, err := h.store.Get(created.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	expected := launch.OnRequestCoordinationNote + "\n\n" + launch.RenameAvailableNote + "\n\nplain task"
 	if stored.LaunchPrompt != expected {
 		t.Fatalf("no-preset prompt changed: %q", stored.LaunchPrompt)
 	}
 	dashed, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "dashed", Prompt: " \t - legacy flag \n"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	stored, err = h.store.Get(dashed.ID)
 	if err != nil || !strings.HasSuffix(stored.LaunchPrompt, "- legacy flag") || strings.HasPrefix(stored.LaunchPrompt, "-") {
 		t.Fatalf("dash prompt = %q, err %v", stored.LaunchPrompt, err)
@@ -219,13 +185,9 @@ func TestSessionsCreateWithoutPresetKeepsTaskNormalization(t *testing.T) {
 func TestSessionsCreatePresetIgnoresUnrelatedInstructionBodies(t *testing.T) {
 	h := newSessionHarness(t)
 	raw := "\t literal\r\n界"
-	if err := h.store.SaveSessionPreset("", store.SessionPreset{Name: "selected", Instructions: raw}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.SaveSessionPreset("", store.SessionPreset{Name: "selected", Instructions: raw}))
 	db, err := sql.Open("sqlite", filepath.Join(h.sessions.configDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer db.Close()
 	// An unrelated row that a catalog scan cannot decode must not affect single-name resolution.
 	for _, query := range []string{

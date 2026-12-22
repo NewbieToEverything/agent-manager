@@ -13,6 +13,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 type backdropTick struct{}
@@ -54,9 +56,7 @@ func TestFillBackdropRedrawsNarrowKeycap(t *testing.T) {
 		t.Skip("tmux is not installed")
 	}
 	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	// Keep the Unix socket below tmux's path limit, including on macOS.
 	t.Setenv("TMPDIR", "/tmp")
 	socket := filepath.Join(t.TempDir(), "tmux.sock")
@@ -84,17 +84,14 @@ func TestFillBackdropRedrawsNarrowKeycap(t *testing.T) {
 		return strings.SplitN(string(output), "\n", 2)[0]
 	}
 	waitFor := func(want string) string {
-		deadline := time.Now().Add(12 * time.Second)
 		var line string
-		for time.Now().Before(deadline) {
+		if !testenv.WaitFor(12*time.Second, func() bool {
 			line = capture()
-			if strings.Contains(line, want) {
-				return line
-			}
-			time.Sleep(50 * time.Millisecond)
+			return strings.Contains(line, want)
+		}) {
+			t.Fatalf("screen did not show %q; last row %q", want, line)
 		}
-		t.Fatalf("screen did not show %q; last row %q", want, line)
-		return ""
+		return line
 	}
 	waitFor("AAAAAAAAAA")
 	line := waitFor("BBBBBBBB")

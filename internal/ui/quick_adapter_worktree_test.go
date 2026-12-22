@@ -10,6 +10,8 @@ import (
 	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestQuickWorktreePresentationSurvivesExpiry(t *testing.T) {
@@ -49,9 +51,7 @@ func TestQuickToggleSeesARepoInitialisedWhileOpen(t *testing.T) {
 	root := t.TempDir()
 	dir, seed := filepath.Join(root, "plain"), filepath.Join(root, "seed")
 	for _, path := range []string{dir, seed} {
-		if err := os.MkdirAll(path, 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.MkdirAll(path, 0o755))
 	}
 	// git init can outlast WorktreeLookupTTL on Windows, so the repo is built
 	// before the answer is cached and only moved into place after.
@@ -73,9 +73,7 @@ func TestQuickToggleSeesARepoInitialisedWhileOpen(t *testing.T) {
 		t.Fatalf("a plain directory took the toggle: on %t error %q", m.quickWorktreeOn(), m.errBar.text)
 	}
 
-	if err := os.Rename(filepath.Join(seed, ".git"), filepath.Join(dir, ".git")); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Rename(filepath.Join(seed, ".git"), filepath.Join(dir, ".git")))
 	ageWorktreeAnswer(m, m.quickTargetDir())
 	applyQuickKeyCmd(t, m, tea.KeyMsg{Type: tea.KeyCtrlT})
 	if view := ansi.Strip(m.viewQuickBar(160, 6)); !m.quickWorktreeOn() || !strings.Contains(view, m.glyphs().WorktreeGlyph+" on") {

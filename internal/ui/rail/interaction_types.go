@@ -31,12 +31,16 @@ type autoscrollState struct {
 }
 
 type reorderState struct {
-	active     bool
-	lift       int
-	key        string
-	dragging   bool
-	moved      bool
-	offset     int
+	active          bool
+	lift            int
+	key             string
+	dragging        bool
+	moved           bool
+	offset          int
+	connectionSwaps []Mutation
+	// cancelling holds an Escape pressed while a move was still saving,
+	// so the undo is planned from the moves that actually landed.
+	cancelling bool
 	drop       *dropTarget
 	autoscroll autoscrollState
 }
@@ -45,6 +49,10 @@ type menuItem struct {
 	label  string
 	action ActionKind
 	danger bool
+	// key is the entry's own letter, taken before the list keys, for a
+	// menu whose entries have no list key of their own.
+	key  string
+	copy Copy
 }
 
 type rowMenu struct {
@@ -59,6 +67,8 @@ type rowMenu struct {
 	items            []menuItem
 	index            int
 	anchorX, anchorY int
+	// atRow places the menu beside its row, for one a key opened.
+	atRow bool
 }
 
 type ActionKind uint8
@@ -93,11 +103,20 @@ const (
 	OpenReview
 	CancelEnd
 	NewConnection
+	CopyMenu
+	CopyValue
 )
 
 type Intent struct {
 	Kind   ActionKind
 	Target Selection
+	Copy   Copy
+}
+
+// Copy is the value a CopyValue intent puts on the clipboard, with what it
+// is and whose, for the confirmation.
+type Copy struct {
+	What, Value, Session string
 }
 
 type MutationKind uint8
@@ -109,6 +128,7 @@ const (
 	PlaceSession
 	PlaceSessionBefore
 	MoveGroup
+	SwapConnection
 )
 
 // Mutation is a caller-shaped persistence request. Root executes it with
@@ -122,8 +142,13 @@ type Mutation struct {
 	Path          string
 	TargetPath    string
 	GroupSiblings []string
+	// Host is the connection a swap moves and TargetHost the one it trades
+	// places with.
+	Host          string
+	TargetHost    string
 	Collapsed     []string
 	HostCollapsed []HostFold
+	Lift          int
 	OffsetDelta   int
 	Refresh       bool
 	FinishReorder bool
@@ -143,6 +168,7 @@ type KeyContext struct {
 	ArrowStep      bool
 	StepInAttaches bool
 	EnterFocuses   bool
+	Saving         bool
 }
 
 type MouseContext struct {

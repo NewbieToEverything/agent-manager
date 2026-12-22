@@ -6,6 +6,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/google/uuid"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // Restart has to hold for every CLI the manager ships with, not just the one
@@ -13,9 +15,7 @@ import (
 // session does, and never reaches for a resume, continue or fork command.
 func TestRestartLaunchIsAFreshStartForEveryShippedTool(t *testing.T) {
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(cfg.Tools) < 6 {
 		t.Fatalf("built-in tools = %d, expected every shipped CLI", len(cfg.Tools))
 	}

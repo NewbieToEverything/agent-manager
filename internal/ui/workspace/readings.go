@@ -34,27 +34,34 @@ func ComputerLines(r Readings, net Net, width int, mode presentation.GlyphMode) 
 		}
 		return render(label, percent, extra, uitheme.Gauge(percent, barWidth, false, mode))
 	}
+	// wrapped is a meter whose extra text moves to its own line under the
+	// meter when the two do not fit side by side, so it is never cut.
+	wrapped := func(label string, percent float64, extra string) []string {
+		line := meter(label, percent, true, extra)
+		if ansi.StringWidth(line) <= width {
+			return []string{line}
+		}
+		return []string{meter(label, percent, true, ""),
+			pad + strings.Repeat(" ", 5) + uitheme.SubtleStyle().Render(extra)}
+	}
 
 	lines := []string{pad + uitheme.SubtleStyle().Render("computer")}
-	lines = append(lines,
-		meter("cpu", r.CPUPercent, r.CPUOK, ""),
-		meter("mem", r.MemPercent, r.MemOK, uiframe.HumanBytes(r.MemUsed)+"/"+uiframe.HumanBytes(r.MemTotal)),
-	)
+	lines = append(lines, meter("cpu", r.CPUPercent, r.CPUOK, ""))
+	if r.MemOK {
+		lines = append(lines, wrapped("mem", r.MemPercent,
+			uiframe.HumanBytes(r.MemUsed)+"/"+uiframe.HumanBytes(r.MemTotal))...)
+	} else {
+		lines = append(lines, meter("mem", 0, false, ""))
+	}
 	if r.SwapOK && r.SwapTotal > 0 {
 		// Percent is used/total of the current swap allocation (macOS
 		// grows the file under pressure; Linux uses the fixed swap size).
-		lines = append(lines, meter("swap", r.SwapPercent, true,
-			uiframe.HumanBytes(r.SwapUsed)+"/"+uiframe.HumanBytes(r.SwapTotal)))
+		lines = append(lines, wrapped("swap", r.SwapPercent,
+			uiframe.HumanBytes(r.SwapUsed)+"/"+uiframe.HumanBytes(r.SwapTotal))...)
 	}
 	if r.DiskOK {
-		extra := uiframe.DiskBytes(r.DiskAvailable) + " available"
-		line := meter("disk", r.DiskPercent, true, extra)
-		if ansi.StringWidth(line) > width {
-			lines = append(lines, meter("disk", r.DiskPercent, true, ""),
-				pad+strings.Repeat(" ", 5)+uitheme.SubtleStyle().Render(extra))
-		} else {
-			lines = append(lines, line)
-		}
+		lines = append(lines, wrapped("disk", r.DiskPercent,
+			uiframe.DiskBytes(r.DiskAvailable)+" available")...)
 	} else {
 		lines = append(lines, meter("disk", 0, false, ""))
 	}

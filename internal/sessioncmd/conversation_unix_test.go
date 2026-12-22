@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/conversation"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // Hermes names a /branch or /resume only in the crumb it writes as it
@@ -23,9 +25,7 @@ func TestSettleConversationReadsHermesOnceItHasClosed(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	agentFile := manager.AgentFile(sess.ID)
 	shell := exec.Command("sh", "-c", `sh -c "echo \$\$ > `+pidFile+`; exec sleep 60"; `+conversation.EndedCommand(agentFile))
-	if err := shell.Start(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, shell.Start())
 	exited := make(chan struct{})
 	go func() {
 		shell.Wait()
@@ -36,9 +36,7 @@ func TestSettleConversationReadsHermesOnceItHasClosed(t *testing.T) {
 		syscall.Kill(agentPID, syscall.SIGKILL)
 		<-exited
 	})
-	if err := os.WriteFile(agentFile, []byte(strconv.Itoa(agentPID)+" 0 /dev/ttys029\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(agentFile, []byte(strconv.Itoa(agentPID)+" 0 /dev/ttys029\n"), 0o644))
 	writeHermesCrumb(t, hermesHome, sess.Cwd, "20261008_005341_0d388a", time.Now())
 
 	settled, err := SettleConversation(st, manager, sess, "hermes", false, 0)
@@ -59,12 +57,14 @@ func TestSettleConversationReadsHermesOnceItHasClosed(t *testing.T) {
 }
 func readPIDFile(t *testing.T, path string) int {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	var pid int
+	if !testenv.WaitFor(5*time.Second, func() bool {
 		data, _ := os.ReadFile(path)
-		if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
-			return pid
-		}
+		var err error
+		pid, err = strconv.Atoi(strings.TrimSpace(string(data)))
+		return err == nil
+	}) {
+		t.Fatalf("no pid in %s", path)
 	}
-	t.Fatalf("no pid in %s", path)
-	return 0
+	return pid
 }

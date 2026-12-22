@@ -1,9 +1,11 @@
 # Default: maintainer or any collaborator.
 * @YoanWai @wainmann/collaborators
 
-# Maintainer-only: everything under .github (workflows, this file, templates),
+# Maintainer-only: everything under .github (this file, templates, Dependabot config),
 # security, governance, installers, license, and release publishing.
 /.github/ @YoanWai
+# Workflows: maintainer or the review team.
+/.github/workflows/ @YoanWai @wainmann/collaborators
 /SECURITY.md @YoanWai
 /GOVERNANCE.md @YoanWai
 /MAINTAINERS.md @YoanWai

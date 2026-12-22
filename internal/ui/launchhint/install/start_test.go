@@ -8,6 +8,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/ui/composer"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func withSeam[T any](t *testing.T, seam *T, value T) {
@@ -23,16 +25,10 @@ func TestRunSettleReadsTheStatusAndCleansUp(t *testing.T) {
 	dir := t.TempDir()
 	statusFile := filepath.Join(dir, "install.status")
 	script := filepath.Join(dir, "install.sh")
-	if err := os.WriteFile(statusFile, []byte("0"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(statusFile, []byte("0"), 0o600))
+	testenv.Must(t, os.WriteFile(script, []byte("#!/bin/sh\n"), 0o700))
 	image := filepath.Join(dir, "prompt.png")
-	if err := os.WriteFile(image, []byte("image"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(image, []byte("image"), 0o600))
 	onPath(t, "am-fake-cli")
 
 	result, err := RunSettle(Services{}, SettleRequest{Pending: Pending{
@@ -44,9 +40,7 @@ func TestRunSettleReadsTheStatusAndCleansUp(t *testing.T) {
 		Images:     []composer.Attachment{{ID: 1, Path: image}},
 	}})
 
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if result.State != Ready {
 		t.Fatalf("state = %v, want the binary reported ready", result.State)
 	}
@@ -62,9 +56,7 @@ func TestRunSettleReadsTheStatusAndCleansUp(t *testing.T) {
 func TestRunSettleKeepsAnUnreadableStatus(t *testing.T) {
 	dir := t.TempDir()
 	statusDir := filepath.Join(dir, "status-dir")
-	if err := os.Mkdir(statusDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(statusDir, 0o700))
 
 	_, err := RunSettle(Services{}, SettleRequest{Pending: Pending{
 		SessionID:  "installer",
@@ -83,9 +75,7 @@ func TestRunSettleKeepsAnUnreadableStatus(t *testing.T) {
 func TestRunSettleReportsAMissingBinary(t *testing.T) {
 	dir := t.TempDir()
 	statusFile := filepath.Join(dir, "install.status")
-	if err := os.WriteFile(statusFile, []byte("0"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(statusFile, []byte("0"), 0o600))
 	withSeam(t, &CheckInstalled, func(binary string) error {
 		return config.MissingToolError{Binary: binary}
 	})
@@ -97,9 +87,7 @@ func TestRunSettleReportsAMissingBinary(t *testing.T) {
 		StatusFile: statusFile,
 	}})
 
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if result.State != BinaryMissing {
 		t.Fatalf("state = %v, want the binary reported missing", result.State)
 	}

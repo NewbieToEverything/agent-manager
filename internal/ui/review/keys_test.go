@@ -7,15 +7,15 @@ import (
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	"github.com/YoanWai/agent-manager/internal/ui/review"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestConfiguredHelpKeepsDraftAndConfirmationPriority(t *testing.T) {
 	model, _ := loadedReview(t)
 	parsedKey, err := keybind.Parse("H")
 	binding := keybind.Keys(parsedKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	ctx := review.KeyContext{CodeHeight: 10, HelpKey: binding}
 	if !model.OpenAnnotation() {
 		t.Fatal("annotation did not open")
@@ -40,9 +40,7 @@ func TestHelpBindingCannotStealLocalReviewActions(t *testing.T) {
 		t.Run(spec, func(t *testing.T) {
 			model, _ := loadedReview(t)
 			parsed, err := keybind.Parse(spec)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			binding := keybind.Keys(parsed)
 			result := model.Key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(spec)}, review.KeyContext{HelpKey: binding, CodeHeight: 10})
 			if spec == "b" && result.Navigation != review.NavigationBranchPicker {
@@ -74,9 +72,7 @@ func TestNonconflictingHelpAliasesAndIdleEnter(t *testing.T) {
 		t.Run(test.spec, func(t *testing.T) {
 			model, _ := loadedReview(t)
 			parsed, err := keybind.Parse(test.spec)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			binding := keybind.Keys(parsed)
 			if result := model.Key(test.msg, review.KeyContext{HelpKey: binding}); result.Navigation != review.NavigationHelp {
 				t.Fatalf("Help: %+v", result)
@@ -107,9 +103,7 @@ func TestHelpAliasesCannotOverrideLocalReviewKeys(t *testing.T) {
 		t.Run(test.spec, func(t *testing.T) {
 			model, _ := loadedReview(t)
 			key, err := keybind.Parse(test.spec)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			binding := keybind.Keys(key)
 			if got := review.EffectiveHelpBinding(binding); got.Label() != "" {
 				t.Fatalf("local key advertised for Help: %s", got.Label())

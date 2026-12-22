@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/config"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestCreateAndList(t *testing.T) {
@@ -469,9 +471,7 @@ func TestChoiceRoundTrip(t *testing.T) {
 func TestOpenedWithoutSessionSurvivesAReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
 	s, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, sess := range []Session{
 		{ID: "loose", Name: "shell-1ff0", Tool: "shell", Cwd: "/tmp", OpenedWithoutSession: true},
 		{ID: "mine", Name: "shell-2ee1", Tool: "shell", Cwd: "/tmp"},
@@ -480,9 +480,7 @@ func TestOpenedWithoutSessionSurvivesAReopen(t *testing.T) {
 			t.Fatalf("create %s: %v", sess.ID, err)
 		}
 	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, s.Close())
 	s, err = Open(path)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
@@ -543,18 +541,14 @@ func TestSetAgentLaunchedAtMovesLaunchTimeWithoutRetiringConversation(t *testing
 		t.Fatalf("create: %v", err)
 	}
 	created, err := st.Get("a")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 
 	launchedAt := created.CreatedAt.Add(5 * 24 * time.Hour).In(time.FixedZone("east", 9*3600))
 	if err := st.SetAgentLaunchedAt("a", launchedAt); err != nil {
 		t.Fatalf("launch: %v", err)
 	}
 	got, err := st.Get("a")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.AgentSessionID != "kept" || got.RetiredAgentSessionID != "" {
 		t.Fatalf("conversation = %q retired = %q, want kept and empty", got.AgentSessionID, got.RetiredAgentSessionID)
 	}
@@ -571,9 +565,7 @@ func TestRestartAgentRetiresTheConversationItReplaces(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 	created, err := st.Get("a")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !created.LaunchTime().Equal(created.CreatedAt) {
 		t.Fatalf("launch time before any restart = %v, want the creation time %v", created.LaunchTime(), created.CreatedAt)
 	}
@@ -583,9 +575,7 @@ func TestRestartAgentRetiresTheConversationItReplaces(t *testing.T) {
 		t.Fatalf("restart: %v", err)
 	}
 	got, err := st.Get("a")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.AgentSessionID != "second" || got.RetiredAgentSessionID != "first" {
 		t.Fatalf("after restart: id = %q, retired = %q", got.AgentSessionID, got.RetiredAgentSessionID)
 	}
@@ -600,9 +590,7 @@ func TestRestartAgentRetiresTheConversationItReplaces(t *testing.T) {
 		t.Fatalf("restart: %v", err)
 	}
 	got, err = st.Get("a")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.AgentSessionID != "" || got.RetiredAgentSessionID != "second" {
 		t.Fatalf("after second restart: id = %q, retired = %q", got.AgentSessionID, got.RetiredAgentSessionID)
 	}
@@ -613,9 +601,7 @@ func TestRestartAgentRetiresTheConversationItReplaces(t *testing.T) {
 		t.Fatalf("restart: %v", err)
 	}
 	got, err = st.Get("a")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.RetiredAgentSessionID != "second" {
 		t.Fatalf("retired = %q, want it kept", got.RetiredAgentSessionID)
 	}
@@ -630,32 +616,24 @@ func TestBindAgentSessionIDOnlyBindsTheLaunchItAnswers(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 	created, err := st.Get("a")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 
 	// A session that never restarted stores a zero launch time, and the
 	// capture that read it carries that same zero.
 	bound, err := st.BindAgentSessionID("a", "first", created.AgentLaunchedAt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !bound {
 		t.Fatal("a capture for the current launch should bind")
 	}
 	got, err := st.Get("a")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.AgentSessionID != "first" {
 		t.Fatalf("conversation id = %q, want first", got.AgentSessionID)
 	}
 
 	// A second answer for the same launch arrives after the row is bound.
 	bound, err = st.BindAgentSessionID("a", "second", created.AgentLaunchedAt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if bound {
 		t.Fatal("a bound row must not take another capture")
 	}
@@ -663,27 +641,19 @@ func TestBindAgentSessionIDOnlyBindsTheLaunchItAnswers(t *testing.T) {
 	// A restart clears the id and moves the launch on; an answer from the
 	// launch before it names the conversation the restart dropped.
 	restarted := created.CreatedAt.Add(time.Minute)
-	if err := st.RestartAgent("a", "", restarted); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.RestartAgent("a", "", restarted))
 	bound, err = st.BindAgentSessionID("a", "stale", created.AgentLaunchedAt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if bound {
 		t.Fatal("a capture from the launch before the restart must not bind")
 	}
 	bound, err = st.BindAgentSessionID("a", "fresh", restarted)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !bound {
 		t.Fatal("a capture for the launch now running should bind")
 	}
 	got, err = st.Get("a")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.AgentSessionID != "fresh" {
 		t.Fatalf("conversation id = %q, want fresh", got.AgentSessionID)
 	}
@@ -1049,14 +1019,10 @@ func TestUpdateStatusOnSocketWritesOnlyWhatThisServerOwns(t *testing.T) {
 	st := newTestStore(t)
 	const mine, theirs = "/tmp/mine/agentmgr", "/tmp/theirs/agentmgr"
 	sess := Session{ID: "sess-1", Name: "one", Tool: "claude", Cwd: "/tmp", Status: "working"}
-	if err := st.CreateSession(sess); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.CreateSession(sess))
 
 	written, _, previous, err := st.UpdateStatusOnSocket(sess.ID, "idle", mine)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !written {
 		t.Fatal("an unclaimed row is the polling manager's to write")
 	}
@@ -1064,28 +1030,20 @@ func TestUpdateStatusOnSocketWritesOnlyWhatThisServerOwns(t *testing.T) {
 		t.Fatalf("previous = %q, want the stored status", previous)
 	}
 
-	if err := st.SetTmuxSocket(sess.ID, theirs); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetTmuxSocket(sess.ID, theirs))
 	written, _, _, err = st.UpdateStatusOnSocket(sess.ID, "dead", mine)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if written {
 		t.Fatal("a row claimed by another server must keep its status")
 	}
 	got, err := st.Get(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.Status != "idle" {
 		t.Fatalf("status = %q, want the claim to have held it at idle", got.Status)
 	}
 
 	written, _, _, err = st.UpdateStatusOnSocket(sess.ID, "dead", theirs)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !written {
 		t.Fatal("the server holding the row writes it")
 	}
@@ -1100,23 +1058,17 @@ func TestUpdateStatusOnSocketReportsWhichWriteMovedTheStatus(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "shared.db")
 	open := func() *Store {
 		st, err := Open(path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		t.Cleanup(func() { st.Close() })
 		return st
 	}
 	holder, managers := open(), []*Store{open(), open()}
 	const socket = "/tmp/shared/agentmgr"
 	sess := Session{ID: "sess-1", Name: "one", Tool: "claude", Cwd: "/tmp", Status: "working"}
-	if err := holder.CreateSession(sess); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, holder.CreateSession(sess))
 
 	lock, err := holder.db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	type result struct {
 		written, changed bool
 		err              error
@@ -1129,9 +1081,7 @@ func TestUpdateStatusOnSocketReportsWhichWriteMovedTheStatus(t *testing.T) {
 		}()
 	}
 	time.Sleep(200 * time.Millisecond)
-	if err := lock.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, lock.Rollback())
 
 	changes := 0
 	for range managers {
@@ -1156,36 +1106,22 @@ func TestUpdateStatusOnSocketReportsWhichWriteMovedTheStatus(t *testing.T) {
 func TestRelaunchSnapshotRoundTrip(t *testing.T) {
 	st := newTestStore(t)
 	sess := sample("sess", "g")
-	if err := st.CreateSession(sess); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SetRelaunchSnapshot("sess", map[string]int64{}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.CreateSession(sess))
+	testenv.Must(t, st.SetRelaunchSnapshot("sess", map[string]int64{}))
 	got, err := st.Get("sess")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.RelaunchSnapshot == nil || len(got.RelaunchSnapshot) != 0 {
 		t.Fatalf("empty snapshot decoded to %v, want a non-nil empty map", got.RelaunchSnapshot)
 	}
-	if err := st.SetRelaunchSnapshot("sess", map[string]int64{"conv-1": 123}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetRelaunchSnapshot("sess", map[string]int64{"conv-1": 123}))
 	got, err = st.Get("sess")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(got.RelaunchSnapshot) != 1 || got.RelaunchSnapshot["conv-1"] != 123 {
 		t.Fatalf("snapshot = %v, want conv-1 at 123", got.RelaunchSnapshot)
 	}
-	if err := st.SetRelaunchSnapshot("sess", nil); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetRelaunchSnapshot("sess", nil))
 	got, err = st.Get("sess")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.RelaunchSnapshot != nil {
 		t.Fatalf("nil snapshot cleared to %v, want nil", got.RelaunchSnapshot)
 	}
@@ -1196,27 +1132,17 @@ func TestRelaunchSnapshotRoundTrip(t *testing.T) {
 func TestBindAgentSessionIDClearsTheSnapshot(t *testing.T) {
 	st := newTestStore(t)
 	sess := sample("sess", "g")
-	if err := st.CreateSession(sess); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.CreateSession(sess))
 	launch := time.Now()
-	if err := st.SetAgentLaunchedAt("sess", launch); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SetRelaunchSnapshot("sess", map[string]int64{"conv-1": 123}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetAgentLaunchedAt("sess", launch))
+	testenv.Must(t, st.SetRelaunchSnapshot("sess", map[string]int64{"conv-1": 123}))
 	bound, err := st.BindAgentSessionID("sess", "conv-1", launch)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !bound {
 		t.Fatal("bind refused")
 	}
 	got, err := st.Get("sess")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.AgentSessionID != "conv-1" || got.RelaunchSnapshot != nil {
 		t.Fatalf("after bind: id=%q snapshot=%v, want conv-1 and nil", got.AgentSessionID, got.RelaunchSnapshot)
 	}
@@ -1224,18 +1150,10 @@ func TestBindAgentSessionIDClearsTheSnapshot(t *testing.T) {
 
 func TestRestoreRollsBackRowWhenAncestorWriteFails(t *testing.T) {
 	st := newTestStore(t)
-	if err := st.CreateGroup("zone", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.CreateGroup("zone/inner", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.CreateSession(sample("cafe", "zone/inner")); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SetGroupArchived("zone", true); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.CreateGroup("zone", ""))
+	testenv.Must(t, st.CreateGroup("zone/inner", ""))
+	testenv.Must(t, st.CreateSession(sample("cafe", "zone/inner")))
+	testenv.Must(t, st.SetGroupArchived("zone", true))
 	if _, err := st.db.Exec(`CREATE TRIGGER refuse_ancestor BEFORE UPDATE OF archived ON groups WHEN NEW.name = 'zone' BEGIN SELECT RAISE(ABORT, 'ancestor refused'); END`); err != nil {
 		t.Fatal(err)
 	}
@@ -1243,16 +1161,12 @@ func TestRestoreRollsBackRowWhenAncestorWriteFails(t *testing.T) {
 		t.Fatal("expected ancestor failure")
 	}
 	row, err := st.Get("cafe")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !row.Archived {
 		t.Fatal("failed restore committed the row before ancestors")
 	}
 	groups, err := st.Groups()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, group := range groups {
 		if !group.Archived {
 			t.Fatalf("failed restore changed ancestor %s", group.Name)
@@ -1263,23 +1177,17 @@ func TestRestoreRollsBackRowWhenAncestorWriteFails(t *testing.T) {
 func reportedConversation(t *testing.T, st *Store, id string) Session {
 	t.Helper()
 	got, err := st.Get(id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return got
 }
 
 func TestReportAgentSessionIDFollowsTheLaunchInThePane(t *testing.T) {
 	st := newTestStore(t)
-	if err := st.CreateSession(sample("a", "g")); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.CreateSession(sample("a", "g")))
 	report := func(conversation string, launch int64) ConversationReport {
 		t.Helper()
 		result, err := st.ReportAgentSessionID("a", "claude", conversation, launch)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		return result
 	}
 
@@ -1297,9 +1205,7 @@ func TestReportAgentSessionIDFollowsTheLaunchInThePane(t *testing.T) {
 	if got := report("early", LaunchStamp(revived)); got != ReportEarly {
 		t.Fatalf("a launch not stamped yet: got %v, want early", got)
 	}
-	if err := st.SetAgentLaunchedAt("a", revived); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetAgentLaunchedAt("a", revived))
 	if got := report("late", 0); got != ReportStale || reportedConversation(t, st, "a").AgentSessionID != "switched" {
 		t.Fatalf("a report from the launch before the revive: got %v, row %+v", got, reportedConversation(t, st, "a"))
 	}
@@ -1308,16 +1214,12 @@ func TestReportAgentSessionIDFollowsTheLaunchInThePane(t *testing.T) {
 	}
 
 	restarted := revived.Add(time.Minute)
-	if err := st.RestartAgent("a", "", restarted); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.RestartAgent("a", "", restarted))
 	if got := report("finalized", LaunchStamp(revived)); got != ReportStale {
 		t.Fatalf("a shutdown report after a restart: got %v, want stale", got)
 	}
 
-	if err := st.UpdateTool("a", "grok"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.UpdateTool("a", "grok"))
 	if got := report("quit", LaunchStamp(restarted)); got != ReportStale || reportedConversation(t, st, "a").AgentSessionID != "" {
 		t.Fatalf("a report from the CLI the pane no longer runs: got %v, row %+v", got, reportedConversation(t, st, "a"))
 	}
@@ -1334,16 +1236,12 @@ func TestReportAgentSessionIDFollowsTheLaunchInThePane(t *testing.T) {
 func TestReportedConversationsStayOwned(t *testing.T) {
 	st := newTestStore(t)
 	for _, id := range []string{"a", "b"} {
-		if err := st.CreateSession(sample(id, "g")); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, st.CreateSession(sample(id, "g")))
 	}
 	owner := func(conversation string) string {
 		t.Helper()
 		got, err := st.ConversationOwner(conversation)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		return got
 	}
 	for _, conversation := range []string{"first", "first", "switched"} {
@@ -1358,9 +1256,7 @@ func TestReportedConversationsStayOwned(t *testing.T) {
 		t.Fatal("a conversation no session reported has an owner")
 	}
 
-	if err := st.SetAgentLaunchedAt("a", time.Unix(1_800_000_000, 0)); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetAgentLaunchedAt("a", time.Unix(1_800_000_000, 0)))
 	if result, err := st.ReportAgentSessionID("a", "claude", "late", 0); err != nil || result != ReportStale {
 		t.Fatalf("report from the replaced launch: %v %v", result, err)
 	}
@@ -1375,9 +1271,7 @@ func TestReportedConversationsStayOwned(t *testing.T) {
 		t.Fatal("a conversation two sessions reported has an owner")
 	}
 
-	if err := st.Delete("a"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.Delete("a"))
 	if owner("first") != "" || owner("switched") != "b" {
 		t.Fatalf("after deleting a: owners = %q, %q; want none and b", owner("first"), owner("switched"))
 	}
@@ -1388,32 +1282,22 @@ func TestReportedConversationsStayOwned(t *testing.T) {
 // as owned before any report lands.
 func TestOwnConversationNamesTheSessionWithoutMovingIt(t *testing.T) {
 	st := newTestStore(t)
-	if err := st.CreateSession(sample("a", "g")); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SetAgentSessionID("a", "in-pane"); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.OwnConversation("a", "claude", "background"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.CreateSession(sample("a", "g")))
+	testenv.Must(t, st.SetAgentSessionID("a", "in-pane"))
+	testenv.Must(t, st.OwnConversation("a", "claude", "background"))
 	for _, report := range []struct{ id, tool string }{{"a", "codex"}, {"missing", "claude"}} {
 		if err := st.OwnConversation(report.id, report.tool, "other"); err != nil {
 			t.Fatalf("%+v: %v", report, err)
 		}
 	}
 	sess, err := st.Get("a")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if sess.AgentSessionID != "in-pane" {
 		t.Fatalf("row moved to %q, want it left on in-pane", sess.AgentSessionID)
 	}
 	for conversation, want := range map[string]string{"background": "a", "in-pane": "a", "other": ""} {
 		got, err := st.ConversationOwner(conversation)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		if got != want {
 			t.Errorf("owner of %q = %q, want %q", conversation, got, want)
 		}
@@ -1422,16 +1306,10 @@ func TestOwnConversationNamesTheSessionWithoutMovingIt(t *testing.T) {
 
 func TestReportAgentSessionIDOutranksCaptureAndEndsRecapture(t *testing.T) {
 	st := newTestStore(t)
-	if err := st.CreateSession(sample("a", "g")); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.CreateSession(sample("a", "g")))
 	launch := time.Now()
-	if err := st.SetAgentLaunchedAt("a", launch); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SetRelaunchSnapshot("a", map[string]int64{"old": 1}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetAgentLaunchedAt("a", launch))
+	testenv.Must(t, st.SetRelaunchSnapshot("a", map[string]int64{"old": 1}))
 	if result, err := st.ReportAgentSessionID("a", "claude", "picked", LaunchStamp(launch)); err != nil || result != ReportAdopted {
 		t.Fatalf("report: %v %v", result, err)
 	}
@@ -1439,9 +1317,7 @@ func TestReportAgentSessionIDOutranksCaptureAndEndsRecapture(t *testing.T) {
 		t.Fatalf("after the report: %+v, want picked and no snapshot", got)
 	}
 	bound, err := st.BindAgentSessionID("a", "guessed", launch)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if bound || reportedConversation(t, st, "a").AgentSessionID != "picked" {
 		t.Fatalf("a capture overwrote the reported conversation")
 	}
@@ -1449,9 +1325,7 @@ func TestReportAgentSessionIDOutranksCaptureAndEndsRecapture(t *testing.T) {
 
 func TestReportAgentSessionIDReplacesACapturedGuess(t *testing.T) {
 	st := newTestStore(t)
-	if err := st.CreateSession(sample("a", "g")); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.CreateSession(sample("a", "g")))
 	if bound, err := st.BindAgentSessionID("a", "guessed", time.Time{}); err != nil || !bound {
 		t.Fatalf("capture: %v %v", bound, err)
 	}
@@ -1472,9 +1346,7 @@ func TestLaunchStampOfAFirstLaunchIsZero(t *testing.T) {
 func TestAConversationMovesToTheRowWhoseAgentReportsIt(t *testing.T) {
 	st := newTestStore(t)
 	for _, id := range []string{"holder", "switcher", "capturer"} {
-		if err := st.CreateSession(sample(id, "g")); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, st.CreateSession(sample(id, "g")))
 	}
 	if bound, err := st.BindAgentSessionID("holder", "shared", time.Time{}); err != nil || !bound {
 		t.Fatalf("holder capture: %v %v", bound, err)
@@ -1510,9 +1382,7 @@ func TestAConversationMovesToTheRowWhoseAgentReportsIt(t *testing.T) {
 		t.Fatalf("switcher taking it again = %v %v", result, err)
 	}
 	revived := time.Unix(1_800_000_000, 0)
-	if err := st.SetAgentLaunchedAt("holder", revived); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetAgentLaunchedAt("holder", revived))
 	if result, err := st.ReportAgentSessionID("holder", "claude", "shared", LaunchStamp(revived)); err != nil || result != ReportAdopted {
 		t.Fatalf("a later launch switching back = %v %v, want adopted", result, err)
 	}

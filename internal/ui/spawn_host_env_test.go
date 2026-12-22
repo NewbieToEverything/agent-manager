@@ -6,6 +6,8 @@ import (
 
 	uidialogs "github.com/YoanWai/agent-manager/internal/ui/dialogs"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func defineEnvs(t *testing.T, m *Model, names ...string) {
@@ -26,12 +28,8 @@ func TestGroupFormStoresTheEnvironmentAndNamesTheInheritedOne(t *testing.T) {
 	}
 	m.Pop()
 	defineEnvs(t, m, "team", "work")
-	if err := m.services.store.CreateGroup("parent", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.services.store.SetGroupEnvironment("parent", "work"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("parent", t.TempDir()))
+	testenv.Must(t, m.services.store.SetGroupEnvironment("parent", "work"))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "parent")
 	m.openGroupForm()
@@ -44,9 +42,7 @@ func TestGroupFormStoresTheEnvironmentAndNamesTheInheritedOne(t *testing.T) {
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m.applyCmd(t, cmd)
 	groups, err := m.services.store.Groups()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, group := range groups {
 		if group.Name == "parent/child" && group.Environment != "team" {
 			t.Fatalf("child environment = %q, want team", group.Environment)
@@ -63,13 +59,9 @@ func TestFormStartsOnTheGroupEnvironmentAndSpawnsUnderIt(t *testing.T) {
 	defineEnvs(t, m, "team", "work")
 	dir := t.TempDir()
 	for _, group := range []string{"office", "home"} {
-		if err := m.services.store.CreateGroup(group, dir); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.CreateGroup(group, dir))
 	}
-	if err := m.services.store.SetGroupEnvironment("office", "work"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetGroupEnvironment("office", "work"))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "office")
 	m.applyTestMsg(t, m.openForm()())
@@ -102,12 +94,8 @@ func TestQuickSpawnTakesTheTargetGroupsEnvironment(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	defineEnvs(t, m, "work")
-	if err := m.services.store.CreateGroup("office", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.services.store.SetGroupEnvironment("office", "work"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("office", t.TempDir()))
+	testenv.Must(t, m.services.store.SetGroupEnvironment("office", "work"))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "office")
 	m.applyTestMsg(t, m.openQuickMode()())

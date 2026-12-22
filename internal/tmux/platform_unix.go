@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
 )
@@ -32,6 +33,13 @@ const firstWindow = "^"
 // controlUnavailable reports why control mode cannot be used; tmux's can.
 func controlUnavailable() error {
 	return nil
+}
+
+// askToLeave sends a tmux client SIGTERM, on which a control client writes
+// out what it had begun to tell the server and exits. It reports whether
+// the client was asked: one that has already been waited for is not.
+func askToLeave(cmd *exec.Cmd) bool {
+	return cmd.Process.Signal(syscall.SIGTERM) == nil
 }
 
 // sessionMissingExit reports has-session's answer for a session that is
@@ -221,6 +229,13 @@ func (d *Driver) SocketPath() string {
 	}
 	d.socketPath.Store(&path)
 	return path
+}
+
+// FocusEndpoint is the Unix socket the manager running this server answers
+// focus requests on. It sits beside the server's own socket, so it is as
+// private as that socket's directory and shares its short path.
+func (d *Driver) FocusEndpoint() string {
+	return socketPathFromEnv(d.socket) + ".focus"
 }
 
 // socketPathFromEnv rebuilds what tmux resolves -L to, without asking a

@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func groupArchived(t *testing.T, st *Store, path string) bool {
@@ -44,6 +46,35 @@ func sessionArchived(t *testing.T, st *Store, id string) bool {
 		t.Fatalf("get %s: %v", id, err)
 	}
 	return sess.Archived
+}
+
+func TestGroupOperationsRespectCase(t *testing.T) {
+	for _, action := range []string{"rename", "archive", "remove"} {
+		t.Run(action, func(t *testing.T) {
+			st := newTestStore(t)
+			testenv.Must(t, st.CreateGroup("prod", ""))
+			testenv.Must(t, st.CreateSession(sample("untouched", "Prod/other")))
+
+			switch action {
+			case "rename":
+				testenv.Must(t, st.RenameGroup("prod", "renamed"))
+			case "archive":
+				testenv.Must(t, st.SetGroupArchived("prod", true))
+			case "remove":
+				_, _, err := st.RemoveGroup("prod")
+				testenv.Must(t, err)
+			}
+
+			sess, err := st.Get("untouched")
+			testenv.Must(t, err)
+			if sess.Group != "Prod/other" || sess.Archived {
+				t.Errorf("session in Prod/other is now in %q, archived = %t", sess.Group, sess.Archived)
+			}
+			if groupArchived(t, st, "Prod/other") {
+				t.Error("archived Prod/other")
+			}
+		})
+	}
 }
 
 func TestSetGroupArchivedFlipsSubtree(t *testing.T) {
@@ -435,31 +466,24 @@ func TestRestoreSubgroupClearsOnlyItsGroupAncestors(t *testing.T) {
 		t.Run(root, func(t *testing.T) {
 			st := newTestStore(t)
 			selected := root + "/mid/target"
-			for _, path := range []string{root, root + "/mid", selected, selected + "/deep", selected + "-other", root + "/sibling"} {
-				if err := st.CreateGroup(path, ""); err != nil {
-					t.Fatal(err)
-				}
-				if err := st.CreateSession(sample(path, path)); err != nil {
-					t.Fatal(err)
-				}
+			other := root + "/mid/Target/deep"
+			for _, path := range []string{root, root + "/mid", selected, selected + "/deep", selected + "-other", other, root + "/sibling"} {
+				testenv.Must(t, st.CreateGroup(path, ""))
+				testenv.Must(t, st.CreateSession(sample(path, path)))
 			}
-			if err := st.SetGroupArchived(root, true); err != nil {
-				t.Fatal(err)
-			}
-			if err := st.SetGroupArchived(selected, false); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, st.SetGroupArchived(root, true))
+			testenv.Must(t, st.SetGroupArchived(selected, false))
 			for _, path := range []string{root, root + "/mid", selected, selected + "/deep"} {
 				if groupArchived(t, st, path) {
 					t.Errorf("restored group ancestry remains archived: %s", path)
 				}
 			}
-			for _, path := range []string{root, root + "/mid", selected + "-other", root + "/sibling"} {
+			for _, path := range []string{root, root + "/mid", selected + "-other", other, root + "/sibling"} {
 				if !sessionArchived(t, st, path) {
 					t.Errorf("unrelated session restored: %s", path)
 				}
 			}
-			for _, path := range []string{selected + "-other", root + "/sibling"} {
+			for _, path := range []string{selected + "-other", other, root + "/sibling"} {
 				if !groupArchived(t, st, path) {
 					t.Errorf("unrelated group restored: %s", path)
 				}
@@ -476,16 +500,10 @@ func TestRestoreSubgroupClearsOnlyItsGroupAncestors(t *testing.T) {
 func TestRestoreSubgroupAncestorFailureRollsBack(t *testing.T) {
 	st := newTestStore(t)
 	for _, path := range []string{"a", "a/b", "a/b/c"} {
-		if err := st.CreateGroup(path, ""); err != nil {
-			t.Fatal(err)
-		}
-		if err := st.CreateSession(sample(path, path)); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, st.CreateGroup(path, ""))
+		testenv.Must(t, st.CreateSession(sample(path, path)))
 	}
-	if err := st.SetGroupArchived("a", true); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetGroupArchived("a", true))
 	if _, err := st.db.Exec(`CREATE TRIGGER refuse_ancestor BEFORE UPDATE OF archived ON groups WHEN OLD.name='a' AND NEW.archived=0 BEGIN SELECT RAISE(ABORT,'ancestor refused'); END`); err != nil {
 		t.Fatal(err)
 	}
@@ -500,9 +518,7 @@ func TestRestoreSubgroupAncestorFailureRollsBack(t *testing.T) {
 	if _, err := st.db.Exec(`DROP TRIGGER refuse_ancestor`); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetGroupArchived("a/b", false); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetGroupArchived("a/b", false))
 	if groupArchived(t, st, "a") || sessionArchived(t, st, "a/b") || !sessionArchived(t, st, "a") {
 		t.Fatal("retry did not preserve ancestor session state")
 	}

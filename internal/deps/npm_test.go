@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestUnixNpmUsesGlobalWhenPrefixIsWritable(t *testing.T) {
@@ -25,9 +27,7 @@ func TestUnixNpmUsesGlobalWhenPrefixIsWritable(t *testing.T) {
 
 func TestUnixNpmUsesHomePrefixWhenGlobalIsNotWritable(t *testing.T) {
 	home, pathDir, prefix, log := npmFixture(t)
-	if err := os.Chmod(prefix, 0o555); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Chmod(prefix, 0o555))
 	t.Cleanup(func() { _ = os.Chmod(prefix, 0o755) })
 	out, code := runUnixNpm(t, home, pathDir, prefix, log)
 	if code != 0 {
@@ -50,9 +50,7 @@ func TestUnixNpmFailsWhenNodeStaysInvisible(t *testing.T) {
 		}
 	}
 	home, pathDir, prefix, log := npmFixture(t)
-	if err := os.Remove(filepath.Join(pathDir, "node")); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Remove(filepath.Join(pathDir, "node")))
 	_, code := runUnixNpm(t, home, pathDir, prefix, log)
 	if code == 0 {
 		t.Fatal("install succeeded with no node on PATH")
@@ -97,9 +95,7 @@ func npmFixture(t *testing.T) (home, pathDir, prefix, log string) {
 	prefix = filepath.Join(root, "prefix")
 	log = filepath.Join(root, "npm.log")
 	for _, dir := range []string{home, pathDir, prefix} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.MkdirAll(dir, 0o755))
 	}
 	writeExe(t, filepath.Join(pathDir, "npm"), `#!/bin/sh
 printf '%s\n' "$*" >> "$NPM_LOG"
@@ -127,17 +123,13 @@ exit 0
 
 func writeExe(t *testing.T, path, body string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte(body), 0o755))
 }
 
 func readLog(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return string(data)
 }
 
@@ -157,8 +149,6 @@ func runShell(t *testing.T, script string, env []string, args ...string) (string
 	t.Helper()
 	requireDash(t)
 	file := filepath.Join(t.TempDir(), "recipe.sh")
-	if err := os.WriteFile(file, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(file, []byte(script), 0o755))
 	return runCommand(t, exec.Command("/bin/dash", append([]string{file}, args...)...), env)
 }

@@ -84,23 +84,17 @@ func TestRenameValidation(t *testing.T) {
 func TestReviewRepoWritesMailbox(t *testing.T) {
 	repo := initRepo(t)
 	sub := filepath.Join(repo, "pkg", "deep")
-	if err := os.MkdirAll(sub, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(sub, 0o755))
 	toplevel := filepath.FromSlash(gitOutput(t, repo, "rev-parse", "--show-toplevel"))
 
 	configDir := t.TempDir()
 	out := &bytes.Buffer{}
-	if err := runReviewRepo(out, []string{sub}, "abc123", configDir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, runReviewRepo(out, []string{sub}, "abc123", configDir))
 	if out.String() != "review repo set to "+toplevel+"\n" {
 		t.Fatalf("review-repo output = %q", out.String())
 	}
 	raw, err := os.ReadFile(hooks.NewManager(configDir).ReviewRepoFile("abc123"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got := strings.TrimSpace(string(raw)); got != toplevel {
 		t.Fatalf("mailbox = %q, want the repo toplevel %q", got, toplevel)
 	}
@@ -112,9 +106,7 @@ func TestReviewRepoRejectsUmbrella(t *testing.T) {
 	umbrella := t.TempDir()
 	for _, name := range []string{"alpha", "bravo"} {
 		dir := filepath.Join(umbrella, name)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.MkdirAll(dir, 0o755))
 		initRepoAt(t, dir)
 	}
 	configDir := t.TempDir()
@@ -150,46 +142,30 @@ func TestReviewRepoRejectsBadInput(t *testing.T) {
 func TestReviewCommentPrintsAndStoresTheHandledFlag(t *testing.T) {
 	configDir := t.TempDir()
 	st, err := store.Open(filepath.Join(configDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	const commentID = "0123456789abcdef"
-	if err := st.SetReviewState("abc123", "/repo", store.ReviewState{Comments: []store.ReviewComment{{
+	testenv.Must(t, st.SetReviewState("abc123", "/repo", store.ReviewState{Comments: []store.ReviewComment{{
 		ID: commentID, Round: 1, Point: 1, Text: "fix this",
-	}}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
+	}}}))
+	testenv.Must(t, st.Close())
 
 	out := &bytes.Buffer{}
-	if err := runReviewComment(out, []string{commentID}, "abc123", configDir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, runReviewComment(out, []string{commentID}, "abc123", configDir))
 	if out.String() != "review comment "+commentID+" marked handled\n" {
 		t.Fatalf("output = %q", out.String())
 	}
 	st, err = store.Open(filepath.Join(configDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	state, err := st.ReviewState("abc123", "/repo")
 	if err != nil || len(state.Comments) != 1 || !state.Comments[0].Resolved {
 		t.Fatalf("handled comment = %+v, %v", state.Comments, err)
 	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.Close())
 
 	out.Reset()
-	if err := runReviewComment(out, []string{commentID, "--reopen"}, "abc123", configDir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, runReviewComment(out, []string{commentID, "--reopen"}, "abc123", configDir))
 	st, err = store.Open(filepath.Join(configDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer st.Close()
 	state, err = st.ReviewState("abc123", "/repo")
 	if err != nil || len(state.Comments) != 1 || state.Comments[0].Resolved {
@@ -218,23 +194,17 @@ func TestReviewBaseWritesMailbox(t *testing.T) {
 	toplevel := filepath.FromSlash(gitOutput(t, repo, "rev-parse", "--show-toplevel"))
 
 	sub := filepath.Join(repo, "pkg")
-	if err := os.MkdirAll(sub, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(sub, 0o755))
 	t.Chdir(sub)
 
 	configDir := t.TempDir()
 	out := &bytes.Buffer{}
-	if err := runReviewBase(out, []string{"feature"}, "abc123", configDir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, runReviewBase(out, []string{"feature"}, "abc123", configDir))
 	if out.String() != "review base set to feature\n" {
 		t.Fatalf("review-base output = %q", out.String())
 	}
 	raw, err := os.ReadFile(hooks.NewManager(configDir).ReviewBaseFile("abc123"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want := toplevel + "\nfeature\n"
 	if string(raw) != want {
 		t.Fatalf("mailbox = %q, want %q", raw, want)
@@ -249,16 +219,12 @@ func TestReviewBaseClear(t *testing.T) {
 
 	configDir := t.TempDir()
 	out := &bytes.Buffer{}
-	if err := runReviewBase(out, []string{"--clear"}, "abc123", configDir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, runReviewBase(out, []string{"--clear"}, "abc123", configDir))
 	if out.String() != "review base cleared for "+toplevel+"\n" {
 		t.Fatalf("review-base --clear output = %q", out.String())
 	}
 	raw, err := os.ReadFile(hooks.NewManager(configDir).ReviewBaseFile("abc123"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if string(raw) != toplevel+"\n\n" {
 		t.Fatalf("clear mailbox = %q, want root with empty ref line", raw)
 	}
@@ -319,9 +285,7 @@ func TestReviewModeRecordsAKnownScope(t *testing.T) {
 		t.Fatalf("review-mode output = %q", out.String())
 	}
 	raw, err := os.ReadFile(hooks.NewManager(configDir).ReviewScopeFile("abc123"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if string(raw) != "staged" {
 		t.Fatalf("recorded scope = %q", raw)
 	}
@@ -358,9 +322,7 @@ func initRepoAt(t *testing.T, dir string) {
 
 func commitFile(t *testing.T, repo string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("one\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(repo, "a.txt"), []byte("one\n"), 0o644))
 	gitOutput(t, repo, "add", "-A")
 	gitOutput(t, repo, "commit", "-m", "init")
 }

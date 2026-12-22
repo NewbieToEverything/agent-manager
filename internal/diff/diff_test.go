@@ -63,9 +63,7 @@ func commit(t *testing.T, dir, message string) {
 
 func write(t *testing.T, dir, name, content string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
 }
 
 func TestUntrackedFileGetsLineCount(t *testing.T) {
@@ -76,9 +74,7 @@ func TestUntrackedFileGetsLineCount(t *testing.T) {
 	write(t, dir, "empty.go", "")
 
 	set, err := BuildSet(driver, dir, git.ScopeUncommitted, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for i := range set.Files {
 		ensureFile(driver, &set, i)
 	}
@@ -119,9 +115,7 @@ func TestUntrackedFileOverLineCapCountsTrueLines(t *testing.T) {
 	write(t, dir, "huge.txt", linesOf(total))
 
 	set, err := BuildSet(driver, dir, git.ScopeUncommitted, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	var huge *FileDiff
 	for i := range set.Files {
 		if set.Files[i].File.Path == "huge.txt" {
@@ -156,9 +150,7 @@ func TestUntrackedFileOverByteThresholdStillCounts(t *testing.T) {
 	write(t, dir, "wide.txt", strings.Repeat(line, total))
 
 	set, err := BuildSet(driver, dir, git.ScopeUncommitted, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	var wide *FileDiff
 	for i := range set.Files {
 		if set.Files[i].File.Path == "wide.txt" {
@@ -197,9 +189,7 @@ func TestHunkModelKeepsNumstat(t *testing.T) {
 	write(t, dir, "big.txt", changed)
 
 	set, err := BuildSet(driver, dir, git.ScopeUncommitted, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(set.Files) != 1 {
 		t.Fatalf("files = %d, want 1", len(set.Files))
 	}
@@ -236,9 +226,7 @@ func TestUntrackedStatsFillAtBuildWithoutLoadingContents(t *testing.T) {
 	}
 
 	set, err := BuildSet(driver, dir, git.ScopeUncommitted, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(set.Files) != files {
 		t.Fatalf("files = %d, want %d", len(set.Files), files)
 	}
@@ -271,15 +259,11 @@ func TestUntrackedStatErrorIsRecorded(t *testing.T) {
 	commit(t, dir, "init")
 	write(t, dir, "locked.go", "package a\n")
 	locked := filepath.Join(dir, "locked.go")
-	if err := os.Chmod(locked, 0o000); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Chmod(locked, 0o000))
 	t.Cleanup(func() { os.Chmod(locked, 0o644) })
 
 	set, err := BuildSet(driver, dir, git.ScopeUncommitted, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(set.Files) != 1 {
 		t.Fatalf("files = %d, want 1", len(set.Files))
 	}
@@ -305,9 +289,7 @@ func TestUnreadableUntrackedFileDoesNotAbortSet(t *testing.T) {
 	write(t, dir, "readable.go", "package a\n\nfunc B() {}\n")
 	write(t, dir, "locked.go", "package a\n")
 	locked := filepath.Join(dir, "locked.go")
-	if err := os.Chmod(locked, 0o000); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Chmod(locked, 0o000))
 	t.Cleanup(func() { os.Chmod(locked, 0o644) })
 
 	set, err := BuildSet(driver, dir, git.ScopeUncommitted, "", "")
@@ -422,14 +404,10 @@ func TestBuildSetCommitScope(t *testing.T) {
 	write(t, dir, "a.txt", "one\ntwo\nthree\n")
 	commit(t, dir, "c3")
 	past, err := driver.CommitSHA(dir, "HEAD~1")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 
 	set, err := BuildSet(driver, dir, git.ScopeCommit, "", past)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if set.Commit != past || len(set.Files) != 1 {
 		t.Fatalf("set = %+v, want one file at %s", set, past)
 	}
@@ -443,9 +421,7 @@ func TestBuildSetCommitScope(t *testing.T) {
 	}
 
 	head, err := BuildSet(driver, dir, git.ScopeCommit, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if want, _ := driver.CommitSHA(dir, "HEAD"); head.Commit != want {
 		t.Fatalf("empty commit = %s, want HEAD %s", head.Commit, want)
 	}

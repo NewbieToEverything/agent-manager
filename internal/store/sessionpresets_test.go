@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func assertSessionPresets(t *testing.T, st *Store, want []SessionPreset) {
@@ -21,41 +23,27 @@ func assertSessionPresets(t *testing.T, st *Store, want []SessionPreset) {
 func TestSessionPresetsCreateListAndReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
 	st, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { st.Close() })
 	assertSessionPresets(t, st, []SessionPreset{})
 	presets := []SessionPreset{{Name: "Zulu", Instructions: "\t  literal\n指示\n\n "}, {Name: " Alpha ", Instructions: "task"}}
 	for _, preset := range presets {
-		if err := st.SaveSessionPreset("", preset); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, st.SaveSessionPreset("", preset))
 	}
 	want := []SessionPreset{{Name: "Alpha", Instructions: "task"}, presets[0]}
 	assertSessionPresets(t, st, want)
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.Close())
 	st, err = Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	assertSessionPresets(t, st, want)
 }
 
 func TestSessionPresetsUpdateAndRename(t *testing.T) {
 	st := newTestStore(t)
-	if err := st.SaveSessionPreset("", SessionPreset{"original", "before"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SaveSessionPreset("original", SessionPreset{"original", "updated"}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SaveSessionPreset("", SessionPreset{"original", "before"}))
+	testenv.Must(t, st.SaveSessionPreset("original", SessionPreset{"original", "updated"}))
 	assertSessionPresets(t, st, []SessionPreset{{"original", "updated"}})
-	if err := st.SaveSessionPreset("original", SessionPreset{" renamed ", "after"}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SaveSessionPreset("original", SessionPreset{" renamed ", "after"}))
 	assertSessionPresets(t, st, []SessionPreset{{"renamed", "after"}})
 }
 
@@ -63,9 +51,7 @@ func TestSessionPresetsCollisionsPreserveBothRows(t *testing.T) {
 	st := newTestStore(t)
 	want := []SessionPreset{{"one", "first"}, {"two", "second"}}
 	for _, p := range want {
-		if err := st.SaveSessionPreset("", p); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, st.SaveSessionPreset("", p))
 	}
 	if err := st.SaveSessionPreset("", SessionPreset{"one", "overwrite"}); err == nil {
 		t.Fatal("duplicate create succeeded")
@@ -82,9 +68,7 @@ func TestSessionPresetsDeleteAndStaleUpdate(t *testing.T) {
 	if deleted, err := st.DeleteSessionPreset("absent"); err != nil || deleted {
 		t.Fatalf("unknown delete = %v, %v", deleted, err)
 	}
-	if err := st.SaveSessionPreset("", SessionPreset{"original", "before"}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SaveSessionPreset("", SessionPreset{"original", "before"}))
 	if deleted, err := st.DeleteSessionPreset("original"); err != nil || !deleted {
 		t.Fatalf("delete = %v, %v", deleted, err)
 	}
@@ -119,9 +103,7 @@ func TestSessionPresetsValidation(t *testing.T) {
 	for _, tc := range invalid {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newTestStore(t)
-			if err := st.SaveSessionPreset("", SessionPreset{"existing", "keep"}); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, st.SaveSessionPreset("", SessionPreset{"existing", "keep"}))
 			for _, previous := range []string{"", "existing"} {
 				if err := st.SaveSessionPreset(previous, tc.preset); err == nil {
 					t.Fatalf("invalid preset accepted for previous %q", previous)
@@ -133,9 +115,7 @@ func TestSessionPresetsValidation(t *testing.T) {
 	t.Run("inclusive limits", func(t *testing.T) {
 		st := newTestStore(t)
 		p := SessionPreset{strings.Repeat("界", 60), strings.Repeat("界", 21845) + "x"}
-		if err := st.SaveSessionPreset("", p); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, st.SaveSessionPreset("", p))
 		assertSessionPresets(t, st, []SessionPreset{p})
 	})
 }
@@ -143,9 +123,7 @@ func TestSessionPresetsValidation(t *testing.T) {
 func TestSessionPresetLookupIsExactLiteralAndFresh(t *testing.T) {
 	st := newTestStore(t)
 	original := SessionPreset{Name: "Role�", Instructions: "\t literal\r\n界 ⇥␍␛"}
-	if err := st.SaveSessionPreset("", original); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SaveSessionPreset("", original))
 	got, found, err := st.SessionPreset(original.Name)
 	if err != nil || !found || got != original {
 		t.Fatalf("literal lookup: %+v %v %v", got, found, err)
@@ -157,9 +135,7 @@ func TestSessionPresetLookupIsExactLiteralAndFresh(t *testing.T) {
 		}
 	}
 	changed := SessionPreset{Name: "Renamed", Instructions: "updated\n\t"}
-	if err := st.SaveSessionPreset(original.Name, changed); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SaveSessionPreset(original.Name, changed))
 	if _, found, err := st.SessionPreset(original.Name); err != nil || found {
 		t.Fatalf("stale rename lookup: %v %v", found, err)
 	}
@@ -172,9 +148,7 @@ func TestSessionPresetLookupIsExactLiteralAndFresh(t *testing.T) {
 	if _, found, err := st.SessionPreset(changed.Name); err != nil || found {
 		t.Fatalf("stale delete lookup: %v %v", found, err)
 	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.Close())
 	if _, found, err := st.SessionPreset(changed.Name); err == nil || found {
 		t.Fatal("database failure became missing lookup")
 	}

@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestJSONRoundTripsAndRefusesWhatDoesNotDecode(t *testing.T) {
@@ -12,15 +14,11 @@ func TestJSONRoundTripsAndRefusesWhatDoesNotDecode(t *testing.T) {
 	if _, ok := ReadJSON[entry](path); ok {
 		t.Fatal("a missing file read as ok")
 	}
-	if err := WriteJSON(path, entry{Name: "a"}, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, WriteJSON(path, entry{Name: "a"}, 0o644))
 	if got, ok := ReadJSON[entry](path); !ok || got.Name != "a" {
 		t.Fatalf("ReadJSON = %+v, %v", got, ok)
 	}
-	if err := os.WriteFile(path, []byte("{"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte("{"), 0o644))
 	if got, ok := ReadJSON[entry](path); ok || got != (entry{}) {
 		t.Fatalf("truncated JSON read as %+v, %v", got, ok)
 	}

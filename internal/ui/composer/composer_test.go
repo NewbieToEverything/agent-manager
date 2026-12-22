@@ -9,6 +9,8 @@ import (
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // newComposer is a composer detached from any screen, so the chip logic can
@@ -242,9 +244,7 @@ func TestComposerInsertTokenSpacesOffTheWordsAroundIt(t *testing.T) {
 func tempImage(t *testing.T, name string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, []byte("png-bytes"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte("png-bytes"), 0o644))
 	return path
 }
 

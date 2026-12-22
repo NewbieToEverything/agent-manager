@@ -11,6 +11,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // followingPoller is a poller over one muse row whose launch recorded this
@@ -19,21 +21,13 @@ func followingPoller(t *testing.T, launch int64) (*Runner, store.Session) {
 	t.Helper()
 	p, sess := newTestPollerWithSession(t)
 	p.reportStyles = map[string]string{"codex": "muse"}
-	if err := os.MkdirAll(p.hooks.Dir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(p.hooks.Dir(), 0o755))
 	record := fmt.Sprintf("%d %d /dev/ttys001\n", os.Getpid(), launch)
-	if err := os.WriteFile(p.hooks.AgentFile(sess.ID), []byte(record), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(p.hooks.AgentFile(sess.ID), []byte(record), 0o644))
 	held := filepath.Join(t.TempDir(), "muse", "sessions", "01a1183b-cbc5.json")
-	if err := os.MkdirAll(filepath.Dir(held), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(held), 0o755))
 	file, err := os.Create(held)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { file.Close() })
 	return p, sess
 }
@@ -43,13 +37,9 @@ func TestPollerFollowsTheConversationTheAgentHolds(t *testing.T) {
 		t.Skip("Windows lists no process's open files")
 	}
 	p, sess := followingPoller(t, 0)
-	if err := p.followConversation(&sess, true, false); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, p.followConversation(&sess, true, false))
 	stored, err := p.store.Get(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if sess.AgentSessionID != "01a1183b-cbc5" || stored.AgentSessionID != "01a1183b-cbc5" {
 		t.Fatalf("row = %q, stored %q; want the held conversation", sess.AgentSessionID, stored.AgentSessionID)
 	}
@@ -59,9 +49,7 @@ func TestPollerFollowsTheConversationTheAgentHolds(t *testing.T) {
 // no longer speaks for it.
 func TestPollerIgnoresAnAgentFromAnotherLaunch(t *testing.T) {
 	p, sess := followingPoller(t, store.LaunchStamp(time.Unix(1700000000, 0)))
-	if err := p.followConversation(&sess, true, false); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, p.followConversation(&sess, true, false))
 	if stored, err := p.store.Get(sess.ID); err != nil || stored.AgentSessionID != "" {
 		t.Fatalf("stored = %q, %v; want the row left alone", stored.AgentSessionID, err)
 	}
@@ -74,16 +62,10 @@ func TestPollerSkipsARowWhoseConversationCannotBeRead(t *testing.T) {
 	m.poller.reportStyles = map[string]string{"claude": "hermes"}
 	socket := m.tmux.SocketPath()
 	for _, id := range []string{"broken01", "healthy1"} {
-		if err := m.store.CreateSession(store.Session{ID: id, Name: id, Tool: "claude", Cwd: t.TempDir(), Status: status.Idle, TmuxSocket: socket}); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.store.CreateSession(store.Session{ID: id, Name: id, Tool: "claude", Cwd: t.TempDir(), Status: status.Idle, TmuxSocket: socket}))
 	}
-	if err := os.MkdirAll(m.hooks.Dir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(m.hooks.AgentFile("broken01"), []byte("not a record\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(m.hooks.Dir(), 0o755))
+	testenv.Must(t, os.WriteFile(m.hooks.AgentFile("broken01"), []byte("not a record\n"), 0o644))
 	result := m.poller.Step()
 	if result.Err != nil {
 		t.Fatalf("the pass stopped at the broken row: %v", result.Err)
@@ -106,31 +88,19 @@ func TestPollerSkipsARowWhoseConversationCannotBeRead(t *testing.T) {
 func TestPollerFollowsADeadAgentsSwitchFromGroksLog(t *testing.T) {
 	p, sess := newTestPollerWithSession(t)
 	p.reportStyles = map[string]string{"codex": "grok"}
-	if err := os.MkdirAll(p.hooks.Dir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(p.hooks.Dir(), 0o755))
 	const quitPID = 999999
 	record := fmt.Sprintf("%d %d /dev/ttys001\n", quitPID, store.LaunchStamp(sess.AgentLaunchedAt))
-	if err := os.WriteFile(p.hooks.AgentFile(sess.ID), []byte(record), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(p.hooks.AgentFile(sess.ID), []byte(record), 0o644))
 	grokHome := t.TempDir()
 	t.Setenv("GROK_HOME", grokHome)
-	if err := os.MkdirAll(filepath.Join(grokHome, "logs"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Join(grokHome, "logs"), 0o755))
 	loggedAt := time.Now().Format(time.RFC3339Nano)
 	log := fmt.Sprintf("{\"ts\":%q,\"pid\":%d,\"sid\":\"019a1c2d-0000-7000-8000-000000000001\"}\n{\"ts\":%q,\"pid\":%d,\"sid\":\"019a1c2d-0000-7000-8000-000000000002\"}\n", loggedAt, quitPID, loggedAt, quitPID)
-	if err := os.WriteFile(filepath.Join(grokHome, "logs", "unified.jsonl"), []byte(log), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.followConversation(&sess, false, true); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(grokHome, "logs", "unified.jsonl"), []byte(log), 0o644))
+	testenv.Must(t, p.followConversation(&sess, false, true))
 	stored, err := p.store.Get(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if stored.AgentSessionID != "019a1c2d-0000-7000-8000-000000000002" {
 		t.Fatalf("stored %q, want the conversation grok last logged for the agent", stored.AgentSessionID)
 	}

@@ -61,12 +61,8 @@ func TestSessionsCreatePicksTheEnvironmentFromTheGroupThenTheCaller(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	if err := h.store.SetGroupEnvironment(h.caller.Group, "team"); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.CreateGroup(h.caller.Group+"/api", ""); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.SetGroupEnvironment(h.caller.Group, "team"))
+	testenv.Must(t, h.store.CreateGroup(h.caller.Group+"/api", ""))
 	inGroup, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "envshow", Name: "grouped", Group: envName(h.caller.Group + "/api")})
 	if err != nil {
 		t.Fatalf("Create in a subgroup: %v", err)

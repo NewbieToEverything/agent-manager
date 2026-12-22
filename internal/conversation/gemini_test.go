@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func telemetryLog(pid int, sessionID string) string {
@@ -71,15 +73,13 @@ func TestGeminiKeepsWhatItHasNotReadWhole(t *testing.T) {
 		t.Fatalf("partial telemetry = %q, %v, %v; want first", id, wholeRecord, err)
 	}
 	appendFile(t, path, partial[len(partial)/2:])
-	if err := reader.FollowTelemetry(path, os.Getpid(), func(id string) (bool, error) {
+	testenv.Must(t, reader.FollowTelemetry(path, os.Getpid(), func(id string) (bool, error) {
 		if id != "second" {
 			t.Errorf("reported %q, want second", id)
 		}
 		appendFile(t, path, telemetryMetric)
 		return true, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	if data, err := os.ReadFile(path); err != nil || len(data) != len(whole)+len(partial)+len(telemetryMetric) {
 		t.Fatalf("a write after the read was emptied away: %d bytes, %v", len(data), err)
 	}
@@ -106,17 +106,13 @@ func TestGeminiCountsAClearedConversationFromItsFirstRecordAfterTheSwitch(t *tes
 	appendFile(t, path, telemetryLog(os.Getpid(), "before")+telemetryEvent(os.Getpid(), "cleared", "gemini_cli.slash_command"))
 	var reader Reader
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if id, _, err := reader.geminiConversation(data, os.Getpid()); err != nil || id != "before" {
 		t.Fatalf("after /clear alone = %q, %v; want the conversation from before", id, err)
 	}
 	appendFile(t, path, telemetryLog(os.Getpid(), "cleared"))
 	data, err = os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if id, _, err := reader.geminiConversation(data, os.Getpid()); err != nil || id != "cleared" {
 		t.Fatalf("after a prompt = %q, %v; want the cleared conversation", id, err)
 	}
@@ -154,12 +150,8 @@ func TestTelemetryReadersSerializeReportingAndCleanup(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 	close(release)
-	if err := <-first; err != nil {
-		t.Fatal(err)
-	}
-	if err := <-second; err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, <-first)
+	testenv.Must(t, <-second)
 	if id == "" {
 		id = <-reported
 	}

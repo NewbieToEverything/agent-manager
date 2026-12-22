@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // Dialog fields, in focus order; each paints on its own body line.
@@ -171,6 +172,25 @@ type DialogView struct {
 	Field     func(label, value string, focused bool) string
 	Input     func(textinput.Model) string
 	Muted     lipgloss.Style
+	// Width is the card's inner width the hint wraps to; zero leaves it
+	// unwrapped.
+	Width int
+}
+
+// hint tells what a connection needs; the card wraps it to its width.
+const hint = "Its sessions show under this name. The host needs agent-manager, on its login PATH or at the binary path (/… or ~/…), and a key this machine's ssh can use without a prompt."
+
+// hintLines word-wraps the hint under its two-column indent.
+func hintLines(view DialogView) string {
+	text := hint
+	if view.Width > 2 {
+		text = ansi.Wordwrap(hint, view.Width-2, "")
+	}
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = view.Muted.Render("  " + line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (d *Dialog) View(view DialogView) uidialogs.Card {
@@ -178,14 +198,12 @@ func (d *Dialog) View(view DialogView) uidialogs.Card {
 	if d.editing != "" {
 		title = "Edit SSH Connection"
 	}
-	if view.GlyphMode.Effective() == presentation.GlyphModeAdvanced {
+	if view.GlyphMode.Effective() != presentation.GlyphModeBasic {
 		title = presentation.GlyphsFor(view.GlyphMode).MoveGlyph + " " + title
 	}
 	body := view.Field("name", view.Input(d.name), d.focus == NameField) +
 		view.Field("ssh to", view.Input(d.destination), d.focus == DestinationField) +
 		view.Field("binary", view.Input(d.binary), d.focus == BinaryField) + "\n" +
-		view.Muted.Render("  Its sessions show under this name. The host needs agent-manager, on") + "\n" +
-		view.Muted.Render("  its login PATH or at the binary path (/… or ~/…), and a key this") + "\n" +
-		view.Muted.Render("  machine's ssh can use without a prompt.")
+		hintLines(view)
 	return uidialogs.Card{Title: title, Body: body, Hints: [][2]string{{presentation.NavigationLabel(view.GlyphMode, "tab/↑↓"), "move"}, {"↵", "save"}, {"esc", "cancel"}}}
 }

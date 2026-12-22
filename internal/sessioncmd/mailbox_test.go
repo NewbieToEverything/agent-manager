@@ -14,6 +14,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 const reviewTestComment = "0123456789abcdef"
@@ -31,31 +33,21 @@ func reviewConfigDir(t *testing.T) string {
 	t.Helper()
 	configDir := t.TempDir()
 	st, err := store.Open(filepath.Join(configDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SetReviewState("abc123", "/repo", store.ReviewState{Comments: []store.ReviewComment{{
+	testenv.Must(t, err)
+	testenv.Must(t, st.SetReviewState("abc123", "/repo", store.ReviewState{Comments: []store.ReviewComment{{
 		ID: reviewTestComment, Round: 1, Point: 1, Text: "fix this",
-	}}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
+	}}}))
+	testenv.Must(t, st.Close())
 	return configDir
 }
 
 func reviewCommentResolved(t *testing.T, configDir, repoRoot string) bool {
 	t.Helper()
 	st, err := store.Open(filepath.Join(configDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer st.Close()
 	state, err := st.ReviewState("abc123", repoRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(state.Comments) != 1 {
 		t.Fatalf("review state for %s = %+v, want the one comment", repoRoot, state.Comments)
 	}
@@ -67,17 +59,11 @@ func reviewCommentResolved(t *testing.T, configDir, repoRoot string) bool {
 func reviewCommentInASecondRepo(t *testing.T, configDir string) {
 	t.Helper()
 	st, err := store.Open(filepath.Join(configDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SetReviewState("abc123", "/other", store.ReviewState{Comments: []store.ReviewComment{{
+	testenv.Must(t, err)
+	testenv.Must(t, st.SetReviewState("abc123", "/other", store.ReviewState{Comments: []store.ReviewComment{{
 		ID: reviewTestComment, Round: 1, Point: 1, Text: "fix this too",
-	}}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
+	}}}))
+	testenv.Must(t, st.Close())
 }
 
 type testGitRepo struct {
@@ -117,15 +103,11 @@ func newTestGitRepo(t *testing.T, dir string) testGitRepo {
 func TestReviewRepo(t *testing.T) {
 	repo := newTestGitRepo(t, t.TempDir())
 	nested := filepath.Join(repo.root, "nested")
-	if err := os.Mkdir(nested, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(nested, 0o755))
 	outside := t.TempDir()
 	umbrella := t.TempDir()
 	nestedRepoDir := filepath.Join(umbrella, "repo")
-	if err := os.Mkdir(nestedRepoDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(nestedRepoDir, 0o755))
 	newTestGitRepo(t, nestedRepoDir)
 
 	for _, tc := range []struct {
@@ -154,16 +136,12 @@ func TestReviewRepo(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if got != tc.wantMsg {
 				t.Fatalf("message = %q, want %q", got, tc.wantMsg)
 			}
 			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if string(data) != repo.root {
 				t.Fatalf("mailbox = %q, want %q", data, repo.root)
 			}
@@ -174,9 +152,7 @@ func TestReviewRepo(t *testing.T) {
 func TestReviewBase(t *testing.T) {
 	repo := newTestGitRepo(t, t.TempDir())
 	subdir := filepath.Join(repo.root, "nested")
-	if err := os.Mkdir(subdir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(subdir, 0o755))
 	nonRepo := t.TempDir()
 
 	for _, tc := range []struct {
@@ -228,17 +204,13 @@ func TestReviewBase(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if got != tc.wantMsg {
 				t.Fatalf("message = %q, want %q", got, tc.wantMsg)
 			}
 			path := hooks.NewManager(configDir).ReviewBaseFile(tc.session)
 			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if string(data) != tc.wantMailbox {
 				t.Fatalf("mailbox = %q, want %q", data, tc.wantMailbox)
 			}
@@ -275,17 +247,13 @@ func TestReviewScope(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			wantMsg := "review scope set to " + tc.wantScope
 			if got != wantMsg {
 				t.Fatalf("message = %q, want %q", got, wantMsg)
 			}
 			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if string(data) != tc.wantScope {
 				t.Fatalf("mailbox = %q, want %q", data, tc.wantScope)
 			}
@@ -296,21 +264,13 @@ func TestReviewScope(t *testing.T) {
 func TestPathWithin(t *testing.T) {
 	container := t.TempDir()
 	root := filepath.Join(container, "root")
-	if err := os.Mkdir(root, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(root, 0o755))
 	child := filepath.Join(root, "child")
-	if err := os.Mkdir(child, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(child, 0o755))
 	sibling := root + "-other"
-	if err := os.Mkdir(sibling, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(sibling, 0o755))
 	alias := filepath.Join(container, "root-link")
-	if err := os.Symlink(root, alias); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Symlink(root, alias))
 
 	for _, tc := range []struct {
 		name string
@@ -336,9 +296,7 @@ func TestReviewCommentMarksHandledAndReopens(t *testing.T) {
 	configDir := reviewConfigDir(t)
 
 	message, err := ReviewComment(configDir, "abc123", reviewTestComment, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if message != "review comment "+reviewTestComment+" marked handled" {
 		t.Fatalf("message = %q", message)
 	}
@@ -347,9 +305,7 @@ func TestReviewCommentMarksHandledAndReopens(t *testing.T) {
 	}
 
 	message, err = ReviewComment(configDir, "abc123", reviewTestComment, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if message != "review comment "+reviewTestComment+" reopened" {
 		t.Fatalf("reopen message = %q", message)
 	}
@@ -396,13 +352,9 @@ func TestReviewCommentRefusesAnIDTwoReposShare(t *testing.T) {
 func stampManagerHeartbeat(t *testing.T, configDir string) {
 	t.Helper()
 	st, err := store.Open(filepath.Join(configDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer st.Close()
-	if err := st.SetSetting(store.PollerHeartbeatKey, strconv.FormatInt(time.Now().UnixNano(), 10)); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetSetting(store.PollerHeartbeatKey, strconv.FormatInt(time.Now().UnixNano(), 10)))
 }
 
 func TestRenameWithoutAManagerReportsItQueued(t *testing.T) {
@@ -479,9 +431,7 @@ func TestRenameAnswersEachCallerItsOwnRename(t *testing.T) {
 	configDir := t.TempDir()
 	stampManagerHeartbeat(t, configDir)
 	mailbox := hooks.NewManager(configDir)
-	if err := os.MkdirAll(mailbox.Dir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(mailbox.Dir(), 0o755))
 	// The stand-in manager claims whatever is pending, the way the poller
 	// does, and answers it under the request that asked.
 	stop := make(chan struct{})
@@ -574,12 +524,8 @@ func TestRenameStopsWhenItsCallerGivesUp(t *testing.T) {
 func TestRenameIgnoresAnAnswerToAnotherRequest(t *testing.T) {
 	configDir := t.TempDir()
 	mailbox := hooks.NewManager(configDir)
-	if err := os.MkdirAll(mailbox.Dir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := mailbox.WriteNameResult("abc123", "earlier", "old name", "old name", nil); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(mailbox.Dir(), 0o755))
+	testenv.Must(t, mailbox.WriteNameResult("abc123", "earlier", "old name", "old name", nil))
 	message, err := Rename(t.Context(), configDir, "abc123", "new name")
 	if err != nil {
 		t.Fatalf("Rename: %v", err)
@@ -599,9 +545,7 @@ func TestRenameReportsARequestALaterRenameReplaced(t *testing.T) {
 	configDir := t.TempDir()
 	stampManagerHeartbeat(t, configDir)
 	mailbox := hooks.NewManager(configDir)
-	if err := os.MkdirAll(mailbox.Dir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(mailbox.Dir(), 0o755))
 	// The later rename lands in the mailbox while this one is waiting, and
 	// no manager ever claims either.
 	go func() {
@@ -637,9 +581,7 @@ func TestRenameWaitsWhileItsClaimedRenameIsApplied(t *testing.T) {
 	configDir := t.TempDir()
 	stampManagerHeartbeat(t, configDir)
 	mailbox := hooks.NewManager(configDir)
-	if err := os.MkdirAll(mailbox.Dir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(mailbox.Dir(), 0o755))
 	// The manager claims this rename, a later one queues behind it, and
 	// only then is the claimed rename answered.
 	go func() {
@@ -690,15 +632,9 @@ func TestProactiveCoordinationReadsTheStoredMode(t *testing.T) {
 		t.Fatalf("reading the mode created a store: %v", err)
 	}
 	st, err := store.Open(filepath.Join(configDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SetProactiveCoordination(true); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
+	testenv.Must(t, st.SetProactiveCoordination(true))
+	testenv.Must(t, st.Close())
 	if proactive, err := ProactiveCoordination(configDir); err != nil || !proactive {
 		t.Fatalf("proactive = %v, err = %v; want the stored proactive mode", proactive, err)
 	}

@@ -4,20 +4,18 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestHelpDependencyGraph(t *testing.T) {
-	if err := checkBoundary(helpBoundary); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, checkBoundary(helpBoundary))
 }
 
 func TestFeatureDependenciesPermitOnlyPresentationAndBindings(t *testing.T) {
 	for _, feature := range []boundary{helpBoundary, reviewBoundary} {
 		deps := []string{"fmt", "github.com/charmbracelet/bubbletea", module + feature.path, module + "/internal/keybind", module + "/internal/ui/presentation"}
-		if err := checkBoundaryDependencies(feature, deps); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, checkBoundaryDependencies(feature, deps))
 	}
 }
 
@@ -32,12 +30,8 @@ func TestFeatureDependenciesRejectRootAndRuntime(t *testing.T) {
 }
 
 func TestPureReviewDataDoesNotImportGitRuntime(t *testing.T) {
-	if err := checkBoundary(diffBoundary); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkBoundary(valueBoundary); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, checkBoundary(diffBoundary))
+	testenv.Must(t, checkBoundary(valueBoundary))
 }
 
 func TestPureReviewDataRejectsConcreteGit(t *testing.T) {
@@ -47,9 +41,7 @@ func TestPureReviewDataRejectsConcreteGit(t *testing.T) {
 }
 
 func TestRemoteValuesRejectSSH(t *testing.T) {
-	if err := checkBoundary(remoteBoundary); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, checkBoundary(remoteBoundary))
 	if err := checkBoundaryDependencies(remoteBoundary, []string{module + "/internal/remote"}); err == nil {
 		t.Fatal("remote values accepted the SSH client")
 	}
@@ -58,9 +50,7 @@ func TestRemoteValuesRejectSSH(t *testing.T) {
 func TestFeaturePackageGraphs(t *testing.T) {
 	for _, feature := range boundaries {
 		t.Run(feature.name, func(t *testing.T) {
-			if err := checkBoundary(feature); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, checkBoundary(feature))
 		})
 	}
 }
@@ -83,9 +73,7 @@ func TestFeaturePackagesRejectRuntimeTransitively(t *testing.T) {
 // The pane watcher runs tmux and nothing else of the module: not the root,
 // the store, or Focus's own model.
 func TestFocusWatchStaysOnTmux(t *testing.T) {
-	if err := checkBoundary(watchBoundary); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, checkBoundary(watchBoundary))
 	for _, path := range []string{"/internal/ui", "/internal/ui/focus", "/internal/store", "/internal/status", "/internal/execution"} {
 		if err := checkBoundaryDependencies(watchBoundary, []string{module + path}); err == nil {
 			t.Fatalf("forbidden dependency %s was accepted", module+path)
@@ -94,21 +82,15 @@ func TestFocusWatchStaysOnTmux(t *testing.T) {
 }
 
 func TestCatalogValuesDependOnNothingInTheModule(t *testing.T) {
-	if err := checkBoundary(catalogBoundary); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, checkBoundary(catalogBoundary))
 }
 
 func TestPresentationDependsOnNothingInTheModule(t *testing.T) {
-	if err := checkBoundary(presentBoundary); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, checkBoundary(presentBoundary))
 }
 
 func TestThemeDependenciesStayWithinBoundary(t *testing.T) {
-	if err := checkBoundary(themeBoundary); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, checkBoundary(themeBoundary))
 	if err := checkBoundaryDependencies(themeBoundary, []string{module + "/internal/tmux"}); err == nil {
 		t.Fatal("the palette accepted a runtime dependency")
 	}

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // The newest log record the agent's own processes wrote names its
@@ -17,9 +19,7 @@ func TestGeminiReadsTheAgentsNewestConversationAndEmptiesTheFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "row.otel")
 	shellMode := exec.Command("sleep", "60")
 	shellMode.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := shellMode.Start(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, shellMode.Start())
 	t.Cleanup(func() {
 		shellMode.Process.Kill()
 		shellMode.Wait()
@@ -36,12 +36,10 @@ func TestGeminiReadsTheAgentsNewestConversationAndEmptiesTheFile(t *testing.T) {
 	if info, err := os.Stat(path); err != nil || info.Size() != 0 {
 		t.Fatalf("telemetry after done = %v %v, want empty", info, err)
 	}
-	if err := reader.FollowTelemetry(path, os.Getpid(), func(string) (bool, error) {
+	testenv.Must(t, reader.FollowTelemetry(path, os.Getpid(), func(string) (bool, error) {
 		t.Error("empty telemetry reported a conversation")
 		return true, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 }
 
 // Windows refuses to remove a file another handle holds open, so a newer
@@ -57,9 +55,7 @@ func TestTelemetryCleanupDoesNotTruncateANewerLaunchFile(t *testing.T) {
 		}
 		return true, os.WriteFile(path, []byte(newLaunch), 0o644)
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if data, err := os.ReadFile(path); err != nil || string(data) != newLaunch {
 		t.Fatalf("new launch telemetry = %q, %v", data, err)
 	}

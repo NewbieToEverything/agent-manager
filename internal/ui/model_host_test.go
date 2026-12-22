@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // maxHostMethods keeps a feature's host to the facts it uses; a feature that
@@ -29,9 +31,7 @@ var forbiddenHostTypes = []string{"Model", "services", "effectServices", "effect
 func TestFeatureHostsStayNarrow(t *testing.T) {
 	dirs := []string{"."}
 	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, entry := range entries {
 		if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") && entry.Name() != "testdata" {
 			dirs = append(dirs, entry.Name())
@@ -62,9 +62,7 @@ type sneakyHost interface { rootHost }
 type driverHost interface { run(d *tmux.Driver) error }
 type fineHost interface { size() (int, int) }`
 	file, err := parser.ParseFile(token.NewFileSet(), "hosts.go", source, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	_, violations := hostViolations([]*ast.File{file}, func(name string) bool { return strings.HasSuffix(name, "Host") })
 	joined := strings.Join(violations, "\n")
 	for _, want := range []string{"wideHost has 9 methods", "rootHost.root passes Model", "sneakyHost.root passes Model", "driverHost.run passes tmux.Driver"} {

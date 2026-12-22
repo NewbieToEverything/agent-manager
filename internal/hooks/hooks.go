@@ -41,6 +41,11 @@ const EnvAgentPID = "AGENT_MANAGER_AGENT_PID"
 // package for a tool.
 const StatusSourceClaude = "claude-hooks"
 
+// Submitted is what a prompt going in reports. A hook of the user's can
+// still turn that prompt away, and nothing fires after one it turned away,
+// so only a later event shows a turn running on it.
+const Submitted = "submitted"
+
 type Manager struct {
 	dir string
 }
@@ -84,7 +89,7 @@ func settingsContent(sessionID, launch, statusFile, trackCommand string) ([]byte
 		// /background and the agent view rerun the conversation in Claude Code's daemon, under another session's environment.
 		Env: map[string]string{EnvSessionID: sessionID, EnvLaunch: launch, EnvStatusFile: statusFile},
 		Hooks: map[string][]hookMatcher{
-			"UserPromptSubmit": report("", status.Working),
+			"UserPromptSubmit": report("", Submitted),
 			"PreToolUse":       report("*", status.Working),
 			"PostToolUse":      report("*", status.Working),
 			"Notification":     report(blockingNotifications, status.Waiting),
@@ -195,19 +200,42 @@ func (m *Manager) WriteInstallScript(id, body string) (string, error) {
 	return path, nil
 }
 
+// Report is the state a session's hooks last wrote and when they wrote it,
+// which tells one report from the next when both carry the same state.
+type Report struct {
+	State string
+	At    time.Time
+}
+
+// TurnStarted reports a state only an event inside a turn writes.
+func (r Report) TurnStarted() bool {
+	switch r.State {
+	case status.Working, status.Waiting, status.Finished, status.Errored:
+		return true
+	}
+	return false
+}
+
 // Read returns the hook-reported status for a session. The file is
 // written by shell hooks, so anything but a known status is rejected.
-func (m *Manager) Read(id string) (string, bool) {
-	raw, err := os.ReadFile(m.StatusFile(id))
+func (m *Manager) Read(id string) (Report, bool) {
+	path := m.StatusFile(id)
+	// Stamped before the read, so a write landing between the two pairs the
+	// newer state with the older time, and the next read tells it apart.
+	info, err := os.Stat(path)
 	if err != nil {
-		return "", false
+		return Report{}, false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return Report{}, false
 	}
 	state := strings.TrimSpace(string(raw))
 	switch state {
-	case status.Working, status.Waiting, status.Finished, status.Idle, status.Errored:
-		return state, true
+	case Submitted, status.Working, status.Waiting, status.Finished, status.Idle, status.Errored:
+		return Report{State: state, At: info.ModTime()}, true
 	}
-	return "", false
+	return Report{}, false
 }
 
 func (m *Manager) Remove(id string) error {

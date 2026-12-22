@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/semaphore"
@@ -21,6 +22,10 @@ import (
 type Control struct {
 	cmd    *exec.Cmd
 	socket string
+
+	// printedCapture is the server's answer to PrintedCaptureLeaks, shared
+	// with every other client its driver opens.
+	printedCapture *atomic.Int32
 
 	// writeGate serializes stdin writes and, held across the queue append,
 	// keeps write order identical to waiter order. A channel rather than a
@@ -134,6 +139,7 @@ func (d *Driver) OpenControlContext(ctx context.Context, id string) (*Control, e
 	control := newControl(stdin, stdout)
 	control.cmd = cmd
 	control.socket = d.socket
+	control.printedCapture = &d.printedCapture
 	control.cancelProcess = cancelProcess
 	control.reaped = make(chan struct{})
 	go func() {
@@ -171,6 +177,28 @@ func (d *Driver) OpenControlContext(ctx context.Context, id string) (*Control, e
 		// losing the process object they historically received.
 		return control, nil
 	case <-ctx.Done():
+		// A control client killed between its identify messages takes a tmux
+		// before 3.7 down with it, and every session on the server: the
+		// server stops a control client whose control state it has not made
+		// yet. So a canceled open asks its client to leave. On SIGTERM a
+		// control client writes out what it has queued, the rest of its
+		// identify messages with it, and exits. The open then waits, the gate
+		// still held, for the client's stdout to close, which is the server
+		// letting go of its end. A client still there after attachGrace is
+		// one tmux is not answering, and is killed as before, as is one that
+		// cannot be asked.
+		//
+		// Before tmux 3.6 that last write gives up when the socket is full, so
+		// an identify that does not fit the socket buffer (the client's
+		// environment is most of it) is no safer than it was.
+		if askToLeave(cmd) {
+			grace := time.NewTimer(attachGrace)
+			select {
+			case <-control.done:
+			case <-grace.C:
+			}
+			grace.Stop()
+		}
 		control.abort(ctx.Err())
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), commandTimeout)
 		reapErr := control.waitReaped(cleanupCtx)
@@ -178,6 +206,12 @@ func (d *Driver) OpenControlContext(ctx context.Context, id string) (*Control, e
 		return nil, errors.Join(fmt.Errorf("control attach: %w", ctx.Err()), reapErr)
 	}
 }
+
+// attachGrace is how long a canceled open gives its client to leave when
+// asked, before it kills it: many times what a tmux client takes to start
+// and exit on a slow machine, and short enough that a watcher being closed
+// is not held long by a server that has hung.
+const attachGrace = 400 * time.Millisecond
 
 // newControl wires the protocol loop over raw pipes. Split from OpenControl
 // so tests can drive the parser without a tmux server.
@@ -192,6 +226,8 @@ func newControl(stdin io.WriteCloser, stdout io.Reader) *Control {
 		ready:     make(chan struct{}),
 		done:      make(chan struct{}),
 		reaped:    reaped,
+
+		printedCapture: new(atomic.Int32),
 	}
 	control.writeGate <- struct{}{}
 	go control.readLoop(stdout)

@@ -6,22 +6,18 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func writeCursorChat(t *testing.T, root, hashedPath, id, metaCwd string, created, updated int64) {
 	t.Helper()
 	dir := filepath.Join(root, "chats", cursorChatBucket(hashedPath), id)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(dir, 0o755))
 	meta := cursorChatMeta{CreatedAtMs: created, UpdatedAtMs: updated, Cwd: metaCwd}
 	data, err := json.Marshal(meta)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "meta.json"), data, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "meta.json"), data, 0o644))
 }
 
 func TestCaptureCursorReadsTheChatCreatedAfterLaunch(t *testing.T) {
@@ -49,13 +45,9 @@ func TestCaptureCursorFindsAChatStoredUnderTheRealPath(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("CURSOR_CONFIG_DIR", root)
 	real := filepath.Join(t.TempDir(), "real")
-	if err := os.Mkdir(real, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Mkdir(real, 0o755))
 	link := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(real, link); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Symlink(real, link))
 	resolved := resolvePath(link)
 	id := "44444444-4444-4444-8444-444444444444"
 	created := time.Now().UnixMilli()
@@ -73,9 +65,7 @@ func TestCaptureCursorWaitsUntilMetaExists(t *testing.T) {
 	workspace := t.TempDir()
 	id := "55555555-5555-4555-8555-555555555555"
 	dir := filepath.Join(root, "chats", cursorChatBucket(workspace), id)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(dir, 0o755))
 	if _, ok := Capture("cursor", workspace, time.Now().Add(-time.Minute), nil, ""); ok {
 		t.Fatal("Capture succeeded with no meta.json")
 	}
@@ -134,9 +124,7 @@ func TestCaptureCursorSkipsMalformedMetadata(t *testing.T) {
 	writeCursorChat(t, root, cwd, good, cwd, now.UnixMilli(), now.UnixMilli())
 	writeCursorChat(t, root, cwd, bad, cwd, now.UnixMilli(), now.UnixMilli())
 	for _, data := range []string{`{`, `{"createdAtMs":"broken"}`} {
-		if err := os.WriteFile(filepath.Join(root, "chats", cursorChatBucket(cwd), bad, "meta.json"), []byte(data), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(filepath.Join(root, "chats", cursorChatBucket(cwd), bad, "meta.json"), []byte(data), 0o600))
 		if id, ok := Capture("cursor", cwd, now, nil, ""); !ok || id != good {
 			t.Fatalf("malformed sibling blocked capture. Got %q %v", id, ok)
 		}

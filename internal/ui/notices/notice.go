@@ -28,6 +28,7 @@ const (
 )
 
 type Notice struct {
+	Nightly      bool
 	ID           string
 	Kind         Kind
 	Subtitle     string
@@ -87,15 +88,16 @@ type Thanks struct {
 }
 
 type Release struct {
-	Version      string
-	URL          string
-	PublishedAt  time.Time
-	Headline     string
-	Summary      string
-	Highlights   []Highlight
-	Thanks       []Thanks
-	Changes      []Change
-	TotalChanges int
+	Version          string
+	URL              string
+	PublishedAt      time.Time
+	Headline         string
+	Summary          string
+	Highlights       []Highlight
+	Thanks           []Thanks
+	Changes          []Change
+	TotalChanges     int
+	ChangesTruncated bool
 }
 
 // ReleaseRange is the releases between two versions, oldest first.

@@ -8,6 +8,7 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+	"github.com/YoanWai/agent-manager/internal/testenv"
 	uifocus "github.com/YoanWai/agent-manager/internal/ui/focus"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	uicapture "github.com/YoanWai/agent-manager/internal/ui/preview/capture"
@@ -110,17 +111,12 @@ func TestPreviewFollowsPaneWithoutCursorMoves(t *testing.T) {
 
 	waitForPane := func(marker string) {
 		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for {
+		if !testenv.WaitFor(5*time.Second, func() bool {
 			// Only the poll cycle runs here; nothing selects or moves.
 			m.applyCmd(t, m.refreshCmd())
-			if strings.Contains(ansi.Strip(m.workspace.preview), marker) {
-				return
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("preview never picked up %q, has:\n%s", marker, ansi.Strip(m.workspace.preview))
-			}
-			time.Sleep(50 * time.Millisecond)
+			return strings.Contains(ansi.Strip(m.workspace.preview), marker)
+		}) {
+			t.Fatalf("preview never picked up %q, has:\n%s", marker, ansi.Strip(m.workspace.preview))
 		}
 	}
 
@@ -237,7 +233,7 @@ func TestDetailHeadsFitTheirColumn(t *testing.T) {
 		if len(lines) != 3 {
 			t.Errorf("badged head at %d is %d lines: %q", width, len(lines), ansi.Strip(heads["session"]))
 		}
-		if !strings.Contains(ansi.Strip(lines[0]), "✉2") {
+		if !strings.Contains(ansi.Strip(lines[0]), "✉ 2") {
 			t.Errorf("head at %d dropped the badge: %q", width, ansi.Strip(lines[0]))
 		}
 	}

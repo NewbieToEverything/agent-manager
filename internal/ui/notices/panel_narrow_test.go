@@ -2,12 +2,14 @@ package notices
 
 import (
 	"fmt"
+	"strings"
+	"testing"
+
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
-	"strings"
-	"testing"
 )
 
 func TestNoticeFooterAtNarrowWidths(t *testing.T) {
@@ -89,7 +91,7 @@ func TestStackedNoticeFooterKeepsConfiguredCloseKeys(t *testing.T) {
 			for _, width := range []int{13, 20, 40, 120} {
 				for _, id := range []string{"", "custom"} {
 					f := testFrame()
-					f.Width, f.GlyphMode, f.CloseKey = width, mode, bindingOf(t, binding)
+					f.Width, f.GlyphMode, f.CloseKey = width, mode, keybindtest.Binding(t, binding)
 					p := NewPanel(nil, nil)
 					notices := footNotices(id)
 					view := p.View(notices, f)

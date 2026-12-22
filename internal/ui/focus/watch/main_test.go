@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,6 +70,23 @@ func requireDriver(t *testing.T) *tmux.Driver {
 		t.Fatalf("NewWithSocket: %v", err)
 	}
 	return driver
+}
+
+func requireTmuxAtLeast(t *testing.T, major, minor int) {
+	t.Helper()
+	out, err := tmuxCmd("-V").Output()
+	if err != nil {
+		t.Fatalf("tmux -V: %v", err)
+	}
+	match := regexp.MustCompile(`(\d+)\.(\d+)`).FindStringSubmatch(string(out))
+	if match == nil {
+		t.Fatalf("tmux -V = %q, want a version", strings.TrimSpace(string(out)))
+	}
+	gotMajor, _ := strconv.Atoi(match[1])
+	gotMinor, _ := strconv.Atoi(match[2])
+	if gotMajor < major || (gotMajor == major && gotMinor < minor) {
+		t.Skipf("%s is below tmux %d.%d", strings.TrimSpace(string(out)), major, minor)
+	}
 }
 
 // skipControlMode skips a test that needs the watcher's control client up:

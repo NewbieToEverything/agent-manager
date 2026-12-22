@@ -156,9 +156,7 @@ func commit(t *testing.T, dir, message string) {
 
 func write(t *testing.T, dir, name, content string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
 }
 
 func TestNotARepo(t *testing.T) {
@@ -174,9 +172,7 @@ func TestNotARepo(t *testing.T) {
 func TestOpenRepoReadsHead(t *testing.T) {
 	driver, dir := testRepo(t)
 	unborn, err := driver.OpenRepo(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if unborn.Head != "" || !unborn.Unborn || unborn.Branch != "main" {
 		t.Fatalf("unborn repo = %+v", unborn)
 	}
@@ -184,22 +180,16 @@ func TestOpenRepoReadsHead(t *testing.T) {
 	write(t, dir, "a.go", "package a\n")
 	commit(t, dir, "init")
 	short, err := driver.run(dir, "rev-parse", "--short", "HEAD")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	onBranch, err := driver.OpenRepo(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if onBranch.Head != short || onBranch.Branch != "main" || onBranch.Detached {
 		t.Fatalf("repo on main = %+v, want head %s", onBranch, short)
 	}
 
 	gitIn(t, dir, "checkout", "-q", "--detach")
 	detached, err := driver.OpenRepo(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if detached.Head != short || !detached.Detached {
 		t.Fatalf("detached repo = %+v, want head %s", detached, short)
 	}
@@ -207,9 +197,7 @@ func TestOpenRepoReadsHead(t *testing.T) {
 
 func initRepoAt(t *testing.T, dir string) {
 	t.Helper()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(dir, 0o755))
 	for _, args := range [][]string{
 		{"init", "-b", "main"},
 		{"config", "user.email", "test@test"},
@@ -229,9 +217,7 @@ func TestResolveReposSingle(t *testing.T) {
 	write(t, dir, "a.go", "package a\n")
 	commit(t, dir, "init")
 	roots, err := driver.ResolveRepos(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(roots) != 1 {
 		t.Fatalf("want 1 root, got %v", roots)
 	}
@@ -254,9 +240,7 @@ func TestResolveReposUmbrellaRanksDirtyFirst(t *testing.T) {
 	write(t, dirty, "b.go", "package a\n")
 
 	roots, err := driver.ResolveRepos(umbrella)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(roots) != 2 {
 		t.Fatalf("want 2 roots, got %v", roots)
 	}
@@ -283,16 +267,12 @@ func TestUncommittedScope(t *testing.T) {
 	write(t, dir, "new.txt", "hello\n")
 
 	repo, err := driver.OpenRepo(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if repo.Branch != "main" || repo.Unborn {
 		t.Fatalf("repo = %+v", repo)
 	}
 	files, err := driver.ChangedFiles(repo.Root, ScopeUncommitted, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(files) != 2 {
 		t.Fatalf("files = %+v", files)
 	}
@@ -322,22 +302,16 @@ func TestRenameAndNumStat(t *testing.T) {
 	driver, dir := testRepo(t)
 	write(t, dir, "old.txt", "line1\nline2\nline3\nline4\nline5\n")
 	commit(t, dir, "init")
-	if err := os.Rename(filepath.Join(dir, "old.txt"), filepath.Join(dir, "renamed.txt")); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Rename(filepath.Join(dir, "old.txt"), filepath.Join(dir, "renamed.txt")))
 	commit(t, dir, "rename")
 
 	files, err := driver.ChangedFiles(dir, ScopeCommit, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(files) != 1 || files[0].Status != Renamed || files[0].OldPath != "old.txt" || files[0].Path != "renamed.txt" {
 		t.Fatalf("files = %+v", files)
 	}
 	stats, err := driver.NumStat(dir, ScopeCommit, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if stat, ok := stats["renamed.txt"]; !ok || stat.Adds != 0 || stat.Dels != 0 {
 		t.Fatalf("stats = %+v", stats)
 	}
@@ -348,9 +322,7 @@ func TestSingleCommitLastScope(t *testing.T) {
 	write(t, dir, "a.txt", "one\n")
 	commit(t, dir, "only")
 	files, err := driver.ChangedFiles(dir, ScopeCommit, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(files) != 1 || files[0].Status != Added {
 		t.Fatalf("files = %+v", files)
 	}
@@ -363,9 +335,7 @@ func TestStagedScope(t *testing.T) {
 	write(t, dir, "a.txt", "one\ntwo\n")
 	cmd := exec.Command("git", "add", "a.txt")
 	cmd.Dir = dir
-	if err := cmd.Run(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, cmd.Run())
 	write(t, dir, "a.txt", "one\ntwo\nthree\n")
 
 	files, err := driver.ChangedFiles(dir, ScopeStaged, "")
@@ -384,9 +354,7 @@ func TestBranchScope(t *testing.T) {
 	commit(t, dir, "base")
 	cmd := exec.Command("git", "checkout", "-b", "feature")
 	cmd.Dir = dir
-	if err := cmd.Run(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, cmd.Run())
 	write(t, dir, "b.txt", "feature\n")
 	commit(t, dir, "feature work")
 
@@ -405,14 +373,10 @@ func TestFingerprintChanges(t *testing.T) {
 	write(t, dir, "a.txt", "one\n")
 	commit(t, dir, "init")
 	before, err := driver.Fingerprint(dir, ScopeUncommitted, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	write(t, dir, "a.txt", "changed\n")
 	after, err := driver.Fingerprint(dir, ScopeUncommitted, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if before == after {
 		t.Fatal("fingerprint should change with the working tree")
 	}
@@ -435,9 +399,7 @@ func TestChangedFilesSkipsNestedRepoDirectories(t *testing.T) {
 	initRepoAt(t, filepath.Join(dir, "nested"))
 
 	files, err := driver.ChangedFiles(dir, ScopeUncommitted, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, file := range files {
 		if strings.HasSuffix(file.Path, "/") {
 			t.Fatalf("directory entry leaked into the file list: %q", file.Path)
@@ -473,13 +435,9 @@ func TestCountWorkingLines(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			path := strings.ReplaceAll(tc.name, " ", "_") + ".txt"
-			if err := os.WriteFile(filepath.Join(dir, path), []byte(tc.content), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, os.WriteFile(filepath.Join(dir, path), []byte(tc.content), 0o644))
 			count, err := driver.CountWorkingLines(dir, path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if !count.Counted || count.Binary {
 				t.Fatalf("count = %+v, want a plain counted result", count)
 			}
@@ -498,13 +456,9 @@ func TestCountWorkingLinesAcrossBuffers(t *testing.T) {
 	for i := 0; i < want; i++ {
 		b.WriteString("some line of text\n")
 	}
-	if err := os.WriteFile(filepath.Join(dir, "long.txt"), []byte(b.String()), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "long.txt"), []byte(b.String()), 0o644))
 	count, err := driver.CountWorkingLines(dir, "long.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !count.Counted || count.Lines != want {
 		t.Fatalf("count = %+v, want %d counted lines", count, want)
 	}
@@ -512,13 +466,9 @@ func TestCountWorkingLinesAcrossBuffers(t *testing.T) {
 
 func TestCountWorkingLinesBinary(t *testing.T) {
 	driver, dir := testRepo(t)
-	if err := os.WriteFile(filepath.Join(dir, "logo.png"), []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\x00binary\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "logo.png"), []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\x00binary\n"), 0o644))
 	count, err := driver.CountWorkingLines(dir, "logo.png")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !count.Binary {
 		t.Fatalf("count = %+v, want binary", count)
 	}
@@ -532,9 +482,7 @@ func TestCountWorkingLinesTooLarge(t *testing.T) {
 	driver, dir := testRepo(t)
 	path := filepath.Join(dir, "huge.bin")
 	file, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if err := file.Truncate(maxCountBytes + 1); err != nil {
 		file.Close()
 		t.Fatal(err)
@@ -542,9 +490,7 @@ func TestCountWorkingLinesTooLarge(t *testing.T) {
 	file.Close()
 
 	count, err := driver.CountWorkingLines(dir, "huge.bin")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if count.Counted {
 		t.Fatalf("count = %+v, want an uncounted result past the budget", count)
 	}
@@ -556,9 +502,7 @@ func TestCountWorkingLinesTooLarge(t *testing.T) {
 func TestCountWorkingLinesMissingFileIsUncounted(t *testing.T) {
 	driver, dir := testRepo(t)
 	count, err := driver.CountWorkingLines(dir, "gone.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if count.Counted {
 		t.Fatalf("count = %+v, want uncounted for a vanished file", count)
 	}
@@ -579,9 +523,7 @@ func TestWorktreesListsBranches(t *testing.T) {
 	runGit("worktree", "add", "-b", "feature/x", wtDir)
 
 	worktrees, err := driver.Worktrees(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(worktrees) != 2 {
 		t.Fatalf("want 2 worktrees, got %+v", worktrees)
 	}
@@ -605,9 +547,7 @@ func TestIsRepoRoot(t *testing.T) {
 		t.Fatal("repo root should be recognised")
 	}
 	sub := filepath.Join(dir, "sub")
-	if err := os.MkdirAll(sub, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(sub, 0o755))
 	if driver.IsRepoRoot(sub) {
 		t.Fatal("a subdirectory is not the root")
 	}
@@ -635,9 +575,7 @@ func TestBranchRefsExcludesRemoteHeads(t *testing.T) {
 	}
 
 	refs, err := driver.BranchRefs(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	got := map[string]bool{}
 	for _, ref := range refs {
 		got[ref] = true
@@ -691,9 +629,7 @@ func TestResolveReposIncludesOutsideWorktrees(t *testing.T) {
 	write(t, outside, "b.go", "package a\n\nfunc B() {}\n")
 
 	roots, err := driver.ResolveRepos(umbrella)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	resolvedOutside, _ := filepath.EvalSymlinks(outside)
 	first, _ := filepath.EvalSymlinks(roots[0])
 	if first != resolvedOutside {
@@ -722,9 +658,7 @@ func TestResolveReposSingleIncludesWorktrees(t *testing.T) {
 	}
 
 	roots, err := driver.ResolveRepos(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(roots) != 2 {
 		t.Fatalf("want repo + worktree, got %v", roots)
 	}
@@ -913,9 +847,7 @@ func TestBaseRefPrefersTheRemoteOverALocalNamesake(t *testing.T) {
 	gitIn(t, work, "config", "user.email", "test@test")
 	gitIn(t, work, "config", "user.name", "test")
 	remote, err := driver.run(work, "rev-parse", "refs/remotes/origin/main")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	gitIn(t, work, "checkout", "-q", "-b", "origin/main")
 	write(t, work, "local.txt", "x")
 	commit(t, work, "local")
@@ -936,9 +868,7 @@ func TestDefaultBaseReportsUnlistableRemotes(t *testing.T) {
 	commit(t, dir, "seed")
 	withRemote(t, dir)
 	config, err := os.OpenFile(filepath.Join(dir, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if _, err := config.WriteString("[remote \"broken\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -1161,9 +1091,7 @@ func gitShim(t *testing.T, arg, action string) string {
 	}
 	shim := filepath.Join(t.TempDir(), "git")
 	script := "#!/bin/sh\ncase \" $* \" in *' " + arg + " '*) " + action + " ;; esac\nexec " + real + " \"$@\"\n"
-	if err := os.WriteFile(shim, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(shim, []byte(script), 0o755))
 	return shim
 }
 
@@ -1867,15 +1795,11 @@ func TestRenameWorktreeBranchLetsAgentKeepWorking(t *testing.T) {
 	go func() { waited <- cmd.Wait() }()
 	t.Cleanup(func() { _ = cmd.Process.Kill() })
 
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if _, err := os.Stat(logFile); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("agent loop never started")
-		}
-		time.Sleep(20 * time.Millisecond)
+	if !testenv.WaitFor(2*time.Second, func() bool {
+		_, err := os.Stat(logFile)
+		return err == nil
+	}) {
+		t.Fatal("agent loop never started")
 	}
 
 	newBranch, err := driver.RenameWorktreeBranch(dir, path, branch, "issue 418 feed")
@@ -1980,9 +1904,7 @@ func TestHoldRefsBlocksDeletingEveryHeldRef(t *testing.T) {
 	gitIn(t, dir, "branch", "old")
 	gitIn(t, dir, "branch", "new")
 	tip, err := driver.run(dir, "rev-parse", "HEAD")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	release, err := driver.holdRefs(dir, tip, "refs/heads/old", "refs/heads/new")
 	if err != nil {
 		t.Fatalf("hold: %v", err)
@@ -2190,13 +2112,9 @@ func TestRunCannotPromptOnTheManagersTerminal(t *testing.T) {
 	dir := t.TempDir()
 	fake := filepath.Join(dir, "git")
 	script := "#!/bin/sh\nprintf '%s %s ' \"$GIT_TERMINAL_PROMPT\" \"$SSH_ASKPASS_REQUIRE\"\n(: </dev/tty) 2>/dev/null && echo tty || echo notty\n"
-	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(fake, []byte(script), 0o755))
 	out, err := (&Driver{bin: fake}).run(dir, "status")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !strings.HasPrefix(out, "0 never ") {
 		t.Fatalf("git ran with %q, want terminal and askpass prompts off", out)
 	}
@@ -2227,9 +2145,7 @@ func featureRepo(t *testing.T) (*Driver, string) {
 func shortOf(t *testing.T, driver *Driver, dir, rev string) string {
 	t.Helper()
 	short, err := driver.run(dir, "rev-parse", "--short", rev)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return short
 }
 
@@ -2250,9 +2166,7 @@ func listed(t *testing.T, driver *Driver, dir string, subjects map[string]string
 func TestCommitsListsBranchSinceTarget(t *testing.T) {
 	driver, dir := featureRepo(t)
 	commits, describe, history, err := driver.Commits(dir, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want := listed(t, driver, dir, map[string]string{"HEAD": "three", "HEAD~1": "two", "HEAD~2": "one"})
 	if !reflect.DeepEqual(commits, want) || history {
 		t.Fatalf("Commits = %+v history %v, want %+v and the branch's own", commits, history, want)
@@ -2266,9 +2180,7 @@ func TestCommitsFollowTheTarget(t *testing.T) {
 	driver, dir := featureRepo(t)
 	gitIn(t, dir, "branch", "partway", "HEAD~1")
 	commits, _, _, err := driver.Commits(dir, "partway")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want := listed(t, driver, dir, map[string]string{"HEAD": "three"})
 	if !reflect.DeepEqual(commits, want) {
 		t.Fatalf("Commits = %+v, want %+v", commits, want)
@@ -2282,9 +2194,7 @@ func TestCommitsFallBackToHistoryOnTheTarget(t *testing.T) {
 	driver, dir := featureRepo(t)
 	gitIn(t, dir, "checkout", "-q", "main")
 	commits, _, history, err := driver.Commits(dir, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want := listed(t, driver, dir, map[string]string{"HEAD": "base"})
 	if !reflect.DeepEqual(commits, want) || !history {
 		t.Fatalf("Commits = %+v history %v, want %+v as history", commits, history, want)
@@ -2304,9 +2214,7 @@ func TestCommitsIgnoreShownSignatures(t *testing.T) {
 		t.Fatalf("ssh-keygen: %v: %s", err, out)
 	}
 	public, err := os.ReadFile(key + ".pub")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	write(t, keys, "allowed", "test@test "+string(public))
 	gitIn(t, dir, "config", "gpg.format", "ssh")
 	gitIn(t, dir, "config", "user.signingkey", key+".pub")
@@ -2319,9 +2227,7 @@ func TestCommitsIgnoreShownSignatures(t *testing.T) {
 	write(t, dir, "one.txt", "one\n")
 	commit(t, dir, "one")
 	commits, _, _, err := driver.Commits(dir, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want := listed(t, driver, dir, map[string]string{"HEAD": "one"})
 	if !reflect.DeepEqual(commits, want) {
 		t.Fatalf("Commits = %+v, want %+v", commits, want)
@@ -2343,9 +2249,7 @@ func TestCommitsListAwkwardPaths(t *testing.T) {
 	commit(t, dir, "awkward")
 	gitIn(t, dir, "commit", "-q", "--allow-empty", "-m", "empty")
 	commits, _, _, err := driver.Commits(dir, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want := []Commit{
 		{SHA: revParse(t, driver, dir, "HEAD"), Short: shortOf(t, driver, dir, "HEAD"), Subject: "empty"},
 		{SHA: revParse(t, driver, dir, "HEAD~1"), Short: shortOf(t, driver, dir, "HEAD~1"), Subject: "awkward", Files: awkward},
@@ -2379,9 +2283,7 @@ func TestCommitsListPathsLikeTheCommitDiff(t *testing.T) {
 	gitIn(t, dir, "mv", "one.txt", "uno.txt")
 	commit(t, dir, "rename")
 	commits, _, _, err := driver.Commits(dir, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	got := map[string][]string{}
 	for _, c := range commits {
 		got[c.Subject] = c.Files
@@ -2395,9 +2297,7 @@ func TestCommitScopeAtPastCommit(t *testing.T) {
 	driver, dir := featureRepo(t)
 	rev := revParse(t, driver, dir, "HEAD~1")
 	files, err := driver.ChangedFiles(dir, ScopeCommit, rev)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want := []ChangedFile{{Path: "two.txt", OldPath: "two.txt", Status: Added}}
 	if !reflect.DeepEqual(files, want) {
 		t.Fatalf("ChangedFiles = %+v, want %+v", files, want)
@@ -2445,13 +2345,9 @@ func TestRewritesFollowsRebaseAndAmend(t *testing.T) {
 	gitIn(t, dir, "commit", "-q", "--amend", "--no-edit")
 
 	commits, _, _, err := driver.Commits(dir, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	moved, err := driver.Rewrites(dir, []string{one, two, three}, commits)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want := map[string]string{
 		one:   revParse(t, driver, dir, "HEAD~2"),
 		two:   revParse(t, driver, dir, "HEAD~1"),
@@ -2470,9 +2366,7 @@ func TestRewritesSkipsReachableAndUnmatched(t *testing.T) {
 	// still reached from HEAD and needs no mapping.
 	gitIn(t, dir, "reset", "-q", "--hard", "HEAD~1")
 	commits, _, _, err := driver.Commits(dir, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	moved, err := driver.Rewrites(dir, []string{one, three, "0123456789012345678901234567890123456789"}, commits)
 	if err != nil || !maps.Equal(moved, map[string]string{}) {
 		t.Fatalf("Rewrites = %v, %v, want none", moved, err)
@@ -2504,9 +2398,7 @@ func TestRewritesMatchBySubjectOnlyAReplacement(t *testing.T) {
 		dropped := revParse(t, driver, dir, "HEAD")
 		gitIn(t, dir, "reset", "-q", "--hard", "HEAD~1")
 		commits, _, _, err := driver.Commits(dir, "main")
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		moved, err := driver.Rewrites(dir, []string{dropped}, commits)
 		if err != nil || !maps.Equal(moved, map[string]string{}) {
 			t.Fatalf("Rewrites = %v, %v, want none", moved, err)
@@ -2518,9 +2410,7 @@ func TestRewritesMatchBySubjectOnlyAReplacement(t *testing.T) {
 		last := revParse(t, driver, dir, "HEAD")
 		gitIn(t, dir, "rebase", "-q", "--onto", "HEAD~2", "HEAD~1")
 		commits, _, _, err := driver.Commits(dir, "main")
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		moved, err := driver.Rewrites(dir, []string{dropped, last}, commits)
 		want := map[string]string{last: revParse(t, driver, dir, "HEAD")}
 		if err != nil || !maps.Equal(moved, want) {
@@ -2534,9 +2424,7 @@ func TestRewritesMatchBySubjectOnlyAReplacement(t *testing.T) {
 		write(t, dir, "other.txt", "x\n")
 		commit(t, dir, "wip")
 		commits, _, _, err := driver.Commits(dir, "main")
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		moved, err := driver.Rewrites(dir, []string{sibling}, commits)
 		if err != nil || !maps.Equal(moved, map[string]string{}) {
 			t.Fatalf("Rewrites = %v, %v, want none", moved, err)
@@ -2549,9 +2437,7 @@ func TestRewritesMatchBySubjectOnlyAReplacement(t *testing.T) {
 		gitIn(t, dir, "add", "-A")
 		gitIn(t, dir, "commit", "-q", "--amend", "--no-edit")
 		commits, _, _, err := driver.Commits(dir, "main")
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		moved, err := driver.Rewrites(dir, []string{amended}, commits)
 		want := map[string]string{amended: revParse(t, driver, dir, "HEAD")}
 		if err != nil || !maps.Equal(moved, want) {

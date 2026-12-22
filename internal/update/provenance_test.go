@@ -16,6 +16,8 @@ import (
 
 	"github.com/golang/snappy"
 	"github.com/sigstore/sigstore-go/pkg/root"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // The v0.49.0 linux/amd64 archive digest and the attestations GitHub served
@@ -50,9 +52,7 @@ func serveAttestations(t *testing.T, digest string, body []byte) {
 func fixtureAttestations(t *testing.T) []byte {
 	t.Helper()
 	body, err := os.ReadFile("testdata/attestations-v0.49.0-linux-amd64.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return body
 }
 
@@ -82,9 +82,7 @@ func TestVerifyProvenanceRejectsAnotherDigest(t *testing.T) {
 
 func TestVerifyProvenanceRejectsATamperedSignature(t *testing.T) {
 	var list map[string][]map[string]any
-	if err := json.Unmarshal(fixtureAttestations(t), &list); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal(fixtureAttestations(t), &list))
 	for _, attestation := range list["attestations"] {
 		envelope := attestation["bundle"].(map[string]any)["dsseEnvelope"].(map[string]any)
 		signature := envelope["signatures"].([]any)[0].(map[string]any)
@@ -97,9 +95,7 @@ func TestVerifyProvenanceRejectsATamperedSignature(t *testing.T) {
 		signature["sig"] = string(sig)
 	}
 	tampered, err := json.Marshal(list)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	serveAttestations(t, fixtureDigest, tampered)
 	err = verifyProvenance(context.Background(), fixtureTag, fixtureAsset, fixtureDigest)
 	if err == nil || !strings.Contains(err.Error(), "does not verify") {
@@ -228,9 +224,7 @@ func TestContextClientStopsWhenTheUpdateIsCancelled(t *testing.T) {
 	defer cancel()
 
 	req, err := http.NewRequest(http.MethodGet, server.URL, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	_, err = contextClient{ctx: ctx, next: &http.Client{}}.Do(req)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("want the deadline to stop the request, got %v", err)
@@ -244,18 +238,14 @@ func fixtureEntries(t *testing.T) []map[string]any {
 	var list struct {
 		Attestations []map[string]any `json:"attestations"`
 	}
-	if err := json.Unmarshal(fixtureAttestations(t), &list); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal(fixtureAttestations(t), &list))
 	return list.Attestations
 }
 
 func listBody(t *testing.T, entries []map[string]any) []byte {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{"attestations": entries})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return body
 }
 
@@ -270,9 +260,7 @@ func serveCurrentShape(t *testing.T, bundleStatus int) {
 	t.Cleanup(server.Close)
 	for i, entry := range entries {
 		raw, err := json.Marshal(entry["bundle"])
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		path := "/bundles/" + strconv.Itoa(i) + ".json.sn"
 		bundles[path] = snappy.Encode(nil, raw)
 		delete(entry, "bundle")
@@ -415,9 +403,7 @@ func TestTUFCacheFallsBackToATempDirectory(t *testing.T) {
 		t.Skip("this platform still has a user cache directory")
 	}
 	dir, cleanup, err := tufCachePath()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatalf("temp cache %s: %v", dir, err)
 	}
@@ -493,13 +479,9 @@ func TestBundleDownloadRejectsABundleLargerThan8MiB(t *testing.T) {
 
 func TestSameHostClientRefusesACleartextRedirect(t *testing.T) {
 	req, err := http.NewRequest(http.MethodGet, "https://example.com/bundle.json.sn?sig=secret-signature", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	next, err := http.NewRequest(http.MethodGet, "http://example.com/bundle.json.sn?sig=secret-signature", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	err = sameHostClient(req).CheckRedirect(next, []*http.Request{req})
 	if err == nil || !strings.Contains(err.Error(), "refusing redirect to http") {
 		t.Fatalf("want a cleartext redirect refusal, got %v", err)

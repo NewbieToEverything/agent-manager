@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestPaneSizeRoundTripsAndRefusesJunk(t *testing.T) {
@@ -75,9 +77,7 @@ func TestSettingsCLIChoicesRoundTrip(t *testing.T) {
 func TestSettingsListsEveryStoredRow(t *testing.T) {
 	st := newTestStore(t)
 	for key, value := range map[string]string{"theme": "nord", "notifications": "off"} {
-		if err := st.SetSetting(key, value); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, st.SetSetting(key, value))
 	}
 	rows, err := st.Settings()
 	if err != nil {

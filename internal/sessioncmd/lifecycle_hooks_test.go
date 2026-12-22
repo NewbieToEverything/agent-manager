@@ -11,6 +11,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func recordingLifecycle(t *testing.T, h *sessionHarness) (*Lifecycle, *lifecyclehook.Recorder) {
@@ -19,9 +21,7 @@ func recordingLifecycle(t *testing.T, h *sessionHarness) (*Lifecycle, *lifecycle
 	runtime := harnessRuntime(t, h)
 	runtime.Events = rec
 	lifecycle, err := NewLifecycle(runtime)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return lifecycle, rec
 }
 
@@ -42,16 +42,12 @@ func TestLifecycleHooksCoverSpawnKillForkAndAFailedLaunch(t *testing.T) {
 	launched, err := lifecycle.Launch(LaunchRequest{
 		Session: sess, Tool: tool, BaseCommand: "sleep 30", Pane: PaneSize{Width: 80, Height: 24}, Reason: lifecyclehook.ReasonSpawn,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got := eventNames(rec.Events()); len(got) != 1 || got[0] != lifecyclehook.EventSessionStart+":"+lifecyclehook.ReasonSpawn {
 		t.Fatalf("spawn events = %v", got)
 	}
 	stored, err := h.store.Get(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if stored.SpawnedBy != "" {
 		t.Fatalf("a picker launch set spawned_by to %q", stored.SpawnedBy)
 	}
@@ -72,9 +68,7 @@ func TestLifecycleHooksCoverSpawnKillForkAndAFailedLaunch(t *testing.T) {
 
 	rec.Reset()
 	killed, err := lifecycle.Kill(launched.Session)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	got := rec.Events()
 	if len(got) != 2 || got[0].Name != lifecyclehook.EventSessionKill || got[0].Reason != lifecyclehook.ReasonKill || got[1].Name != lifecyclehook.EventSessionState || got[1].Session.Status != status.Dead {
 		t.Fatalf("kill events = %+v", got)
@@ -115,9 +109,7 @@ func TestLifecycleHooksCoverReviveRestartArchiveRestoreDeleteAndAfterTurn(t *tes
 	lifecycle.runtime.Config.Tools["echoer"] = tool
 
 	sess := store.Session{ID: "again", Name: "again", Tool: "echoer", Cwd: t.TempDir(), Status: status.Dead, AgentSessionID: "old-conv"}
-	if err := h.store.CreateSession(sess); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.CreateSession(sess))
 	if _, err := lifecycle.Revive(sess, PaneSize{Width: 80, Height: 24}); err != nil {
 		t.Fatal(err)
 	}
@@ -127,9 +119,7 @@ func TestLifecycleHooksCoverReviveRestartArchiveRestoreDeleteAndAfterTurn(t *tes
 
 	rec.Reset()
 	restarted, err := lifecycle.Restart(sess, PaneSize{Width: 80, Height: 24})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	got := rec.Events()
 	if len(got) != 3 || got[0].Reason != lifecyclehook.ReasonRestart || got[0].Name != lifecyclehook.EventSessionKill || got[1].Name != lifecyclehook.EventSessionState || got[2].Name != lifecyclehook.EventSessionStart || got[2].Reason != lifecyclehook.ReasonRestart {
 		t.Fatalf("restart events = %v", eventNames(got))
@@ -139,9 +129,7 @@ func TestLifecycleHooksCoverReviveRestartArchiveRestoreDeleteAndAfterTurn(t *tes
 	}
 
 	rec.Reset()
-	if err := h.store.UpdateStatus(sess.ID, status.Idle); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.UpdateStatus(sess.ID, status.Idle))
 	if _, err := lifecycle.ArchiveForHuman(ArchiveSelection{Sessions: []store.Session{sess}, Reason: lifecyclehook.ReasonUser}); err != nil {
 		t.Fatal(err)
 	}
@@ -160,12 +148,8 @@ func TestLifecycleHooksCoverReviveRestartArchiveRestoreDeleteAndAfterTurn(t *tes
 	}
 
 	rec.Reset()
-	if err := h.store.RequestAfterTurn(sess.ID, store.AfterTurnArchive, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.UpdateStatus(sess.ID, status.Idle); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.RequestAfterTurn(sess.ID, store.AfterTurnArchive, time.Now()))
+	testenv.Must(t, h.store.UpdateStatus(sess.ID, status.Idle))
 	if _, err := lifecycle.EndAfterTurn(sess.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -194,16 +178,12 @@ func TestLifecycleHooksCoverReviveRestartArchiveRestoreDeleteAndAfterTurn(t *tes
 
 func TestLifecycleHooksArchiveAGroup(t *testing.T) {
 	h := newSessionHarness(t)
-	if err := h.store.CreateGroup("hooks", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.CreateGroup("hooks", t.TempDir()))
 	lifecycle, rec := recordingLifecycle(t, h)
 	var selected []store.Session
 	for _, id := range []string{"g1", "g2"} {
 		sess := store.Session{ID: id, Name: id, Tool: "echoer", Cwd: t.TempDir(), Status: status.Dead, Group: "hooks"}
-		if err := h.store.CreateSession(sess); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, h.store.CreateSession(sess))
 		selected = append(selected, sess)
 	}
 	if _, err := lifecycle.ArchiveForHuman(ArchiveSelection{Sessions: selected, GroupPath: "hooks", Reason: lifecyclehook.ReasonUser}); err != nil {
@@ -223,22 +203,16 @@ func TestLifecycleHooksArchiveAGroup(t *testing.T) {
 
 func TestLifecycleHooksArchiveAGroupSkipsASessionRestoredBeforeTheRead(t *testing.T) {
 	h := newSessionHarness(t)
-	if err := h.store.CreateGroup("hooks", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.CreateGroup("hooks", t.TempDir()))
 	lifecycle, rec := recordingLifecycle(t, h)
 	var selected []store.Session
 	for _, id := range []string{"kept", "restored"} {
 		sess := store.Session{ID: id, Name: id, Tool: "echoer", Cwd: t.TempDir(), Status: status.Dead, Group: "hooks"}
-		if err := h.store.CreateSession(sess); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, h.store.CreateSession(sess))
 		selected = append(selected, sess)
 	}
 	db, err := sql.Open("sqlite", filepath.Join(h.sessions.configDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer db.Close()
 	// Stands in for another writer restoring the row before the list after the write.
 	if _, err := db.Exec("CREATE TRIGGER restore_again AFTER UPDATE OF archived ON sessions WHEN NEW.id = 'restored' AND NEW.archived = 1 BEGIN UPDATE sessions SET archived = 0 WHERE id = 'restored'; END"); err != nil {
@@ -260,13 +234,9 @@ func TestLifecycleHooksRollBackTheConversationTheStartAnnounced(t *testing.T) {
 	h := newSessionHarness(t)
 	lifecycle, rec := recordingLifecycle(t, h)
 	sess := store.Session{ID: "restarted", Name: "restarted", Tool: "echoer", Cwd: t.TempDir(), Status: status.Dead, AgentSessionID: "old-conversation"}
-	if err := h.store.CreateSession(sess); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.CreateSession(sess))
 	db, err := sql.Open("sqlite", filepath.Join(h.sessions.configDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer db.Close()
 	if _, err := db.Exec("CREATE TRIGGER refuse_ack BEFORE UPDATE OF acked ON sessions WHEN NEW.id = 'restarted' BEGIN SELECT RAISE(ABORT, 'ack write refused'); END"); err != nil {
 		t.Fatal(err)
@@ -290,12 +260,8 @@ func TestLifecycleHooksKillReportsTheStoredPreviousStatus(t *testing.T) {
 	h := newSessionHarness(t)
 	lifecycle, rec := recordingLifecycle(t, h)
 	listed := store.Session{ID: "listed", Name: "listed", Tool: "echoer", Cwd: t.TempDir(), Status: status.Working}
-	if err := h.store.CreateSession(listed); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.UpdateStatus(listed.ID, status.Finished); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.CreateSession(listed))
+	testenv.Must(t, h.store.UpdateStatus(listed.ID, status.Finished))
 	if _, err := lifecycle.Kill(listed); err != nil {
 		t.Fatal(err)
 	}
@@ -316,13 +282,9 @@ func TestLifecycleHooksRollBackAnAnnouncedGroupRestore(t *testing.T) {
 	first := store.Session{ID: "keep", Name: "keep", Tool: "echoer", Cwd: t.TempDir(), Status: status.Dead, Archived: true, Group: "backend"}
 	second := store.Session{ID: "gone", Name: "gone", Tool: "echoer", Cwd: gone, Status: status.Dead, Archived: true, Group: "backend"}
 	for _, sess := range []store.Session{first, second} {
-		if err := h.store.CreateSession(sess); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, h.store.CreateSession(sess))
 	}
-	if err := os.RemoveAll(gone); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.RemoveAll(gone))
 	if _, err := lifecycle.RestoreForHuman(ArchiveSelection{Sessions: []store.Session{first, second}, GroupPath: "backend"}, PaneSize{Width: 80, Height: 24}); err == nil {
 		t.Fatal("restore of a missing directory succeeded")
 	}
@@ -347,13 +309,9 @@ func TestSessionCreateRecordsTheCallerAndAnEmptyCallerRecordsNone(t *testing.T) 
 	rec := &lifecyclehook.Recorder{}
 	h.sessions.events = rec
 	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "child", Directory: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	stored, err := h.store.Get(created.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if stored.SpawnedBy != h.caller.ID {
 		t.Fatalf("spawned_by = %q, want %s", stored.SpawnedBy, h.caller.ID)
 	}
@@ -363,13 +321,9 @@ func TestSessionCreateRecordsTheCallerAndAnEmptyCallerRecordsNone(t *testing.T) 
 
 	rec.Reset()
 	scripted, err := h.sessions.Create("", CreateSessionOptions{Name: "scripted", Directory: t.TempDir(), Tool: "echoer"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	stored, err = h.store.Get(scripted.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if stored.SpawnedBy != "" {
 		t.Fatalf("a script spawn set spawned_by to %q", stored.SpawnedBy)
 	}
@@ -380,16 +334,12 @@ func TestTaskAndReservationHooksFollowTheWrite(t *testing.T) {
 	rec := &lifecyclehook.Recorder{}
 	h.sessions.events = rec
 	created, err := h.sessions.CreateTask(h.caller.ID, "ship it", "the body stays out of the event", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if extra := rec.Events(); len(extra) != 0 {
 		t.Fatalf("creating a task emitted %+v", extra)
 	}
 	claimed, err := h.sessions.ClaimTask(h.caller.ID, created.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	got := rec.Events()
 	if len(got) != 1 || got[0].Name != lifecyclehook.EventTaskClaim || got[0].Task == nil || got[0].Task.ID != created.ID || got[0].Task.Title != "ship it" || got[0].Task.Owner != h.caller.ID {
 		t.Fatalf("claim = %+v", got)
@@ -439,7 +389,7 @@ func TestTaskAndReservationHooksFollowTheWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	got = rec.Events()
-	if len(got) != 2 || got[0].Reservation.Action != lifecyclehook.ReservationRelease || got[0].Reservation.Pattern != "internal/ui/*.go" || got[1].Reservation.Action != lifecyclehook.ReservationRelease || got[1].Reservation.Pattern != "" {
+	if len(got) != 2 || got[0].Reservation.Action != lifecyclehook.ReservationRelease || got[0].Reservation.Pattern != filepath.Join(h.caller.Cwd, "internal/ui/*.go") || got[1].Reservation.Action != lifecyclehook.ReservationRelease || got[1].Reservation.Pattern != "" {
 		t.Fatalf("release = %+v %+v", got[0].Reservation, got[1].Reservation)
 	}
 }
@@ -449,12 +399,8 @@ func TestTerminalCreateAndCloseEmitNothing(t *testing.T) {
 	rec := &lifecyclehook.Recorder{}
 	h.terminals.events = rec
 	created, err := h.terminals.Create(h.caller.ID, CreateTerminalOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := h.terminals.Close(h.caller.ID, created.ID); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
+	testenv.Must(t, h.terminals.Close(h.caller.ID, created.ID))
 	if extra := rec.Events(); len(extra) != 0 {
 		t.Fatalf("a terminal emitted %+v", extra)
 	}

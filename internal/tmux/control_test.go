@@ -441,19 +441,16 @@ func TestControlLiveCaptureAndEvents(t *testing.T) {
 	}
 
 	// The event-then-capture loop sees the new content.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		text, err := control.Command("capture-pane -p -t " + "am_" + id)
+	var text string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var err error
+		text, err = control.Command("capture-pane -p -t " + "am_" + id)
 		if err != nil {
 			t.Fatalf("capture: %v", err)
 		}
-		if strings.Contains(text, "control-mode-ping") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("capture never showed pane text: %q", text)
-		}
-		time.Sleep(20 * time.Millisecond)
+		return strings.Contains(text, "control-mode-ping")
+	}) {
+		t.Fatalf("capture never showed pane text: %q", text)
 	}
 }
 
@@ -810,9 +807,7 @@ func TestCreateStartsAServer(t *testing.T) {
 	requireTmux(t)
 	socket := testSocket + "start"
 	driver, err := NewWithSocket(socket)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	killServer := func() {
 		cmd := exec.Command(Binary, "-L", socket, "kill-server")
 		cmd.Env = commandEnv()
@@ -853,7 +848,9 @@ func TestOpenControlReturnsWhenTheClientExitsUngreeted(t *testing.T) {
 }
 
 // stubTmux logs each tmux call and holds a control client's greeting and its
-// exit until the test releases "greet" and "leave".
+// exit until the test releases "greet" and "leave". A client attached to
+// "leaving" logs that it was asked to leave and does; one attached to
+// "staying" ignores being asked. Neither is ever greeted.
 func stubTmux(t *testing.T) (*Driver, string, func(step string)) {
 	t.Helper()
 	dir := t.TempDir()
@@ -863,6 +860,14 @@ released() { i=0; until [ -e DIR/$1 ] || [ $i -ge 500 ]; do sleep 0.01; i=$((i+1
 case "$*" in
 *attach-session*ungreeted*)
 	echo attach >> CALLS ;;
+*attach-session*leaving*)
+	trap 'echo asked >> CALLS; exit 0' TERM
+	echo attach >> CALLS
+	released greet ;;
+*attach-session*staying*)
+	trap '' TERM
+	echo attach >> CALLS
+	released greet ;;
 *attach-session*)
 	echo attach >> CALLS
 	released greet
@@ -872,7 +877,10 @@ case "$*" in
 	echo leaving >> CALLS
 	released leave
 	echo left >> CALLS ;;
-*) [ "$3" = -f ] && shift 2; echo "$3" >> CALLS ;;
+*) shift 2
+   [ "$1" = -u ] && shift
+   [ "$1" = -f ] && shift 2
+   echo "$1" >> CALLS ;;
 esac
 `)
 	stub := filepath.Join(dir, "tmux")
@@ -1050,12 +1058,8 @@ func readCalls(t *testing.T, path string) []string {
 
 func waitForCall(t *testing.T, path, call string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !slices.Contains(readCalls(t, path), call) {
-		if time.Now().After(deadline) {
-			t.Fatalf("stub tmux never logged %q, calls: %q", call, readCalls(t, path))
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool { return slices.Contains(readCalls(t, path), call) }) {
+		t.Fatalf("stub tmux never logged %q, calls: %q", call, readCalls(t, path))
 	}
 }
 

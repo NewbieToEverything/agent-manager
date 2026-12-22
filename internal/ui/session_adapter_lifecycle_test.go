@@ -22,6 +22,8 @@ import (
 	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestArchiveConfirmationUsesLoadedSessionTree(t *testing.T) {
@@ -429,16 +431,13 @@ func TestArchivedSessionKeepsPaneSnapshot(t *testing.T) {
 	if err := m.services.tmux.SendText(sess.ID, "snapshot-marker"); err != nil {
 		t.Fatalf("send text: %v", err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		pane, err := m.services.tmux.CapturePane(sess.ID)
-		if err == nil && strings.Contains(pane, "snapshot-marker") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pane never showed the marker, last capture: %q", pane)
-		}
-		time.Sleep(100 * time.Millisecond)
+	var pane string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var err error
+		pane, err = m.services.tmux.CapturePane(sess.ID)
+		return err == nil && strings.Contains(pane, "snapshot-marker")
+	}) {
+		t.Fatalf("pane never showed the marker, last capture: %q", pane)
 	}
 
 	m.archiveSelected()
@@ -711,9 +710,7 @@ func TestArchiveReconcilesDurableRowsBeforeLaterFailure(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	first := store.Session{ID: "cafe", Name: "first", Tool: "claude", Cwd: t.TempDir(), Status: status.Dead}
-	if err := m.services.store.CreateSession(first); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateSession(first))
 	loadStoredRows(t, m)
 	m.openConfirm(confirmTarget{prompt: uidialogs.Confirm{Action: uidialogs.ConfirmArchive}, lifecycle: uilifecycle.Target{Action: uilifecycle.Action(uidialogs.ConfirmArchive), Sessions: []store.Session{first, {ID: "beef", Status: status.Dead}}}})
 	if err := m.archiveConfirmed(); err == nil {
@@ -734,9 +731,7 @@ func TestRestoreReconcilesDurableRowsBeforeLaterFailure(t *testing.T) {
 	first := store.Session{ID: newID(), Name: "first", Tool: "claude", Cwd: t.TempDir(), Status: status.Dead, Archived: true}
 	second := store.Session{ID: newID(), Name: "second", Tool: "claude", Cwd: filepath.Join(t.TempDir(), "missing"), Status: status.Dead, Archived: true}
 	for _, sess := range []store.Session{first, second} {
-		if err := m.services.store.CreateSession(sess); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.CreateSession(sess))
 	}
 	loadStoredRows(t, m)
 	m.openConfirm(confirmTarget{prompt: uidialogs.Confirm{Action: uidialogs.ConfirmRestore}, lifecycle: uilifecycle.Target{Action: uilifecycle.Action(uidialogs.ConfirmRestore), Sessions: []store.Session{first, second}}})
@@ -759,30 +754,18 @@ func TestFailedGroupRestoreDoesNotClearMembership(t *testing.T) {
 	m := buildModel(t)
 	dbPath := filepath.Join(t.TempDir(), "state.db")
 	st, err := store.Open(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	m.services.store = st
 	m.services.setSnapshot = st.SetSnapshot
 	m.services.lifecycle, err = sessioncmd.NewLifecycle(sessioncmd.Runtime{Config: m.services.cfg, Store: st, Driver: m.services.tmux, Hooks: m.services.hooks, Snapshot: st.SetSnapshot})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := m.services.store.CreateGroup("zone", ""); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
+	testenv.Must(t, m.services.store.CreateGroup("zone", ""))
 	sess := store.Session{ID: newID(), Name: "first", Group: "zone", Tool: "claude", Cwd: t.TempDir(), Status: status.Dead, Archived: true}
-	if err := m.services.store.CreateSession(sess); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.services.store.SetGroupArchived("zone", true); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateSession(sess))
+	testenv.Must(t, m.services.store.SetGroupArchived("zone", true))
 	db, err := sql.Open("sqlite", dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer db.Close()
 	if _, err := db.Exec(`CREATE TRIGGER refuse_group_restore BEFORE UPDATE OF archived ON groups BEGIN SELECT RAISE(ABORT, 'group write refused'); END`); err != nil {
 		t.Fatal(err)
@@ -953,9 +936,7 @@ func TestDeleteRemovesCleanWorktree(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(repo, 0o755))
 	initGitRepo(t, repo)
 	if err := m.spawnSession("claude", "wt-clean", repo, "", "", false, true, config.Choice{}); err != nil {
 		t.Fatalf("spawn: %v", err)
@@ -990,12 +971,8 @@ func TestDeleteKeepsWorktreeUntilLastSharingSession(t *testing.T) {
 		WorktreeRepo:   owner.WorktreeRepo,
 		WorktreeBranch: owner.WorktreeBranch,
 	}
-	if err := m.services.tmux.Create(forked.ID, forked.Cwd, "cat", nil, m.previewPaneWidth(), m.previewPaneHeight()); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.services.store.CreateSession(forked); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.tmux.Create(forked.ID, forked.Cwd, "cat", nil, m.previewPaneWidth(), m.previewPaneHeight()))
+	testenv.Must(t, m.services.store.CreateSession(forked))
 	m.applyCmd(t, m.refreshCmd())
 
 	deleteSession(t, m, "owner")
@@ -1017,18 +994,14 @@ func TestDeleteKeepsDirtyWorktree(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(repo, 0o755))
 	initGitRepo(t, repo)
 	if err := m.spawnSession("claude", "wt-dirty", repo, "", "", false, true, config.Choice{}); err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
 	sessions, _ := m.services.store.ListSessions(true)
 	worktreePath := sessions[0].Cwd
-	if err := os.WriteFile(filepath.Join(worktreePath, "wip.txt"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(worktreePath, "wip.txt"), []byte("x"), 0o644))
 	m.applyCmd(t, m.refreshCmd())
 
 	deleteSession(t, m, "wt-dirty")
@@ -1388,9 +1361,7 @@ func TestRestartLaunchesAFreshConversation(t *testing.T) {
 	tool.ReviveCommand = "false --continue"
 	m.services.cfg.Tools[sess.Tool] = tool
 
-	if err := m.services.store.SetAgentSessionID(sess.ID, "old-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(sess.ID, "old-conversation"))
 	m.workspace.sessions[0].AgentSessionID = "old-conversation"
 	if err := m.services.tmux.Kill(sess.ID); err != nil {
 		t.Fatalf("kill: %v", err)
@@ -1411,9 +1382,7 @@ func TestRestartLaunchesAFreshConversation(t *testing.T) {
 	}
 
 	got, err := m.services.store.Get(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.AgentSessionID == "" || got.AgentSessionID == "old-conversation" {
 		t.Fatalf("restarted conversation id = %q, want a fresh one", got.AgentSessionID)
 	}
@@ -1453,9 +1422,7 @@ func TestRestartClearsCapturedConversationID(t *testing.T) {
 	tool.SessionStore = "codex"
 	m.services.cfg.Tools[sess.Tool] = tool
 
-	if err := m.services.store.SetAgentSessionID(sess.ID, "captured-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(sess.ID, "captured-conversation"))
 	m.workspace.sessions[0].AgentSessionID = "captured-conversation"
 	if err := m.services.tmux.Kill(sess.ID); err != nil {
 		t.Fatalf("kill: %v", err)
@@ -1471,9 +1438,7 @@ func TestRestartClearsCapturedConversationID(t *testing.T) {
 	}
 
 	got, err := m.services.store.Get(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.AgentSessionID != "" {
 		t.Fatalf("conversation id = %q, want it cleared for capture", got.AgentSessionID)
 	}
@@ -1510,9 +1475,7 @@ func TestRestartEndsALiveAgentFirst(t *testing.T) {
 		t.Fatal("restart should leave the session running")
 	}
 	got, err := m.services.store.Get(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.Status != status.Starting {
 		t.Fatalf("after restart, status = %q want %q", got.Status, status.Starting)
 	}
@@ -1522,9 +1485,7 @@ func TestRestartRefusesGroupRow(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	dir := t.TempDir()
-	if err := m.services.store.CreateGroup("work", dir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", dir))
 	m.applyCmd(t, m.refreshCmd())
 	createSession(t, m, "member", dir, "work")
 	m.selectGroupRow(t, "work")
@@ -1557,9 +1518,7 @@ func TestReviveRecreatesDeadSession(t *testing.T) {
 	createSession(t, m, "phoenix", t.TempDir(), "")
 
 	sess := m.sessionRows()[0]
-	if err := m.services.store.SetAgentSessionID(sess.ID, "kept-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(sess.ID, "kept-conversation"))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectSessionRow(t, "phoenix")
 	sess = m.sessionRows()[0]
@@ -2118,16 +2077,12 @@ func TestReviveStartsTheAgentAgainInALivePane(t *testing.T) {
 		t.Fatalf("read the shell environment: %v", err)
 	}
 	want := sess.ID + " " + m.services.hooks.StatusFile(sess.ID)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if data, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(data)) == want {
-			break
-		}
-		if time.Now().After(deadline) {
-			pane, _ := m.services.tmux.CapturePane(sess.ID)
-			t.Fatalf("the shell lost the session environment after the relaunched agent exited; pane:\n%s", pane)
-		}
-		time.Sleep(50 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		data, err := os.ReadFile(marker)
+		return err == nil && strings.TrimSpace(string(data)) == want
+	}) {
+		pane, _ := m.services.tmux.CapturePane(sess.ID)
+		t.Fatalf("the shell lost the session environment after the relaunched agent exited; pane:\n%s", pane)
 	}
 }
 
@@ -2159,9 +2114,7 @@ func TestReviveResumesTheStoredConversationOverAStaleListedRow(t *testing.T) {
 		t.Fatalf("revive: %v", err)
 	}
 	stored, err := m.services.store.Get(listed.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if stored.AgentSessionID != "switched" {
 		t.Fatalf("stored %q, want switched", stored.AgentSessionID)
 	}
@@ -2185,9 +2138,7 @@ func TestRestartStampsTheLaunchItExported(t *testing.T) {
 		t.Fatalf("restart: %v", err)
 	}
 	stored, err := m.services.store.Get(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want := fmt.Sprintf("%d\n--session-id\n%s\n", store.LaunchStamp(stored.AgentLaunchedAt), stored.AgentSessionID)
 	if args := readWhenWritten(t, argsFile); !strings.HasPrefix(args, want) || stored.AgentLaunchedAt.IsZero() {
 		t.Fatalf("launch = %q, want it to open with %q", args, want)

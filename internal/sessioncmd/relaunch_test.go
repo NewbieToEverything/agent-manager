@@ -20,31 +20,19 @@ import (
 func TestSnapshotRelaunchClearsUnavailableAndSkipsKnownIDs(t *testing.T) {
 	h := newSessionHarness(t)
 	tool := config.Tool{SessionStore: "codex"}
-	if err := h.store.SetRelaunchSnapshot(h.caller.ID, map[string]int64{"stale": 1}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.SetRelaunchSnapshot(h.caller.ID, map[string]int64{"stale": 1}))
 	t.Setenv("CODEX_HOME", t.TempDir())
-	if err := SnapshotRelaunch(h.store, h.caller, tool, ""); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, SnapshotRelaunch(h.store, h.caller, tool, ""))
 	got, err := h.store.Get(h.caller.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.RelaunchSnapshot != nil {
 		t.Fatalf("unavailable store left snapshot %v", got.RelaunchSnapshot)
 	}
 
-	if err := h.store.SetRelaunchSnapshot(h.caller.ID, map[string]int64{"keep": 2}); err != nil {
-		t.Fatal(err)
-	}
-	if err := SnapshotRelaunch(h.store, h.caller, tool, "known-id"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.store.SetRelaunchSnapshot(h.caller.ID, map[string]int64{"keep": 2}))
+	testenv.Must(t, SnapshotRelaunch(h.store, h.caller, tool, "known-id"))
 	got, err = h.store.Get(h.caller.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.RelaunchSnapshot["keep"] != 2 {
 		t.Fatalf("known-id relaunch changed snapshot to %v", got.RelaunchSnapshot)
 	}
@@ -55,24 +43,17 @@ func TestInjectPickerKeysStopsOnInvalidInputAndPaneDisappearance(t *testing.T) {
 	InjectPickerKeys(h.driver, h.caller.ID, config.Tool{InputPrefix: "[", ResumePickerKeys: "DO-NOT-SEND"})
 	time.Sleep(100 * time.Millisecond)
 	pane, err := h.driver.CapturePane(h.caller.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if strings.Contains(pane, "DO-NOT-SEND") {
 		t.Fatal("invalid composer pattern still injected keys")
 	}
 
 	goneID := "gonepane"
-	if err := h.driver.Create(goneID, filepath.Dir(h.caller.Cwd), "cat", nil, 80, 24); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.driver.Create(goneID, filepath.Dir(h.caller.Cwd), "cat", nil, 80, 24))
 	InjectPickerKeys(h.driver, goneID, config.Tool{InputPrefix: "NEVER-APPEARS", ResumePickerKeys: "/sessions"})
 	time.Sleep(50 * time.Millisecond)
-	if err := h.driver.Kill(goneID); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(350 * time.Millisecond)
-	if h.driver.Exists(goneID) {
+	testenv.Must(t, h.driver.Kill(goneID))
+	if !testenv.WaitFor(5*time.Second, func() bool { return !h.driver.Exists(goneID) }) {
 		t.Fatal("picker injection kept a disappeared pane alive")
 	}
 }
@@ -81,33 +62,25 @@ func startPickerPane(t *testing.T, h *sessionHarness, script string) string {
 	t.Helper()
 	testenv.SkipPOSIXShell(t)
 	path := filepath.Join(t.TempDir(), "tui.sh")
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte(script), 0o755))
 	id := uuid.NewString()[:8]
-	if err := h.driver.Create(id, h.caller.Cwd, "bash "+path, nil, 80, 24); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, h.driver.Create(id, h.caller.Cwd, "bash "+path, nil, 80, 24))
 	t.Cleanup(func() { _ = h.driver.Kill(id) })
 	return id
 }
 
 func waitForPaneText(t *testing.T, driver *tmux.Driver, id, text string) string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
 	var pane string
-	for time.Now().Before(deadline) {
+	if !testenv.WaitFor(5*time.Second, func() bool {
 		captured, err := driver.CapturePane(id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if pane = ansi.Strip(captured); strings.Contains(pane, text) {
-			return pane
-		}
-		time.Sleep(100 * time.Millisecond)
+		testenv.Must(t, err)
+		pane = ansi.Strip(captured)
+		return strings.Contains(pane, text)
+	}) {
+		t.Fatalf("pane never showed %q:\n%s", text, pane)
 	}
-	t.Fatalf("pane never showed %q:\n%s", text, pane)
-	return ""
+	return pane
 }
 
 func TestInjectPickerKeysWaitsForTheCaretAndStopsOnceThePickerOpens(t *testing.T) {
@@ -168,22 +141,18 @@ sleep 30
 // exit leaves a process visible for a moment after the agent is done.
 func waitForAgentGone(t *testing.T, driver *tmux.Driver, sessID string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
 	quiet := 0
-	for time.Now().Before(deadline) {
+	if !testenv.WaitFor(10*time.Second, func() bool {
 		running, err := AgentRunning(driver, sessID)
 		if err == nil && !running {
 			quiet++
-			if quiet == 2 {
-				return
-			}
-			time.Sleep(25 * time.Millisecond)
-			continue
+		} else {
+			quiet = 0
 		}
-		quiet = 0
-		time.Sleep(25 * time.Millisecond)
+		return quiet == 2
+	}) {
+		t.Fatalf("session %s never came back to its shell", sessID)
 	}
-	t.Fatalf("session %s never came back to its shell", sessID)
 }
 
 // The caller's copy of the row can predate a switch the agent reported
@@ -201,14 +170,12 @@ func TestRelaunchInPaneResumesTheStoredConversationUnderItsStampedLaunch(t *test
 		t.Fatalf("report: %v %v", result, err)
 	}
 	tool := testConfigTool(t, "reporter")
-	relaunched, _, err := RelaunchInPane(h.driver, h.store, hooks.NewManager(t.TempDir()), nil, created.ID, tool, "")
+	relaunched, _, err := RelaunchInPane(h.driver, h.store, hooks.NewManager(t.TempDir()), nil, created.ID, tool, "", resumeOverride{})
 	if err != nil {
 		t.Fatalf("RelaunchInPane: %v", err)
 	}
 	stored, err := h.store.Get(created.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if relaunched.AgentSessionID != "conv-switched" || !relaunched.AgentLaunchedAt.Equal(stored.AgentLaunchedAt) || stored.AgentLaunchedAt.IsZero() {
 		t.Fatalf("relaunched %+v, stored %+v", relaunched, stored)
 	}
@@ -218,8 +185,6 @@ func TestRelaunchInPaneResumesTheStoredConversationUnderItsStampedLaunch(t *test
 func testConfigTool(t *testing.T, name string) config.Tool {
 	t.Helper()
 	cfg, err := testConfigLoader(t, sessionConfig)()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return cfg.Tools[name]
 }

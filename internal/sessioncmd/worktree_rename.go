@@ -47,8 +47,11 @@ func RenameWorktreeBranch(gitDrv *git.Driver, st worktreeRenameStore, sess *stor
 	if err != nil {
 		return err
 	}
+	// A row with no branch, such as a terminal opened in the worktree, keeps
+	// its directory through the rename; only a row recording the same branch
+	// would be left pointing at a branch that no longer exists.
 	for _, other := range sessions {
-		if other.ID != sess.ID && other.Cwd == sess.Cwd {
+		if other.ID != sess.ID && other.Cwd == sess.Cwd && other.WorktreeBranch != "" {
 			return fmt.Errorf("worktree is shared with session %q", other.Name)
 		}
 	}

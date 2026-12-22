@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/atomicfile"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestParseVersion(t *testing.T) {
@@ -159,9 +161,7 @@ func TestCheckFetchesStableCatalogAndFindsLatest(t *testing.T) {
 	defer swapReleasesURL(server.URL)()
 
 	result, err := Check(context.Background(), t.TempDir(), "v0.8.0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if result.Latest != "v0.11.0" || len(result.Releases) != 2 {
 		t.Fatalf("unexpected result: %+v", result)
 	}
@@ -193,7 +193,7 @@ func TestFetchCarriesThePublishDate(t *testing.T) {
 	defer server.Close()
 	defer swapReleasesURL(server.URL)()
 
-	releases, _, _, err := fetchReleases(context.Background(), "", requestBudget)
+	releases, _, err := fetchReleases(context.Background(), nil, requestBudget)
 	if err != nil || len(releases) != 1 {
 		t.Fatalf("releases=%+v err=%v", releases, err)
 	}
@@ -324,11 +324,6 @@ func TestRefreshBypassesFreshCatalog(t *testing.T) {
 func TestStaleCatalogUsesConditionalRequest(t *testing.T) {
 	dir := t.TempDir()
 	oldCheckedAt := time.Now().Add(-checkInterval - time.Minute)
-	seedCache(t, dir, cache{
-		CheckedAt: oldCheckedAt,
-		ETag:      `"catalog-1"`,
-		Releases:  []Release{testRelease("v0.8.2", "current")},
-	})
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -339,13 +334,19 @@ func TestStaleCatalogUsesConditionalRequest(t *testing.T) {
 	}))
 	defer server.Close()
 	defer swapReleasesURL(server.URL)()
+	current := []Release{testRelease("v0.8.2", "current")}
+	seedCache(t, dir, cache{
+		CheckedAt: oldCheckedAt,
+		Pages:     []releasePage{{URL: server.URL, ETag: `"catalog-1"`, Releases: current}},
+		Releases:  current,
+	})
 
 	result, err := Check(context.Background(), dir, "v0.8.2")
-	if err != nil || calls.Load() != 1 || len(result.Releases) != 1 {
+	if err != nil || calls.Load() != 1 || len(result.Releases) != 1 || result.Releases[0].Changes[0].Text != "current" {
 		t.Fatalf("result=%+v err=%v calls=%d", result, err, calls.Load())
 	}
 	written, ok := atomicfile.ReadJSON[cache](filepath.Join(dir, cacheFile))
-	if !ok || !written.CheckedAt.After(oldCheckedAt) || written.ETag != `"catalog-1"` || written.Parser != catalogParser {
+	if !ok || !written.CheckedAt.After(oldCheckedAt) || len(written.Pages) != 1 || written.Pages[0].ETag != `"catalog-1"` || written.Parser != catalogParser {
 		t.Fatalf("conditional refresh did not advance cache: %+v", written)
 	}
 }
@@ -396,21 +397,6 @@ func TestCatalogIsWrittenToItsOwnFile(t *testing.T) {
 }
 
 func TestCatalogFromAnotherParserIsRefetchedWithoutItsETag(t *testing.T) {
-	dir := t.TempDir()
-	stale, err := json.Marshal(cache{
-		CheckedAt: time.Now(),
-		Parser:    catalogParser + 1,
-		ETag:      `"other-parser"`,
-		Releases:  []Release{testRelease("v0.40.0", "kept for the first paint")},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	seedFile(t, dir, cacheFile, string(stale))
-	if got := Cached(dir, "v0.39.0"); got.Latest != "v0.40.0" {
-		t.Fatalf("another parser's releases still paint: %+v", got)
-	}
-
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -421,6 +407,20 @@ func TestCatalogFromAnotherParserIsRefetchedWithoutItsETag(t *testing.T) {
 	}))
 	defer server.Close()
 	defer swapReleasesURL(server.URL)()
+
+	dir := t.TempDir()
+	other := []Release{testRelease("v0.40.0", "kept for the first paint")}
+	stale, err := json.Marshal(cache{
+		CheckedAt: time.Now(),
+		Parser:    catalogParser + 1,
+		Pages:     []releasePage{{URL: server.URL, ETag: `"other-parser"`, Releases: other}},
+		Releases:  other,
+	})
+	testenv.Must(t, err)
+	seedFile(t, dir, cacheFile, string(stale))
+	if got := Cached(dir, "v0.39.0"); got.Latest != "v0.40.0" {
+		t.Fatalf("another parser's releases still paint: %+v", got)
+	}
 
 	result, err := Check(context.Background(), dir, "v0.39.0")
 	if err != nil || calls.Load() != 1 {
@@ -556,17 +556,13 @@ func seedCache(t *testing.T, dir string, value cache) {
 	t.Helper()
 	value.Parser = catalogParser
 	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	seedFile(t, dir, cacheFile, string(raw))
 }
 
 func seedFile(t *testing.T, dir, name, content string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
 }
 
 const legacyCatalogJSON = `{
@@ -751,9 +747,7 @@ func TestCatalogCarriesHighlightsThroughTheCache(t *testing.T) {
 	wantHighlights := []Highlight{{Text: "The list can take the whole terminal"}}
 	wantThanks := []Thanks{{Handle: "@pandysp", Group: ThanksBuilt, Text: "asked for full screen in #357"}}
 	fetched, err := Check(context.Background(), dir, "v0.33.0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got := fetched.Releases[0].Highlights; !slices.Equal(got, wantHighlights) {
 		t.Fatalf("fetched highlights = %+v, want %+v", got, wantHighlights)
 	}
@@ -923,9 +917,7 @@ func TestCatalogFileWinsOverTheLegacyFile(t *testing.T) {
 	seedCache(t, dir, cache{CheckedAt: time.Now(), Releases: []Release{testRelease("v0.41.0", "from the catalog")}})
 	seedFile(t, dir, legacyCacheFile, legacyCatalogJSON)
 	catalogBytes, err := os.ReadFile(filepath.Join(dir, cacheFile))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 
 	if got := Cached(dir, "v0.39.0"); got.Latest != "v0.41.0" || len(got.Releases) != 1 {
 		t.Fatalf("Cached read the legacy file: %+v", got)
@@ -953,6 +945,9 @@ func TestParserNumberPinsTheReleaseShape(t *testing.T) {
 		1: {"version", "url", "headline", "summary", "highlights", "thanks", "changes.kind", "changes.text", "changes.author", "total_changes"},
 		2: {"version", "url", "published_at", "headline", "summary", "highlights.label", "highlights.text", "thanks.handle", "thanks.group", "thanks.text", "thanks.refs", "changes.kind", "changes.scope", "changes.text", "changes.author", "total_changes"},
 	}
+	shapes[3] = shapes[2]
+	shapes[4] = shapes[3]
+	shapes[5] = append([]string{"id"}, append(slices.Clone(shapes[4]), "changes_truncated")...)
 	want, ok := shapes[catalogParser]
 	if !ok {
 		t.Fatalf("catalogParser %d has no pinned shape: list Release's fields under it here", catalogParser)

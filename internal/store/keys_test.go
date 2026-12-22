@@ -7,20 +7,8 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 )
-
-func bindingOf(t *testing.T, specs ...string) keybind.Binding {
-	t.Helper()
-	keys := make([]keybind.Key, 0, len(specs))
-	for _, spec := range specs {
-		key, err := keybind.Parse(spec)
-		if err != nil {
-			t.Fatalf("Parse(%q): %v", spec, err)
-		}
-		keys = append(keys, key)
-	}
-	return keybind.Keys(keys...)
-}
 
 // openBeside opens the store of a config dir that holds this config.toml,
 // the state an upgrade from a release that read the file starts in.
@@ -81,12 +69,12 @@ func TestAFreshStoreBindsTheDefaultsAndWritesNoFile(t *testing.T) {
 func TestSetKeysRoundTripsBothTables(t *testing.T) {
 	st := newTestStore(t)
 	session := keybind.DefaultSession().
-		With(keybind.Detach, bindingOf(t, "f9", "alt+q")).
-		With(keybind.Review, bindingOf(t))
+		With(keybind.Detach, keybindtest.Binding(t, "f9", "alt+q")).
+		With(keybind.Review, keybindtest.Binding(t))
 	list := keybind.DefaultList().
-		With(keybind.NewSession, bindingOf(t, "N")).
-		With(keybind.Prompt, bindingOf(t, "space", "p")).
-		With(keybind.Quit, bindingOf(t))
+		With(keybind.NewSession, keybindtest.Binding(t, "N")).
+		With(keybind.Prompt, keybindtest.Binding(t, "space", "p")).
+		With(keybind.Quit, keybindtest.Binding(t))
 	for _, keys := range []keybind.Table{session, list} {
 		if err := st.SetKeys(keys); err != nil {
 			t.Fatalf("SetKeys %s: %v", keys.Scope(), err)
@@ -104,14 +92,14 @@ func TestSetKeysRoundTripsBothTables(t *testing.T) {
 // a default a later release changes still reaches it.
 func TestSetKeysStoresOnlyTheKeysThatMoved(t *testing.T) {
 	st := newTestStore(t)
-	moved := keybind.DefaultSession().With(keybind.Review, bindingOf(t, "alt+r"))
+	moved := keybind.DefaultSession().With(keybind.Review, keybindtest.Binding(t, "alt+r"))
 	if err := st.SetKeys(moved); err != nil {
 		t.Fatalf("SetKeys: %v", err)
 	}
 	if raw, err := st.Setting(keysSetting(keybind.ScopeSession)); err != nil || raw != `{"review":["alt+r"]}` {
 		t.Fatalf("stored keys = %s, %v", raw, err)
 	}
-	if err := st.SetKeys(moved.With(keybind.Review, bindingOf(t, "ctrl+r"))); err != nil {
+	if err := st.SetKeys(moved.With(keybind.Review, keybindtest.Binding(t, "ctrl+r"))); err != nil {
 		t.Fatalf("SetKeys back to the default: %v", err)
 	}
 	if raw, err := st.Setting(keysSetting(keybind.ScopeSession)); err != nil || raw != `{}` {
@@ -131,7 +119,7 @@ func TestOpenImportsOnlyTheKeysTheFileMoved(t *testing.T) {
 
 func TestSetKeysRefusesATableWithNoWayBack(t *testing.T) {
 	st := newTestStore(t)
-	err := st.SetKeys(keybind.DefaultSession().With(keybind.Detach, bindingOf(t)))
+	err := st.SetKeys(keybind.DefaultSession().With(keybind.Detach, keybindtest.Binding(t)))
 	if err == nil || !strings.Contains(err.Error(), "detach needs at least one key") {
 		t.Fatalf("err = %v, want the detach rule", err)
 	}
@@ -192,7 +180,7 @@ fork = "ctrl+f"
 // What Settings stored afterwards wins: the file is read once.
 func TestTheFileIsImportedOnce(t *testing.T) {
 	st, dir := openBeside(t, "editor = \"code\"\n\n[keybindings.session]\ndetach = \"ctrl+s\"\n")
-	moved := sessionKeys(t, st).With(keybind.Detach, bindingOf(t, "f9"))
+	moved := sessionKeys(t, st).With(keybind.Detach, keybindtest.Binding(t, "f9"))
 	if err := st.SetKeys(moved); err != nil {
 		t.Fatalf("SetKeys: %v", err)
 	}
@@ -246,14 +234,14 @@ func TestTheTmuxPrefixRoundTripsThroughTheStore(t *testing.T) {
 	if got := loaded.Binding(keybind.TmuxPrefix).Label(); got != "" {
 		t.Fatalf("an older table should leave tmux_prefix off, got %q", got)
 	}
-	keys := loaded.With(keybind.TmuxPrefix, bindingOf(t, "ctrl+b", "f12"))
+	keys := loaded.With(keybind.TmuxPrefix, keybindtest.Binding(t, "ctrl+b", "f12"))
 	if err := st.SetKeys(keys); err != nil {
 		t.Fatalf("SetKeys: %v", err)
 	}
 	if !sessionKeys(t, st).Equal(keys) {
 		t.Fatalf("reloaded tmux_prefix = %q", sessionKeys(t, st).Binding(keybind.TmuxPrefix).Label())
 	}
-	if err := st.SetKeys(keys.With(keybind.TmuxPrefix, bindingOf(t, "ctrl+b", "f12", "f11"))); err == nil || !strings.Contains(err.Error(), "takes one key or two") {
+	if err := st.SetKeys(keys.With(keybind.TmuxPrefix, keybindtest.Binding(t, "ctrl+b", "f12", "f11"))); err == nil || !strings.Contains(err.Error(), "takes one key or two") {
 		t.Fatalf("err = %v, want the two-key rule", err)
 	}
 }
@@ -288,7 +276,7 @@ func TestKeysOfANewerReleaseSurviveThisOne(t *testing.T) {
 	if got := keys.Binding(keybind.Detach).Label(); got != "ctrl+s" {
 		t.Fatalf("detach = %q", got)
 	}
-	if err := st.SetKeys(keys.With(keybind.Review, bindingOf(t, "alt+r"))); err != nil {
+	if err := st.SetKeys(keys.With(keybind.Review, keybindtest.Binding(t, "alt+r"))); err != nil {
 		t.Fatalf("SetKeys: %v", err)
 	}
 	raw, err := st.Setting(keysSetting(keybind.ScopeSession))

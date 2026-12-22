@@ -26,9 +26,7 @@ import (
 func TestAttachDoneOpensReviewWhenMarkerSet(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	createSession(t, m, "reviewme", t.TempDir(), "")
 	m.selectSessionRow(t, "reviewme")
 	sess := m.sessionRows()[0]
@@ -244,9 +242,7 @@ func TestAttachClearsStaleHashBeforeReflow(t *testing.T) {
 	m.rebuildRows()
 	m.selectSessionRow(t, "attach-reflow")
 
-	if err := m.services.tmux.SendText(sess.ID, "final answer line that wraps differently after attach\n❯ "); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.tmux.SendText(sess.ID, "final answer line that wraps differently after attach\n❯ "))
 	resetExecution(m)
 	m.applyCmd(t, m.refreshCmd())
 	if _, cmd := m.attachSelected(); cmd == nil {
@@ -257,9 +253,7 @@ func TestAttachClearsStaleHashBeforeReflow(t *testing.T) {
 	}
 	m.applyCmd(t, m.refreshCmd())
 	entered, err := m.services.store.Get(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if entered.Status != status.Idle {
 		t.Fatalf("attach must acknowledge and rebaseline the pane, got %q", entered.Status)
 	}
@@ -328,6 +322,17 @@ func TestReplyCopiedMsgReports(t *testing.T) {
 	}
 }
 
+func TestValueCopiedMsgReportsDone(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	if _, cmd := m.Update(valueCopiedMsg{notice: "copied the name of alpha"}); cmd != nil {
+		t.Fatal("a finished copy should not queue more work")
+	}
+	if m.errBar.done != "copied the name of alpha" {
+		t.Fatalf("errBar = %q done = %q", m.errBar.text, m.errBar.done)
+	}
+}
+
 // A copy the pane could not bound, and a pane no reply can be read from,
 // both name the tool behind the caveat and read as warnings rather than
 // as outcomes or failures.
@@ -360,9 +365,7 @@ func TestPreparedAttachDoesNotReplaceNewerHelp(t *testing.T) {
 			createSession(t, m, "attach-fence", t.TempDir(), "")
 			m.selectSessionRow(t, "attach-fence")
 			sess, _ := m.selected()
-			if err := m.services.store.UpdateStatus(sess.ID, status.Finished); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, m.services.store.UpdateStatus(sess.ID, status.Finished))
 			var command tea.Cmd
 			if returning {
 				command = m.reattach(sess.ID, m.review.Generation())
@@ -395,14 +398,10 @@ func TestAttachReportsTransportFailureWithoutCallingPaneDead(t *testing.T) {
 	m := buildModel(t)
 	dir := t.TempDir()
 	stub := filepath.Join(dir, "tmux")
-	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho 'attach liveness unavailable' >&2\nexit 2\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(stub, []byte("#!/bin/sh\necho 'attach liveness unavailable' >&2\nexit 2\n"), 0700))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	driver, err := tmux.NewWithSocket(m.services.tmux.SocketName())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	services := effectServices{store: m.services.store, driver: driver}
 	_, err = uilifecycle.RunAttach(services.lifecycleServices(), uilifecycle.AttachRequest{ID: "attach-probe"})
 	if err == nil || !strings.Contains(err.Error(), "attach liveness unavailable") || strings.Contains(err.Error(), uisession.DeadHint(keybind.DefaultList())) {
@@ -707,9 +706,7 @@ func TestReviewRefusesToOpenAFileThatIsGone(t *testing.T) {
 		t.Fatal("review has no selected file")
 	}
 	path := filepath.Join(m.review.Snapshot().Set.Repo.Root, fd.File.Path)
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Remove(path))
 	_, cmd := m.openDiffFile()
 	if next := m.stepCmd(t, cmd); next != nil {
 		t.Fatal("a vanished file should not launch an editor")
@@ -731,14 +728,10 @@ func TestReviewReportsFileCheckErrors(t *testing.T) {
 		t.Fatal("review has no selected file")
 	}
 	path := filepath.Join(m.review.Snapshot().Set.Repo.Root, fd.File.Path)
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Remove(path))
 	// A relative target resolves beside the link, so its own base name is
 	// what makes it point at itself whatever directory the file sits in.
-	if err := os.Symlink(filepath.Base(path), path); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Symlink(filepath.Base(path), path))
 
 	_, cmd := m.openDiffFile()
 	if next := m.stepCmd(t, cmd); next != nil {

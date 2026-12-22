@@ -10,6 +10,7 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/store"
+	"github.com/YoanWai/agent-manager/internal/testenv"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	uifocus "github.com/YoanWai/agent-manager/internal/ui/focus"
 	focusruntime "github.com/YoanWai/agent-manager/internal/ui/focus/runtime"
@@ -51,12 +52,8 @@ func focusedWithHistory(t *testing.T, name string) (*Model, string) {
 		t.Fatalf("did not enter focus: %q", m.errBar.text)
 	}
 	// Wait for the control client, which every scroll query rides.
-	deadline := time.Now().Add(5 * time.Second)
-	for !m.focus.runtime.Watch.Serving(sess.ID) {
-		if time.Now().After(deadline) {
-			t.Skip("control client never came up on this host")
-		}
-		time.Sleep(20 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool { return m.focus.runtime.Watch.Serving(sess.ID) }) {
+		t.Skip("control client never came up on this host")
 	}
 
 	command := `i=1; while [ "$i" -le 120 ]; do printf 'history-line-%03d\n' "$i"; i=$((i+1)); done`
@@ -64,19 +61,16 @@ func focusedWithHistory(t *testing.T, name string) (*Model, string) {
 		t.Fatalf("SendText: %v", err)
 	}
 	// Let the pane finish painting so the history is really there.
-	deadline = time.Now().Add(10 * time.Second)
-	for {
-		pane, err := m.services.tmux.CapturePane(sess.ID)
+	var pane string
+	if !testenv.WaitFor(10*time.Second, func() bool {
+		var err error
+		pane, err = m.services.tmux.CapturePane(sess.ID)
 		if err != nil {
 			t.Fatalf("capture: %v", err)
 		}
-		if strings.Contains(pane, "history-line-120") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pane never printed the history: %q", pane)
-		}
-		time.Sleep(50 * time.Millisecond)
+		return strings.Contains(pane, "history-line-120")
+	}) {
+		t.Fatalf("pane never printed the history: %q", pane)
 	}
 	preparedView(m)
 	// Tests discard the watcher's pushes, so seed the live frame the same
@@ -238,19 +232,16 @@ func TestFocusScrollKeepsDeepHistoryFrame(t *testing.T) {
 	if err := m.services.tmux.SendText(sessID, command); err != nil {
 		t.Fatalf("send deep history: %v", err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		pane, err := m.services.tmux.CapturePane(sessID)
+	var pane string
+	if !testenv.WaitFor(10*time.Second, func() bool {
+		var err error
+		pane, err = m.services.tmux.CapturePane(sessID)
 		if err != nil {
 			t.Fatalf("capture deep history: %v", err)
 		}
-		if strings.Contains(pane, "history-line-1000") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pane never printed deep history: %q", pane)
-		}
-		time.Sleep(50 * time.Millisecond)
+		return strings.Contains(pane, "history-line-1000")
+	}) {
+		t.Fatalf("pane never printed deep history: %q", pane)
 	}
 	history := paneHistorySize(t, m, sessID)
 	updateFocusPane(m, sessID, func(update *uifocus.PaneUpdate) { update.History = history })
@@ -485,16 +476,11 @@ func TestAltScreenPaneShrinksWithTheBox(t *testing.T) {
 		"1b", "5b", "3f", "31", "30", "34", "39", "68", "0a").CombinedOutput(); err != nil {
 		t.Fatalf("send-keys: %v: %s", err, out)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	if !testenv.WaitFor(5*time.Second, func() bool {
 		out, _ := tmuxCmd(t, "display-message", "-p", "-t", "am_"+sess.ID, "#{alternate_on}").CombinedOutput()
-		if strings.TrimSpace(string(out)) == "1" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("test setup: the pane never entered the alternate screen")
-		}
-		time.Sleep(20 * time.Millisecond)
+		return strings.TrimSpace(string(out)) == "1"
+	}) {
+		t.Fatal("test setup: the pane never entered the alternate screen")
 	}
 
 	m.layout.height -= 4
@@ -609,14 +595,10 @@ func focusedMouseApp(t *testing.T, tool, name string) (*Model, store.Session) {
 	*m = *updated.(*Model)
 	preparedView(m)
 
-	deadline := time.Now().Add(5 * time.Second)
-	for !m.focus.runtime.Watch.Serving(sess.ID) {
-		if time.Now().After(deadline) {
-			t.Skip("control client never came up on this host")
-		}
-		time.Sleep(20 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool { return m.focus.runtime.Watch.Serving(sess.ID) }) {
+		t.Skip("control client never came up on this host")
 	}
-	deadline = time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(5 * time.Second)
 	for !m.focus.pane.Pane().Mouse {
 		select {
 		case msg := <-msgs:
@@ -644,23 +626,20 @@ func TestAltClickReachesMouseTrackingApp(t *testing.T) {
 		X: box.X + 2, Y: box.Y + 1,
 	})
 	m.drainEffects(t)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		pane, err := m.services.tmux.CapturePane(sess.ID)
+	var pane string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var err error
+		pane, err = m.services.tmux.CapturePane(sess.ID)
 		if err != nil {
 			t.Fatalf("capture: %v", err)
 		}
-		if press := strings.Index(pane, "[<0;"); press >= 0 {
-			move := strings.Index(pane, "[<35;")
-			if move < 0 || move > press {
-				t.Fatalf("all-motion pointer move did not lead the press: %q", pane)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("Alt-click report never reached the pane: %q", pane)
-		}
-		time.Sleep(50 * time.Millisecond)
+		return strings.Contains(pane, "[<0;")
+	}) {
+		t.Fatalf("Alt-click report never reached the pane: %q", pane)
+	}
+	move := strings.Index(pane, "[<35;")
+	if move < 0 || move > strings.Index(pane, "[<0;") {
+		t.Fatalf("all-motion pointer move did not lead the press: %q", pane)
 	}
 }
 
@@ -677,22 +656,19 @@ func TestAltClickReleaseOutsidePaneReachesMouseTrackingApp(t *testing.T) {
 	})
 
 	m.drainEffects(t)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		pane, err := m.services.tmux.CapturePane(sess.ID)
+	var pane string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var err error
+		pane, err = m.services.tmux.CapturePane(sess.ID)
 		if err != nil {
 			t.Fatalf("capture: %v", err)
 		}
 		// Distinguish the press from the release by its SGR terminator
 		// (M press, m release), not by a second generic "[<0;" fragment.
-		if sgrMouseReportRe(leftButton, false).MatchString(pane) &&
-			sgrMouseReportRe(leftButton, true).MatchString(pane) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("outside release never reached the pane: %q", pane)
-		}
-		time.Sleep(50 * time.Millisecond)
+		return sgrMouseReportRe(leftButton, false).MatchString(pane) &&
+			sgrMouseReportRe(leftButton, true).MatchString(pane)
+	}) {
+		t.Fatalf("outside release never reached the pane: %q", pane)
 	}
 }
 
@@ -719,22 +695,19 @@ func TestAltMouseForwardingKeepsTheRelease(t *testing.T) {
 			})
 			m.drainEffects(t)
 
-			deadline := time.Now().Add(5 * time.Second)
-			for {
-				pane, err := m.services.tmux.CapturePane(sess.ID)
+			var pane string
+			if !testenv.WaitFor(5*time.Second, func() bool {
+				var err error
+				pane, err = m.services.tmux.CapturePane(sess.ID)
 				if err != nil {
 					t.Fatalf("capture: %v", err)
 				}
 				// A press report (terminator M) and its matching release (m),
 				// both carrying the button that was pressed.
-				if sgrMouseReportRe(tc.want, false).MatchString(pane) &&
-					sgrMouseReportRe(tc.want, true).MatchString(pane) {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("release report never reached the pane: %q", pane)
-				}
-				time.Sleep(50 * time.Millisecond)
+				return sgrMouseReportRe(tc.want, false).MatchString(pane) &&
+					sgrMouseReportRe(tc.want, true).MatchString(pane)
+			}) {
+				t.Fatalf("release report never reached the pane: %q", pane)
 			}
 		})
 	}
@@ -757,30 +730,27 @@ func TestWheelReachesMouseTrackingApp(t *testing.T) {
 		t.Fatal("pane asked for SGR reports but the model did not read it")
 	}
 	m.drainEffects(t)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		pane, err := m.services.tmux.CapturePane(sess.ID)
+	var pane string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var err error
+		pane, err = m.services.tmux.CapturePane(sess.ID)
 		if err != nil {
 			t.Fatalf("capture: %v", err)
 		}
 		// cat echoes the control bytes, so the wheel report shows up as
 		// text with the escape rendered as ^[.
-		if strings.Contains(pane, "[<64;") {
-			// The app tracks all motion, so the notch has to arrive with
-			// the pointer already reported at that cell.
-			move := strings.Index(pane, "[<35;")
-			if move < 0 {
-				t.Fatalf("no pointer move ahead of the wheel report: %q", pane)
-			}
-			if move > strings.Index(pane, "[<64;") {
-				t.Fatalf("pointer move landed after the wheel report: %q", pane)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("wheel report never reached the pane: %q", pane)
-		}
-		time.Sleep(50 * time.Millisecond)
+		return strings.Contains(pane, "[<64;")
+	}) {
+		t.Fatalf("wheel report never reached the pane: %q", pane)
+	}
+	// The app tracks all motion, so the notch has to arrive with
+	// the pointer already reported at that cell.
+	move := strings.Index(pane, "[<35;")
+	if move < 0 {
+		t.Fatalf("no pointer move ahead of the wheel report: %q", pane)
+	}
+	if move > strings.Index(pane, "[<64;") {
+		t.Fatalf("pointer move landed after the wheel report: %q", pane)
 	}
 }
 
@@ -885,24 +855,21 @@ func TestWheelFallsBackToX10Reports(t *testing.T) {
 	box := m.focus.pane.FrameBox()
 	m.wheelFocus(true, box.X+2, box.Y+1)
 	m.drainEffects(t)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		pane, err := m.services.tmux.CapturePane(sess.ID)
+	var pane string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var err error
+		pane, err = m.services.tmux.CapturePane(sess.ID)
 		if err != nil {
 			t.Fatalf("capture: %v", err)
 		}
 		// cat echoes the bytes back, so an X10 report shows up as [M and
 		// its three coordinate characters, with no SGR report anywhere.
-		if strings.Contains(pane, "[M") {
-			if strings.Contains(pane, "[<") {
-				t.Fatalf("SGR report reached a pane that never asked for it: %q", pane)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("X10 wheel report never reached the pane: %q", pane)
-		}
-		time.Sleep(50 * time.Millisecond)
+		return strings.Contains(pane, "[M")
+	}) {
+		t.Fatalf("X10 wheel report never reached the pane: %q", pane)
+	}
+	if strings.Contains(pane, "[<") {
+		t.Fatalf("SGR report reached a pane that never asked for it: %q", pane)
 	}
 }
 
@@ -936,19 +903,16 @@ func TestFocusReentryKeepsPaneStateOnQuietPane(t *testing.T) {
 	box := m.focus.pane.FrameBox()
 	m.wheelFocus(true, box.X+2, box.Y+1)
 	m.drainEffects(t)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		pane, err := m.services.tmux.CapturePane(sess.ID)
+	var pane string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var err error
+		pane, err = m.services.tmux.CapturePane(sess.ID)
 		if err != nil {
 			t.Fatalf("capture: %v", err)
 		}
-		if strings.Contains(pane, "[<64;") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("wheel report never reached the quiet pane: %q", pane)
-		}
-		time.Sleep(50 * time.Millisecond)
+		return strings.Contains(pane, "[<64;")
+	}) {
+		t.Fatalf("wheel report never reached the quiet pane: %q", pane)
 	}
 
 	// A cache stamped by another session's capture still resets, serving

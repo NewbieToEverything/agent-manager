@@ -31,6 +31,38 @@ func TestSavedListFiltersAndPicks(t *testing.T) {
 	}
 }
 
+// The arrows go around past either end, over the filtered rows only, and the
+// wheel stops there.
+func TestSavedListArrowsWrapAndWheelStops(t *testing.T) {
+	rows := []Saved{{Name: "coordinator"}, {Name: "reviewer"}, {Name: "recap"}}
+	up, down := tea.KeyMsg{Type: tea.KeyUp}, tea.KeyMsg{Type: tea.KeyDown}
+	list := OpenSavedList(rows, false, false)
+	at := func(want int, after string) {
+		t.Helper()
+		if list.cursor != want {
+			t.Fatalf("%s: cursor = %d, want %d", after, list.cursor, want)
+		}
+	}
+	list.Key(up)
+	at(2, "up from the first row")
+	list.Key(down)
+	at(0, "down from the last row")
+	list.Wheel(-1)
+	at(0, "wheel up on the first row")
+	list.Key(up)
+	list.Wheel(1)
+	at(2, "wheel down on the last row")
+
+	list.Key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("re")})
+	list.Key(up)
+	at(1, "up from the first match")
+	list.Key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("zzz")})
+	list.Key(up)
+	list.Key(down)
+	list.Wheel(1)
+	at(0, "moves with no match")
+}
+
 // The form's list offers none first, and a click picks the line it lands on.
 func TestSavedListOffersNoneAndTakesClicks(t *testing.T) {
 	list := OpenSavedList(savedRows, false, true)

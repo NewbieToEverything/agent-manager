@@ -8,6 +8,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestLifecycleRestoreArchiveWriteFailureStopsOnlyUncommittedNewPane(t *testing.T) {
@@ -21,30 +23,20 @@ func TestLifecycleRestoreArchiveWriteFailureStopsOnlyUncommittedNewPane(t *testi
 			first := store.Session{ID: "restore-first", Name: "first", Tool: "echoer", Cwd: t.TempDir(), Status: status.Dead, Archived: true}
 			failed := store.Session{ID: "restore-failed", Name: "failed", Tool: "echoer", Cwd: t.TempDir(), Status: status.Dead, Archived: true}
 			for _, sess := range []store.Session{first, failed} {
-				if err := h.store.CreateSession(sess); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, h.store.CreateSession(sess))
 			}
 			if live {
-				if err := h.driver.Create(failed.ID, failed.Cwd, "sleep 30", nil, 80, 24); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, h.driver.Create(failed.ID, failed.Cwd, "sleep 30", nil, 80, 24))
 			}
-			if err := h.store.SetSnapshot(failed.ID, "ARCHIVED WORK"); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, h.store.SetSnapshot(failed.ID, "ARCHIVED WORK"))
 			db, err := sql.Open("sqlite", filepath.Join(h.sessions.configDir, "state.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			defer db.Close()
 			if _, err := db.Exec("CREATE TRIGGER refuse_unarchive BEFORE UPDATE OF archived ON sessions WHEN NEW.id = 'restore-failed' AND NEW.archived = 0 BEGIN SELECT RAISE(ABORT, 'archive write refused'); END"); err != nil {
 				t.Fatal(err)
 			}
 			lifecycle, err := NewLifecycle(harnessRuntime(t, h))
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 
 			result, err := lifecycle.RestoreForHuman(ArchiveSelection{Sessions: []store.Session{first, failed}}, PaneSize{80, 24})
 			if err == nil || !strings.Contains(err.Error(), "archive write refused") {
@@ -61,9 +53,7 @@ func TestLifecycleRestoreArchiveWriteFailureStopsOnlyUncommittedNewPane(t *testi
 			}
 			for _, sess := range []store.Session{first, failed} {
 				stored, err := h.store.Get(sess.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, err)
 				if stored.Archived != (sess.ID == failed.ID) {
 					t.Errorf("durable archive state = %+v", stored)
 				}

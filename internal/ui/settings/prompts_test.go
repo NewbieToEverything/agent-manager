@@ -145,3 +145,17 @@ func TestPromptsPanelEditorKeepsTextAsWritten(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptsPanelArrowsWrap(t *testing.T) {
+	s, ctx := openPromptsOn(t, Prompt{Name: "a"}, Prompt{Name: "b"}, Prompt{Name: "c"})
+	if press(s, ctx, "up"); s.Prompts.cursor != 2 {
+		t.Fatalf("up from the first prompt: cursor = %d, want 2", s.Prompts.cursor)
+	}
+	if press(s, ctx, "down"); s.Prompts.cursor != 0 {
+		t.Fatalf("down from the last prompt: cursor = %d, want 0", s.Prompts.cursor)
+	}
+	empty, ctx := openPromptsOn(t)
+	if press(empty, ctx, "up", "down"); empty.Prompts.cursor != 0 {
+		t.Fatalf("an empty list moved the cursor to %d", empty.Prompts.cursor)
+	}
+}

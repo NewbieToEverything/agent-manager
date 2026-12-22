@@ -13,6 +13,9 @@ import (
 // Update is what the root knows of releases: this build, a newer release,
 // the ranges either side of it, and the refresh and self-update in flight.
 type Update struct {
+	Nightly bool
+	// Unlisted is a running nightly the checked release list no longer holds.
+	Unlisted   bool
 	Version    string
 	Latest     string
 	URL        string
@@ -56,6 +59,26 @@ func releaseCountLabel(releaseRange ReleaseRange) string {
 	return count
 }
 
+const nightlyReturn = "This build follows nightlies. The installation guide explains how to return to stable."
+
+func unlistedNightly(version string) Notice {
+	return Notice{
+		ID:       "nightly-unlisted-" + version,
+		Kind:     KindHeadsUp,
+		Subtitle: "Newer nightlies cannot be confirmed",
+		Title:    "Nightly " + strings.TrimPrefix(version, "nightly-") + " is no longer listed",
+		Body: []string{
+			"The release list no longer includes this nightly, so no published",
+			"nightly can be confirmed newer and none is offered here.",
+			"",
+			"The installation guide explains how to install the latest",
+			"published nightly, which can be older, or return to stable.",
+		},
+		URL:    RepoURL + "/blob/main/docs/install.md#experimental-nightly-archives",
+		Action: "Read about nightly builds",
+	}
+}
+
 // Active is every notice the user has not dismissed, in display order.
 func (p Panel) Active(src Sources) []Notice {
 	if !src.Store {
@@ -69,11 +92,15 @@ func (p Panel) Active(src Sources) []Notice {
 			title = releaseCountLabel(releaseRange) + " releases available · " + bareVersion(src.Update.Latest)
 		}
 		var body []string
-		if len(releaseRange.Releases) == 0 {
+		if src.Update.Nightly {
+			title = "Nightly " + strings.TrimPrefix(src.Update.Latest, "nightly-") + " available"
+			body = []string{nightlyReturn}
+		} else if len(releaseRange.Releases) == 0 {
 			body = []string{"The generated change summary is not available yet; r refreshes it now."}
 		}
 		notices = append(notices, Notice{
 			ID:            "update-" + src.Update.Latest,
+			Nightly:       src.Update.Nightly,
 			Kind:          KindRelease,
 			Subtitle:      newestHeadline(releaseRange.Releases),
 			Title:         title,
@@ -87,6 +114,9 @@ func (p Panel) Active(src Sources) []Notice {
 			URL:           src.Update.URL,
 		})
 	}
+	if src.Update.Unlisted {
+		notices = append(notices, unlistedNightly(src.Update.Version))
+	}
 	if src.WhatsNewVersion == src.Update.Version {
 		releaseRange := src.Update.Installed
 		title := "Updated to " + src.Update.Version
@@ -94,13 +124,20 @@ func (p Panel) Active(src Sources) []Notice {
 			title = "Updated across " + releaseCountLabel(releaseRange) + " releases · " + src.Update.Version
 		}
 		var body []string
+		url := RepoURL + "/releases/tag/v" + strings.TrimPrefix(src.Update.Version, "v")
+		if src.Update.Nightly {
+			title = "Updated to Nightly " + strings.TrimPrefix(src.Update.Version, "nightly-")
+			url = RepoURL + "/releases/tag/" + src.Update.Version
+			body = []string{nightlyReturn}
+		}
 		if len(releaseRange.Releases) == 0 && !src.Update.Checked {
-			body = []string{"Loading the change summary from GitHub…"}
+			body = append(body, "Loading the change summary from GitHub…")
 		} else if len(releaseRange.Releases) == 0 {
-			body = []string{"No generated change summary was found; r refreshes GitHub now."}
+			body = append(body, "No generated change summary was found; r refreshes GitHub now.")
 		}
 		notices = append(notices, Notice{
 			ID:            "whatsnew-" + src.Update.Version,
+			Nightly:       src.Update.Nightly,
 			Kind:          KindRelease,
 			Subtitle:      newestHeadline(releaseRange.Releases),
 			Title:         title,
@@ -111,7 +148,7 @@ func (p Panel) Active(src Sources) []Notice {
 			RangeComplete: releaseRange.Complete,
 			Version:       src.Update.Version,
 			From:          src.WhatsNewFrom,
-			URL:           RepoURL + "/releases/tag/v" + strings.TrimPrefix(src.Update.Version, "v"),
+			URL:           url,
 		})
 	}
 	for _, msg := range src.Feed {

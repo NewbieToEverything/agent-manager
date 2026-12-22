@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // fakeVersionCLI puts a binary named name on the lookup path that answers
@@ -17,9 +19,7 @@ import (
 func fakeVersionCLI(t *testing.T, name, banner string) (path string, asked *int) {
 	t.Helper()
 	path = filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, []byte(banner), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte(banner), 0o755))
 	asked = new(int)
 	origLook, origRead := lookPath, readVersionOutput
 	lookPath = func(binary string) (string, error) {
@@ -63,9 +63,7 @@ func TestCheckVersionAcceptsTheMinimumAndNewer(t *testing.T) {
 
 func TestCheckVersionSkipsToolsWithoutAMinimum(t *testing.T) {
 	_, asked := fakeVersionCLI(t, "claude", "2.1.304 (Claude Code)\n")
-	if err := CheckVersion(Tool{Command: "claude"}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, CheckVersion(Tool{Command: "claude"}))
 	if *asked != 0 {
 		t.Fatalf("asked %d times, want no probe without a minimum", *asked)
 	}
@@ -75,19 +73,13 @@ func TestCheckVersionAsksEachBuildOnce(t *testing.T) {
 	path, asked := fakeVersionCLI(t, "pi", "0.84.3\n")
 	tool := Tool{Command: "pi", MinimumVersion: "0.84.3"}
 	for range 3 {
-		if err := CheckVersion(tool); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, CheckVersion(tool))
 	}
 	if *asked != 1 {
 		t.Fatalf("asked %d times, want 1", *asked)
 	}
-	if err := os.WriteFile(path, []byte("0.84.10\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := CheckVersion(tool); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte("0.84.10\n"), 0o755))
+	testenv.Must(t, CheckVersion(tool))
 	if *asked != 2 {
 		t.Fatalf("asked %d times after the binary changed, want 2", *asked)
 	}
@@ -163,9 +155,7 @@ func TestVersionNumberReadsEachCLIBanner(t *testing.T) {
 
 func TestBuiltinMinimumVersionsParse(t *testing.T) {
 	cfg, err := Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for name, tool := range cfg.Tools {
 		if tool.MinimumVersion != "" && !versionNumber.MatchString(tool.MinimumVersion) {
 			t.Errorf("%s minimum_version %q is not a version", name, tool.MinimumVersion)
@@ -197,9 +187,7 @@ func TestVersionProbeReturnsWhenAChildKeepsStdout(t *testing.T) {
 		t.Skip("the probe script needs a POSIX shell")
 	}
 	script := filepath.Join(t.TempDir(), "slow-cli")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '1.2.3\\n'\nsleep 30 &\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(script, []byte("#!/bin/sh\nprintf '1.2.3\\n'\nsleep 30 &\n"), 0o755))
 	start := time.Now()
 	out, err := readVersionOutput(script)
 	if err != nil || versionNumber.FindString(string(out)) != "1.2.3" {

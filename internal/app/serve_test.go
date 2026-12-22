@@ -15,6 +15,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/google/uuid"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestMain(m *testing.M) {
@@ -37,9 +39,7 @@ func (r *recordedStart) start(args []string, logPath string) (int, error) {
 func stampHeartbeat(t *testing.T, profileDir string, at time.Time) {
 	t.Helper()
 	st, err := store.Open(filepath.Join(profileDir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer st.Close()
 	if _, err := st.ClaimPoller("elsewhere", at); err != nil {
 		t.Fatalf("ClaimPoller: %v", err)
@@ -70,9 +70,7 @@ func TestServeBackgroundStartsServeWhenNoManagerIsAwake(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "profile")
 			now := time.Now()
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, os.MkdirAll(dir, 0o755))
 			stamp(t, dir, now)
 			starter := &recordedStart{}
 			got, err := ServeBackground(dir, now, starter.start)
@@ -129,19 +127,14 @@ func TestServeStopsWhenItsContextEndsAfterPolling(t *testing.T) {
 		defer close(done)
 		local.Serve(ctx, errs)
 	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	if !testenv.WaitFor(10*time.Second, func() bool {
 		awake, err := local.Runtime.Store.ManagerAwake(time.Now())
 		if err != nil {
 			t.Fatalf("ManagerAwake: %v", err)
 		}
-		if awake {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("serve never ran a poll step")
-		}
-		time.Sleep(20 * time.Millisecond)
+		return awake
+	}) {
+		t.Fatal("serve never ran a poll step")
 	}
 	cancel()
 	select {

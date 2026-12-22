@@ -2,6 +2,7 @@ package theme
 
 import (
 	"strconv"
+	"sync"
 	"sync/atomic"
 
 	"github.com/charmbracelet/lipgloss"
@@ -131,6 +132,49 @@ func completeColor(hex string) lipgloss.CompleteColor {
 		ANSI256:   strconv.Itoa(int(indexed)),
 		ANSI:      strconv.Itoa(int(basic)),
 	}
+}
+
+// completeColors keeps what CompleteColor resolved. A palette and the tones
+// mixed from it are a few dozen values; the cap only bounds a caller that
+// feeds it colors from somewhere else.
+var completeColors = struct {
+	sync.RWMutex
+	byHex map[string]lipgloss.CompleteColor
+}{byHex: map[string]lipgloss.CompleteColor{}}
+
+const completeColorCap = 1024
+
+// StyleColor is hex as the cheapest color a style built now can hold. Where
+// the terminal takes truecolor that is the hex itself, which renders with
+// no conversion at all; elsewhere it is CompleteColor. Either renders
+// correctly under any profile, so a profile that changes after the style
+// was built only changes what it costs.
+func StyleColor(hex string) lipgloss.TerminalColor {
+	if lipgloss.ColorProfile() == termenv.TrueColor {
+		return lipgloss.Color(hex)
+	}
+	return CompleteColor(hex)
+}
+
+// CompleteColor is hex as a color whose indexed forms are already worked
+// out, for a style built while a frame renders. A style holding a plain
+// lipgloss.Color searches the 256-color cube again for every segment it
+// paints on a terminal without truecolor. Callers supply valid hex colors.
+func CompleteColor(hex string) lipgloss.CompleteColor {
+	completeColors.RLock()
+	color, resolved := completeColors.byHex[hex]
+	completeColors.RUnlock()
+	if resolved {
+		return color
+	}
+	color = completeColor(hex)
+	completeColors.Lock()
+	if len(completeColors.byHex) >= completeColorCap {
+		clear(completeColors.byHex)
+	}
+	completeColors.byHex[hex] = color
+	completeColors.Unlock()
+	return color
 }
 
 // Current is the live token set; renderers that need a raw SGR sequence

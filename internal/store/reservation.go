@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"database/sql"
 	"time"
 )
@@ -15,9 +16,12 @@ const (
 // the collision while both agents can still talk about it, which is what
 // a worktree cannot do, since worktrees defer the conflict to merge time.
 type Reservation struct {
-	ID         string
-	SessionID  string
-	Pattern    string
+	ID        string
+	SessionID string
+	Pattern   string
+	// Glob is Pattern with its literal directories escaped for GLOB. Empty
+	// means Pattern itself.
+	Glob       string
 	Mode       string
 	Note       string
 	AcquiredAt time.Time
@@ -54,11 +58,11 @@ func (s *Store) Reserve(reservations []Reservation) ([]Reservation, error) {
 			conflicts = append(conflicts, conflict)
 		}
 		if _, err := tx.Exec(`
-INSERT INTO file_reservations (id, session_id, pattern, mode, note, acquired_at, expires_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO file_reservations (id, session_id, pattern, glob, mode, note, acquired_at, expires_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(session_id, pattern) DO UPDATE SET
-	mode = excluded.mode, note = excluded.note, expires_at = excluded.expires_at`,
-			reservation.ID, reservation.SessionID, reservation.Pattern, reservation.Mode,
+	glob = excluded.glob, mode = excluded.mode, note = excluded.note, expires_at = excluded.expires_at`,
+			reservation.ID, reservation.SessionID, reservation.Pattern, reservation.Glob, reservation.Mode,
 			reservation.Note, encodeTime(reservation.AcquiredAt), encodeTime(reservation.ExpiresAt)); err != nil {
 			return nil, err
 		}
@@ -82,11 +86,11 @@ func overlappingReservations(tx *sql.Tx, reservation Reservation) ([]Reservation
 SELECT id, session_id, pattern, mode, note, acquired_at, expires_at
   FROM file_reservations
  WHERE session_id != ? AND expires_at > ?
-   AND (pattern = ? OR pattern GLOB ? OR ? GLOB pattern)
+   AND (pattern = ? OR pattern GLOB ? OR ? GLOB COALESCE(NULLIF(glob, ''), pattern))
    AND (mode = ? OR ? = ?)
  ORDER BY acquired_at`,
 		reservation.SessionID, encodeTime(reservation.AcquiredAt),
-		reservation.Pattern, reservation.Pattern, reservation.Pattern,
+		reservation.Pattern, cmp.Or(reservation.Glob, reservation.Pattern), reservation.Pattern,
 		ReservationExclusive, reservation.Mode, ReservationExclusive)
 	if err != nil {
 		return nil, err

@@ -18,6 +18,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestExecProcessKeepsChildOnTheTerminal(t *testing.T) {
@@ -57,9 +59,7 @@ func TestExecProcessKeepsAnExplicitStdin(t *testing.T) {
 
 func TestExecProcessPreservesConfiguredStdout(t *testing.T) {
 	file, err := os.CreateTemp(t.TempDir(), "stdout")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	defer func() {
 		if err := file.Close(); err != nil {
 			t.Errorf("close temporary stdout file: %v", err)
@@ -311,5 +311,26 @@ func TestExecProcessPinsStdout(t *testing.T) {
 	ExecProcess(cmd, nil)
 	if cmd.Stdout != os.Stdout {
 		t.Fatal("ExecProcess did not pin stdout to the terminal")
+	}
+}
+
+func TestHandoffGivesTheChildTheTerminalStderr(t *testing.T) {
+	terminal, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		Stderr = nil
+		_ = terminal.Close()
+	})
+	for _, want := range []*os.File{os.Stderr, terminal} {
+		if want == terminal {
+			Stderr = terminal
+		}
+		cmd := exec.Command("true")
+		schemeReportsPaused{processCommand{cmd}}.SetStderr(os.Stderr)
+		if cmd.Stderr != want {
+			t.Fatalf("child stderr = %v, want %v", cmd.Stderr, want)
+		}
 	}
 }

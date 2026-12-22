@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestClaudeProjectSlug(t *testing.T) {
@@ -21,9 +23,7 @@ func TestClaudeTranscriptTail(t *testing.T) {
 	setHome(t, home)
 	cwd := t.TempDir()
 	dir := filepath.Join(home, ".claude", "projects", claudeProjectSlug(resolvePath(cwd)))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(dir, 0o755))
 	lines := []string{
 		`{"type":"user","message":{"role":"user","content":"first prompt"}}`,
 		`{"type":"assistant","message":{"content":[{"type":"text","text":"First reply."}]}}`,
@@ -34,9 +34,7 @@ func TestClaudeTranscriptTail(t *testing.T) {
 		`{"type":"assistant","message":{"content":[{"type":"text","text":"Second reply.\nIt spans lines."}]}}`,
 	}
 	path := filepath.Join(dir, "abc.jsonl")
-	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644))
 	keep := func(text string) string {
 		if strings.HasPrefix(text, "manager directive") {
 			return ""

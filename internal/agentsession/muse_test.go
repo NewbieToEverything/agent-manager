@@ -6,31 +6,25 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func writeMuseSession(t *testing.T, root, relative, id, cwd string, created, modified time.Time) string {
 	t.Helper()
 	path := filepath.Join(root, relative, "session.jsonl")
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0755))
 	record := map[string]any{
 		"stream":      map[string]string{"kind": "session", "id": id},
 		"recorded_at": created.UnixMicro(), "payload_type": "runtime.session.metadata",
 		"payload": map[string]any{"record": map[string]string{"workspace_root": cwd}},
 	}
 	data, err := json.Marshal(record)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	data = append([]byte("{\"retained_frame\":\"session_permission_transaction\",\"children\":[]}\n"), data...)
 	data = append(data, '\n')
-	if err := os.WriteFile(path, data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(path, modified, modified); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, data, 0600))
+	testenv.Must(t, os.Chtimes(path, modified, modified))
 	return path
 }
 
@@ -61,9 +55,7 @@ func TestMuseCaptureAndRecapture(t *testing.T) {
 		t.Fatalf("recaptured unchanged %q", id)
 	}
 	later := now.Add(time.Minute)
-	if err := os.Chtimes(path, later, later); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Chtimes(path, later, later))
 	if id, ok := Recapture("muse", cwd, snapshot, nil); !ok || id != "first" {
 		t.Fatalf("Recapture = %q, %v", id, ok)
 	}
@@ -86,9 +78,7 @@ func TestMuseMissingAndMalformedStore(t *testing.T) {
 	}
 	for _, data := range []string{"", "not json\n", `{"payload_type":"runtime.session.metadata"}` + "\n"} {
 		path := filepath.Join(t.TempDir(), "session.jsonl")
-		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(path, []byte(data), 0600))
 		if id, _, _, err := museMeta(path); err != nil || id != "" {
 			t.Fatalf("museMeta(%q) = %q, %v; want a skipped record", data, id, err)
 		}
@@ -112,17 +102,11 @@ func TestMuseRoot(t *testing.T) {
 func writeMuseFork(t *testing.T, root, forkID, sourceID string, modified time.Time) {
 	t.Helper()
 	path := filepath.Join(root, "2026/09/23", forkID, "session.jsonl")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	record := `{"stream":{"kind":"session","id":"` + forkID + `"},"payload_type":"session.fork.created",` +
 		`"payload":{"fork_session_id":"` + forkID + `","source_session_id":"` + sourceID + `"}}` + "\n"
-	if err := os.WriteFile(path, []byte(record), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(path, modified, modified); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte(record), 0o600))
+	testenv.Must(t, os.Chtimes(path, modified, modified))
 }
 
 func TestMuseForkedFromReadsTheForkOfTheSource(t *testing.T) {

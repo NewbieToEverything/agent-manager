@@ -58,6 +58,8 @@ func EventNames() []string {
 		EventTaskFinish,
 		EventReviewRound,
 		EventReservationSet,
+		EventUpdateAvailable,
+		EventUpgraded,
 	}
 }
 
@@ -104,6 +106,15 @@ type ReviewInfo struct {
 	Repo         string
 }
 
+// UpdateInfo is the version payload of update_available and upgraded. Both
+// events belong to the manager, so their session is empty.
+type UpdateInfo struct {
+	Current  string
+	Latest   string
+	Previous string
+	URL      string
+}
+
 // Event is one stored lifecycle change. Emit copies what it needs; the
 // caller can reuse the session afterward.
 type Event struct {
@@ -118,6 +129,7 @@ type Event struct {
 	Task           *TaskInfo
 	Reservation    *ReservationInfo
 	Review         *ReviewInfo
+	Update         *UpdateInfo
 }
 
 // Emitter accepts one event. Emit must not block on the hook itself.
@@ -202,6 +214,18 @@ func Env(ev Event) []string {
 			"AM_BODY="+ev.Notification.Body,
 		)
 	}
+	if ev.Update != nil {
+		for _, kv := range [][2]string{
+			{"AM_VERSION_CURRENT=", ev.Update.Current},
+			{"AM_VERSION_LATEST=", ev.Update.Latest},
+			{"AM_VERSION_PREVIOUS=", ev.Update.Previous},
+			{"AM_RELEASE_URL=", ev.Update.URL},
+		} {
+			if kv[1] != "" {
+				env = append(env, kv[0]+kv[1])
+			}
+		}
+	}
 	return env
 }
 
@@ -254,6 +278,9 @@ func Line(ev Event, version string) []byte {
 	if ev.Review != nil {
 		payload.Review = &reviewJSON{CommentCount: ev.Review.CommentCount, Round: ev.Review.Round, Repo: ev.Review.Repo}
 	}
+	if ev.Update != nil {
+		payload.Update = &updateJSON{Current: ev.Update.Current, Latest: ev.Update.Latest, Previous: ev.Update.Previous, URL: ev.Update.URL}
+	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -274,6 +301,7 @@ type envelope struct {
 	Task         *taskJSON         `json:"task,omitempty"`
 	Reservation  *reservationJSON  `json:"reservation,omitempty"`
 	Review       *reviewJSON       `json:"review,omitempty"`
+	Update       *updateJSON       `json:"update,omitempty"`
 }
 
 type sessionJSON struct {
@@ -318,4 +346,11 @@ type reviewJSON struct {
 	CommentCount int    `json:"comment_count"`
 	Round        int    `json:"round"`
 	Repo         string `json:"repo"`
+}
+
+type updateJSON struct {
+	Current  string `json:"current"`
+	Latest   string `json:"latest,omitempty"`
+	Previous string `json:"previous,omitempty"`
+	URL      string `json:"url,omitempty"`
 }

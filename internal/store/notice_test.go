@@ -7,6 +7,8 @@ import (
 	"slices"
 	"sync"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestDismissNoticeMergesSortedUniqueIDs(t *testing.T) {
@@ -14,19 +16,11 @@ func TestDismissNoticeMergesSortedUniqueIDs(t *testing.T) {
 	if err := st.DismissNotice(""); err == nil {
 		t.Fatal("empty notice id accepted")
 	}
-	if err := st.SetSetting(dismissedNoticesSetting, `["zeta","alpha","zeta"]`); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.DismissNotice("middle"); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.DismissNotice("alpha"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetSetting(dismissedNoticesSetting, `["zeta","alpha","zeta"]`))
+	testenv.Must(t, st.DismissNotice("middle"))
+	testenv.Must(t, st.DismissNotice("alpha"))
 	raw, err := st.Setting(dismissedNoticesSetting)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if raw != `["alpha","middle","zeta"]` {
 		t.Fatalf("dismissed notices = %s", raw)
 	}
@@ -34,16 +28,12 @@ func TestDismissNoticeMergesSortedUniqueIDs(t *testing.T) {
 
 func TestDismissNoticeMalformedSettingDoesNotOverwriteIt(t *testing.T) {
 	st := newTestStore(t)
-	if err := st.SetSetting(dismissedNoticesSetting, `{broken`); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetSetting(dismissedNoticesSetting, `{broken`))
 	if err := st.DismissNotice("new"); err == nil {
 		t.Fatal("malformed dismissed notices accepted")
 	}
 	raw, err := st.Setting(dismissedNoticesSetting)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if raw != `{broken` {
 		t.Fatalf("malformed setting overwritten with %q", raw)
 	}
@@ -56,9 +46,7 @@ func TestDismissNoticeMergesConcurrentWriters(t *testing.T) {
 	stores := make([]*Store, managerCount)
 	for i := range stores {
 		st, err := Open(path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		stores[i] = st
 		t.Cleanup(func() { _ = st.Close() })
 	}
@@ -83,15 +71,11 @@ func TestDismissNoticeMergesConcurrentWriters(t *testing.T) {
 	writers.Wait()
 	close(errs)
 	for err := range errs {
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 	}
 
 	raw, err := stores[0].Setting(dismissedNoticesSetting)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	var got []string
 	if err := json.Unmarshal([]byte(raw), &got); err != nil {
 		t.Fatalf("decode dismissed notices: %v", err)
@@ -113,25 +97,17 @@ func TestSeeNoticeMergesWithAnotherWriter(t *testing.T) {
 	stores := make([]*Store, 2)
 	for i := range stores {
 		st, err := Open(path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		stores[i] = st
 		t.Cleanup(func() { _ = st.Close() })
 	}
-	if err := stores[0].SeeNotice("whatsnew-v0.47.0"); err != nil {
-		t.Fatal(err)
-	}
-	if err := stores[1].SeeNotice("feed-tip"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, stores[0].SeeNotice("whatsnew-v0.47.0"))
+	testenv.Must(t, stores[1].SeeNotice("feed-tip"))
 	if err := stores[1].SeeNotice(""); err == nil || err.Error() != "see notice: id is empty" {
 		t.Fatalf("empty id error = %v", err)
 	}
 	raw, err := stores[0].Setting(seenNoticesSetting)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if raw != `["feed-tip","whatsnew-v0.47.0"]` {
 		t.Fatalf("seen notices = %s", raw)
 	}

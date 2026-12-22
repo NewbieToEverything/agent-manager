@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -19,15 +20,18 @@ import (
 	"github.com/YoanWai/agent-manager/internal/catalog"
 	"github.com/YoanWai/agent-manager/internal/cli"
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/crashreport"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
 	"github.com/YoanWai/agent-manager/internal/mcpserver"
 	"github.com/YoanWai/agent-manager/internal/notify"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
+	"github.com/YoanWai/agent-manager/internal/stderrlog"
 	"github.com/YoanWai/agent-manager/internal/systheme"
 	"github.com/YoanWai/agent-manager/internal/termseq"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/YoanWai/agent-manager/internal/ui"
+	uiterminal "github.com/YoanWai/agent-manager/internal/ui/terminal"
 	"github.com/YoanWai/agent-manager/internal/update"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/term"
@@ -64,6 +68,8 @@ func main() {
 	info, hasInfo := debug.ReadBuildInfo()
 	version = resolveVersion(version, info, hasInfo)
 	update.SetBuildSource(buildSource)
+	reporter := crashreport.New(version, crashReportsEnabled)
+	defer reporter.Repanic()
 
 	// The macOS notifier bundle runs a copy of this binary; a click on a
 	// banner relaunches it with no arguments at all.
@@ -117,7 +123,7 @@ func main() {
 		}
 		return
 	}
-	if err := run(); err != nil {
+	if err := run(reporter); err != nil {
 		fmt.Fprintln(os.Stderr, "agent-manager:", err)
 		os.Exit(1)
 	}
@@ -266,7 +272,8 @@ func withConfigDir(command cli.Command) func([]string) error {
 //
 // A process no managed pane started speaks for the session that owns its
 // conversation: a conversation the manager launched keeps its session once
-// /background or /fork moves it to the daemon. One nobody launched, such
+// /background or /fork moves it to the daemon. The ancestry stops at the
+// daemon, which sits below the pane of the session that started it. One nobody launched, such
 // as a claude started by hand in a session's shell, has no owner, and the
 // process is no session's caller, whatever its environment says.
 //
@@ -348,7 +355,30 @@ func programFilter(_ tea.Model, msg tea.Msg) tea.Msg {
 	return ui.ReadColorScheme(ui.ReadExtendedKey(msg))
 }
 
-func run() (resultErr error) {
+// runProgram keeps stderr in a log while the program draws. A stderr the user
+// already redirected paints nothing, so it stays where they sent it.
+func runProgram(program *tea.Program, dir string) (final tea.Model, resultErr error) {
+	if !term.IsTerminal(os.Stderr.Fd()) {
+		return program.Run()
+	}
+	logPath := filepath.Join(dir, stderrlog.FileName)
+	terminal, restore, err := stderrlog.Redirect(logPath)
+	if err != nil {
+		return nil, fmt.Errorf("open the stderr log: %w", err)
+	}
+	uiterminal.Stderr = terminal
+	defer func() {
+		uiterminal.Stderr = nil
+		resultErr = errors.Join(resultErr, restore())
+	}()
+	final, err = program.Run()
+	if err != nil {
+		err = fmt.Errorf("%w; its stderr output is in %s", err, logPath)
+	}
+	return final, err
+}
+
+func run(reporter *crashreport.Reporter) (resultErr error) {
 	dir, err := config.Dir()
 	if err != nil {
 		return err
@@ -380,7 +410,7 @@ func run() (resultErr error) {
 	// scrolls the host's scrollback out from under the manager nor arrives
 	// as an arrow key that walks the session cursor. Alternate scroll is
 	// cleared too: a crashed earlier run can leave it set.
-	program := tea.NewProgram(model,
+	program := tea.NewProgram(crashModel{Model: model, reporter: reporter},
 		tea.WithAltScreen(),
 		tea.WithFPS(120),
 		tea.WithMouseCellMotion(),
@@ -397,8 +427,7 @@ func run() (resultErr error) {
 	}
 	// The terminal's own text and background colors follow the theme while
 	// the manager runs, so window padding outside the cell grid matches the
-	// frame — through tmux's passthrough envelope when a multiplexer is
-	// hosting us.
+	// frame. Under a hosting tmux they stay the session's own.
 	ui.EnableTerminalPassthrough()
 	ui.SyncTerminalColors()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -418,7 +447,13 @@ func run() (resultErr error) {
 		})
 	}
 	defer stopRuntime()
-	final, runErr := program.Run()
+	final, runErr := runProgram(program, dir)
+	if errors.Is(runErr, tea.ErrProgramPanic) {
+		reporter.Capture()
+	}
+	if wrapped, ok := final.(crashModel); ok {
+		final = wrapped.Model
+	}
 	catalog.StopAll()
 	ui.ResetTerminalColors()
 	ui.ResetPointer()

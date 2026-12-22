@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/update"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // swapUpdateSeams steers the update path: exec, detection and the refresh
@@ -103,9 +105,7 @@ func TestUpdateDelegatedTellsCurrentFromStuck(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if !strings.Contains(out.String(), tc.wantOut) {
 				t.Fatalf("out = %q, want %q", out.String(), tc.wantOut)
 			}
@@ -267,5 +267,28 @@ func TestUpdateReportsProgressWriteFailures(t *testing.T) {
 	}
 	if applied {
 		t.Fatal("apply ran despite the failed progress write")
+	}
+}
+
+func TestUpdateNightlyRefusesPackageManagers(t *testing.T) {
+	for _, name := range []string{"Homebrew", "Scoop", "pacman", "mise", "Nix"} {
+		t.Run(name, func(t *testing.T) {
+			swapUpdateSeams(t, "agent-manager", update.Manager{Name: name}, update.Result{}, nil)
+			updateRefresh = func(context.Context, string, string) (update.Result, error) {
+				t.Fatal("managed nightly fetched releases")
+				return update.Result{}, nil
+			}
+			err := runUpdate("v0.49.0")(&bytes.Buffer{}, []string{"--channel", "nightly"}, t.TempDir())
+			if err == nil || !strings.Contains(err.Error(), "separate direct binary") || !strings.Contains(err.Error(), "docs/install.md") {
+				t.Fatalf("%s: %v", name, err)
+			}
+		})
+	}
+}
+
+func TestUpdateRejectsUnknownChannel(t *testing.T) {
+	err := runUpdate("v0.49.0")(&bytes.Buffer{}, []string{"--channel", "preview"}, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "channel must be nightly or stable") {
+		t.Fatalf("invalid channel: %v", err)
 	}
 }

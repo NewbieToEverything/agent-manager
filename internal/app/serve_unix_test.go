@@ -9,15 +9,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // The detached process outlives the call, writes only to the log, and
 // runs in a session of its own, so the shell that started it can hang up.
 func TestStartDetachedLogsToAPrivateFileInANewSession(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), ServeLog)
-	if err := os.WriteFile(logPath, []byte("earlier run\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(logPath, []byte("earlier run\n"), 0o600))
 	pid, err := startDetached("/bin/sh", []string{"-c", `read line; echo "stdin=[$line] pgid=$(ps -o pgid= -p $$ | tr -d ' ') pid=$$"; echo oops >&2`}, logPath)
 	if err != nil {
 		t.Fatalf("startDetached: %v", err)
@@ -26,17 +26,12 @@ func TestStartDetachedLogsToAPrivateFileInANewSession(t *testing.T) {
 		t.Fatalf("pid = %d", pid)
 	}
 	var log string
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	testenv.WaitFor(5*time.Second, func() bool {
 		raw, err := os.ReadFile(logPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if log = string(raw); strings.Contains(log, "oops") {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		testenv.Must(t, err)
+		log = string(raw)
+		return strings.Contains(log, "oops")
+	})
 	if !strings.HasPrefix(log, "earlier run\n") {
 		t.Fatalf("the log was not appended to: %q", log)
 	}
@@ -50,9 +45,7 @@ func TestStartDetachedLogsToAPrivateFileInANewSession(t *testing.T) {
 		t.Fatalf("the process does not lead a session and process group of its own: %q", log)
 	}
 	info, err := os.Stat(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("log mode = %v", info.Mode().Perm())
 	}

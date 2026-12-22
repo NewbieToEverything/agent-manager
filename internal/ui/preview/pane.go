@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -22,6 +23,30 @@ var dangerSeqs = regexp.MustCompile(
 // and danger sequences dropped, an open background closed before the pad,
 // and the tail filled out to the column.
 func Line(line string, width int) string {
+	key := paintedLine{line: line, width: width}
+	if painted, kept := paintedLines.Get(key); kept {
+		return painted
+	}
+	painted := paintLine(line, width)
+	paintedLines.Put(key, painted)
+	return painted
+}
+
+// paintedLines keeps the rows Line painted: a pane's rows mostly repeat from
+// one frame to the next.
+var paintedLines = presentation.LineMemo[paintedLine]{Own: paintedLine.owned}
+
+type paintedLine struct {
+	line  string
+	width int
+}
+
+func (key paintedLine) owned() paintedLine {
+	key.line = strings.Clone(key.line)
+	return key
+}
+
+func paintLine(line string, width int) string {
 	line = dangerSeqs.ReplaceAllString(line, "")
 	line = strings.Map(func(r rune) rune {
 		if r < 0x20 && r != 0x1b && r != '\t' {

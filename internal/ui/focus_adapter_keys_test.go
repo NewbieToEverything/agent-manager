@@ -176,7 +176,8 @@ func TestSettingsSwapsFocusKey(t *testing.T) {
 	if !strings.Contains(card, "session keys") {
 		t.Fatalf("settings card has no session keys row:\n%s", card)
 	}
-	for i := 0; i < uisettings.FieldFocusKey; i++ {
+	// The agent icons row waits for the Nerd Font symbols.
+	for range uisettings.FieldFocusKey - 1 {
 		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
 	}
 	if m.settingsCard().State().Field != uisettings.FieldFocusKey {
@@ -255,19 +256,16 @@ func TestFocusModeForwardsKeys(t *testing.T) {
 		t.Fatalf("forwarding set err: %q", m.errBar.text)
 	}
 
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		pane, err := m.services.tmux.CapturePane(sess.ID)
+	var pane string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var err error
+		pane, err = m.services.tmux.CapturePane(sess.ID)
 		if err != nil {
 			t.Fatalf("capture: %v", err)
 		}
-		if strings.Contains(pane, "ping-focus") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("typed text never reached pane: %q", pane)
-		}
-		time.Sleep(30 * time.Millisecond)
+		return strings.Contains(pane, "ping-focus")
+	}) {
+		t.Fatalf("typed text never reached pane: %q", pane)
 	}
 
 	updated, _ = m.handleKey(tea.KeyMsg{Type: tea.KeyCtrlQ})
@@ -413,12 +411,8 @@ func TestFocusModeForwardsArrowKeys(t *testing.T) {
 	// Keys ride the control pipe when there is one; without it (Windows)
 	// they take the forked send-keys path.
 	if runtime.GOOS != "windows" {
-		deadline := time.Now().Add(5 * time.Second)
-		for !m.focus.runtime.Watch.Serving(sess.ID) {
-			if time.Now().After(deadline) {
-				t.Fatal("focus control client never became ready")
-			}
-			time.Sleep(30 * time.Millisecond)
+		if !testenv.WaitFor(5*time.Second, func() bool { return m.focus.runtime.Watch.Serving(sess.ID) }) {
+			t.Fatal("focus control client never became ready")
 		}
 	}
 
@@ -438,17 +432,14 @@ func TestFocusModeForwardsArrowKeys(t *testing.T) {
 		if err := m.services.tmux.SendKeys(sess.ID, command, "Enter"); err != nil {
 			t.Fatalf("start key reader: %v", err)
 		}
-		deadline := time.Now().Add(5 * time.Second)
-		for {
-			if _, err := os.Stat(ready); err == nil {
-				break
-			} else if !os.IsNotExist(err) {
+		if !testenv.WaitFor(5*time.Second, func() bool {
+			_, err := os.Stat(ready)
+			if err != nil && !os.IsNotExist(err) {
 				t.Fatalf("check key reader: %v", err)
 			}
-			if time.Now().After(deadline) {
-				t.Fatal("key reader never became ready")
-			}
-			time.Sleep(30 * time.Millisecond)
+			return err == nil
+		}) {
+			t.Fatal("key reader never became ready")
 		}
 	}
 
@@ -458,23 +449,19 @@ func TestFocusModeForwardsArrowKeys(t *testing.T) {
 		*m = *updated.(*Model)
 	}
 
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		pane, err := m.services.tmux.CapturePane(sess.ID)
+	var pane string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var err error
+		pane, err = m.services.tmux.CapturePane(sess.ID)
 		if err != nil {
 			t.Fatalf("capture: %v", err)
 		}
 		if runtime.GOOS == "windows" {
-			if strings.Contains(pane, "^[[A^[[B") {
-				return
-			}
-		} else if strings.Contains(strings.Join(strings.Fields(pane), " "), "1b 5b 41 1b 5b 42 0a") {
-			return
+			return strings.Contains(pane, "^[[A^[[B")
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("arrow bytes never reached pane: %q", pane)
-		}
-		time.Sleep(30 * time.Millisecond)
+		return strings.Contains(strings.Join(strings.Fields(pane), " "), "1b 5b 41 1b 5b 42 0a")
+	}) {
+		t.Fatalf("arrow bytes never reached pane: %q", pane)
 	}
 }
 
@@ -517,19 +504,16 @@ func TestFocusPageKeysReachOtherAgents(t *testing.T) {
 				m = updated.(*Model)
 			}
 			m.drainEffects(t)
-			deadline := time.Now().Add(5 * time.Second)
-			for {
-				pane, err := m.services.tmux.CapturePane(sess.ID)
+			var pane string
+			if !testenv.WaitFor(5*time.Second, func() bool {
+				var err error
+				pane, err = m.services.tmux.CapturePane(sess.ID)
 				if err != nil {
 					t.Fatalf("capture: %v", err)
 				}
-				if strings.Contains(pane, "^[[5~^[[6~") {
-					return
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("page-key bytes never reached the agent: %q", pane)
-				}
-				time.Sleep(30 * time.Millisecond)
+				return strings.Contains(pane, "^[[5~^[[6~")
+			}) {
+				t.Fatalf("page-key bytes never reached the agent: %q", pane)
 			}
 		})
 	}
@@ -540,28 +524,26 @@ func TestFocusPageKeysReachOtherAgents(t *testing.T) {
 // capture would.
 func mirrorPaneScreen(t *testing.T, m *Model, sessID string, alt bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	var screen string
+	var history int
+	if !testenv.WaitFor(5*time.Second, func() bool {
 		out, err := tmuxCmd(t, "display-message", "-p", "-t", "am_"+sessID, "#{alternate_on},#{history_size}").CombinedOutput()
 		if err != nil {
 			t.Fatalf("display-message: %v: %s", err, out)
 		}
-		screen, depth, _ := strings.Cut(strings.TrimSpace(string(out)), ",")
-		history, err := strconv.Atoi(depth)
+		var depth string
+		screen, depth, _ = strings.Cut(strings.TrimSpace(string(out)), ",")
+		history, err = strconv.Atoi(depth)
 		if err != nil {
 			t.Fatalf("history size %q: %v", out, err)
 		}
-		if (screen == "1") == alt {
-			updateFocusPane(m, sessID, func(update *uifocus.PaneUpdate) {
-				update.Alt, update.History = alt, history
-			})
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("test setup: pane alternate_on=%s, want alternate screen %v", screen, alt)
-		}
-		time.Sleep(20 * time.Millisecond)
+		return (screen == "1") == alt
+	}) {
+		t.Fatalf("test setup: pane alternate_on=%s, want alternate screen %v", screen, alt)
 	}
+	updateFocusPane(m, sessID, func(update *uifocus.PaneUpdate) {
+		update.Alt, update.History = alt, history
+	})
 }
 
 // A normal-screen pane leaves its transcript in tmux history, so plain page
@@ -663,7 +645,7 @@ func TestFocusPagingAndFooterFollowTheSamePolicy(t *testing.T) {
 					}
 				}
 				m.focus.pane.Enter(uifocus.EnterContext{SessionID: sessID, KeepPaneFacts: true})
-				hint := strings.Contains(ansi.Strip(m.viewFooter()), "pgup/pgdn scroll")
+				hint := strings.Contains(ansi.Strip(m.viewFooter()), "pgup/pgdn/shift+↑↓ scroll")
 				if hint != tc.wantHint {
 					t.Fatalf("%s: paging footer visible=%v, want %v", tool, hint, tc.wantHint)
 				}
@@ -1135,9 +1117,7 @@ func TestCaretOnPisBareComposerRow(t *testing.T) {
 // shipped defaults decide this, since that is the config that regressed.
 func TestCaretOnPisComposerRowWhileWorking(t *testing.T) {
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	engine, err := status.NewEngine(cfg)
 	if err != nil {
 		t.Fatalf("engine: %v", err)
@@ -1177,9 +1157,7 @@ func TestCaretOnPisComposerRowWhileWorking(t *testing.T) {
 // the shipped defaults, where that overlap lives.
 func TestCaretOnOpencodesMultiLineDraftWithShippedDefaults(t *testing.T) {
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	engine, err := status.NewEngine(cfg)
 	if err != nil {
 		t.Fatalf("engine: %v", err)
@@ -1752,19 +1730,16 @@ func TestFocusModeReadsTheSessionKeyTable(t *testing.T) {
 	if m.errBar.text != "" {
 		t.Fatalf("forwarding set err: %q", m.errBar.text)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		pane, err := m.services.tmux.CapturePane(sess.ID)
+	var pane string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var err error
+		pane, err = m.services.tmux.CapturePane(sess.ID)
 		if err != nil {
 			t.Fatalf("capture: %v", err)
 		}
-		if strings.Contains(pane, "^Q^R") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("ctrl+q and ctrl+r never reached the pane: %q", pane)
-		}
-		time.Sleep(30 * time.Millisecond)
+		return strings.Contains(pane, "^Q^R")
+	}) {
+		t.Fatalf("ctrl+q and ctrl+r never reached the pane: %q", pane)
 	}
 
 	updated, _ = m.handleKey(tea.KeyMsg{Type: tea.KeyF9})

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	uifocus "github.com/YoanWai/agent-manager/internal/ui/focus"
 	focusruntime "github.com/YoanWai/agent-manager/internal/ui/focus/runtime"
@@ -52,7 +53,7 @@ func TestExtendedKeyTheGestureDoesNotHandleReachesTheAgent(t *testing.T) {
 func TestExtendedResizeKeyArmsTheDivider(t *testing.T) {
 	t.Parallel()
 	m := focusedModel(t)
-	m.services.keys = m.services.keys.With(keybind.Resize, bindingOf(t, "ctrl+@"))
+	m.services.keys = m.services.keys.With(keybind.Resize, keybindtest.Binding(t, "ctrl+@"))
 	m.services.tmux.SetSessionKeys(m.services.keys)
 
 	updated, _ := m.Update(uifocus.ExtendedKeyMsg{Name: "C-Space"})
@@ -73,7 +74,7 @@ func TestExtendedResizeKeyCommitsAnArmedGesture(t *testing.T) {
 	t.Parallel()
 	m := focusedModel(t)
 	m.layout.width, m.layout.height = 100, 40
-	m.services.keys = m.services.keys.With(keybind.Resize, bindingOf(t, "ctrl+@"))
+	m.services.keys = m.services.keys.With(keybind.Resize, keybindtest.Binding(t, "ctrl+@"))
 	m.services.tmux.SetSessionKeys(m.services.keys)
 
 	updated, _ := m.Update(uifocus.ExtendedKeyMsg{Name: "C-Space"})
@@ -179,7 +180,7 @@ func TestFocusedResizeSpeaksTheSessionTable(t *testing.T) {
 	t.Parallel()
 	m := focusedModel(t)
 	m.layout.width, m.layout.height = 100, 40
-	m.services.keys = m.services.keys.With(keybind.Resize, bindingOf(t, "ctrl+@"))
+	m.services.keys = m.services.keys.With(keybind.Resize, keybindtest.Binding(t, "ctrl+@"))
 	m.services.tmux.SetSessionKeys(m.services.keys)
 	preparedView(m)
 

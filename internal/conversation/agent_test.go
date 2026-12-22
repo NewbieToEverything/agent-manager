@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestReadAgentWithoutARecord(t *testing.T) {
@@ -13,16 +15,12 @@ func TestReadAgentWithoutARecord(t *testing.T) {
 		t.Fatalf("ReadAgent = %v %v, want nothing", found, err)
 	}
 	empty := filepath.Join(t.TempDir(), "empty.agent")
-	if err := os.WriteFile(empty, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(empty, nil, 0o644))
 	if _, found, err := ReadAgent(empty); found || err != nil {
 		t.Fatalf("a record being written = %v %v, want nothing yet", found, err)
 	}
 	broken := filepath.Join(t.TempDir(), "broken.agent")
-	if err := os.WriteFile(broken, []byte("x 1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(broken, []byte("x 1\n"), 0o644))
 	if _, _, err := ReadAgent(broken); err == nil {
 		t.Fatal("a broken record read as an agent")
 	}
@@ -31,9 +29,7 @@ func TestReadAgentWithoutARecord(t *testing.T) {
 func TestReadAgentRejectsPIDsOutsideTheProcessIDRange(t *testing.T) {
 	for _, pid := range []string{"0", "-1", "2147483648", "4294967297"} {
 		path := filepath.Join(t.TempDir(), "row.agent")
-		if err := os.WriteFile(path, []byte(pid+" 1 /dev/ttys001\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(path, []byte(pid+" 1 /dev/ttys001\n"), 0o644))
 		if _, found, err := ReadAgent(path); err == nil || found {
 			t.Errorf("pid %s accepted: %v, %v", pid, found, err)
 		}
@@ -44,9 +40,7 @@ func TestReadAgentRejectsPIDsOutsideTheProcessIDRange(t *testing.T) {
 // since, which is not the agent.
 func TestRunningTellsTheAgentFromAProcessThatReusedItsPID(t *testing.T) {
 	later := exec.Command("sleep", "30")
-	if err := later.Start(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, later.Start())
 	t.Cleanup(func() {
 		later.Process.Kill()
 		later.Wait()

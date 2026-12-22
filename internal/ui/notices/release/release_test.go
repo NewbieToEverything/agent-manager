@@ -10,8 +10,12 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/feed"
+	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/ui/notices"
 	"github.com/YoanWai/agent-manager/internal/update"
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestDelegatedResult(t *testing.T) {
@@ -51,9 +55,7 @@ func TestDelegatedResult(t *testing.T) {
 func TestUseCachedKeepsNotesWithoutDetectingAvailability(t *testing.T) {
 	configDir := t.TempDir()
 	catalog := `{"checked_at":"2026-11-07T00:00:00Z","parser":2,"releases":[{"version":"v0.48.0","url":"https://github.com/x/releases/tag/v0.48.0"}]}`
-	if err := os.WriteFile(filepath.Join(configDir, "release-catalog.json"), []byte(catalog), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(configDir, "release-catalog.json"), []byte(catalog), 0o644))
 	origDetect := DetectManager
 	t.Cleanup(func() { DetectManager = origDetect })
 	DetectManager = func(string) update.Manager {
@@ -143,5 +145,143 @@ func TestDelegatedResultWithoutANoticeChecksAvailability(t *testing.T) {
 				t.Fatalf("got %+v", msg)
 			}
 		})
+	}
+}
+
+func TestNightlySourcesSelectNightlyPresentation(t *testing.T) {
+	s := State{Version: "nightly-12345678", Latest: "nightly-abcdef01"}
+	if !s.Sources().Update.Nightly {
+		t.Fatal("nightly build did not select nightly notice presentation")
+	}
+}
+
+func TestNightlyApplyUsesTheInPlaceUpdate(t *testing.T) {
+	origDetect, origRefresh, origApply := DetectManager, RefreshForApply, ApplyUpdate
+	t.Cleanup(func() { DetectManager, RefreshForApply, ApplyUpdate = origDetect, origRefresh, origApply })
+	t.Setenv("AGENT_MANAGER_CONFIG_DIR", t.TempDir())
+	DetectManager = func(string) update.Manager { return update.Manager{} }
+	RefreshForApply = func(_ context.Context, _, version string) (update.Result, error) {
+		if version != "nightly-12345678" {
+			t.Fatalf("refresh current version = %q", version)
+		}
+		return update.Result{Latest: "nightly-abcdef01"}, nil
+	}
+	applied := false
+	ApplyUpdate = func(_ context.Context, version, path string) error {
+		if version != "nightly-abcdef01" || path == "" {
+			t.Fatalf("apply version/path = %q/%q", version, path)
+		}
+		applied = true
+		return nil
+	}
+	s := State{Version: "nightly-12345678", Latest: "nightly-abcdef01"}
+	msg := s.Apply()().(AppliedMsg)
+	if !applied || msg.Err != nil || msg.Path == "" {
+		t.Fatalf("nightly apply = %+v, applied %v", msg, applied)
+	}
+}
+
+func TestGreetChannelChangesAndDowngrades(t *testing.T) {
+	published := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
+	catalog := []update.Release{
+		{Version: "v0.50.0", Changes: []update.Change{{Kind: update.KindFix, Text: "Installed stable change"}}, TotalChanges: 1},
+		{Version: "v0.49.0"},
+		{Version: "nightly-11111111", ID: 1, PublishedAt: published},
+		{Version: "nightly-22222222", ID: 2, PublishedAt: published},
+	}
+	for _, test := range []struct {
+		name, seen, current string
+		greet               bool
+	}{
+		{name: "stable to nightly", seen: "v0.50.0", current: "nightly-22222222", greet: true},
+		{name: "nightly to stable", seen: "nightly-22222222", current: "v0.50.0", greet: true},
+		{name: "stable downgrade", seen: "v0.50.0", current: "v0.49.0"},
+		{name: "nightly downgrade at equal timestamp", seen: "nightly-22222222", current: "nightly-11111111"},
+		{name: "nightly upgrade at equal timestamp", seen: "nightly-11111111", current: "nightly-22222222", greet: true},
+		{name: "nightly unknown boundary", seen: "nightly-00000000", current: "nightly-22222222", greet: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			settings, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+			testenv.Must(t, err)
+			defer settings.Close()
+			for _, write := range [][2]string{{LastSeenSetting, test.seen}, {WhatsNewSetting, test.seen}, {WhatsNewFromSetting, "v0.48.0"}} {
+				testenv.Must(t, settings.SetSetting(write[0], write[1]))
+			}
+			state := New(settings, test.current)
+			state.Releases = catalog
+			greeting, err := state.Greet(settings)
+			wantID, wantFrom, wantVersion := "", "", ""
+			if test.greet {
+				wantID, wantFrom, wantVersion = "whatsnew-"+test.current, test.seen, test.current
+			}
+			if err != nil || greeting != wantID {
+				t.Fatalf("greeting = %q, %v, want %q", greeting, err, wantID)
+			}
+			for _, check := range [][2]string{{LastSeenSetting, test.current}, {WhatsNewSetting, wantVersion}, {WhatsNewFromSetting, wantFrom}} {
+				if value, err := settings.Setting(check[0]); err != nil || value != check[1] {
+					t.Fatalf("%s = %q, %v, want %q", check[0], value, err, check[1])
+				}
+			}
+			if test.greet {
+				panel := notices.NewPanel(nil, nil)
+				source := state.Sources()
+				source.Store = true
+				active := panel.Active(source)
+				if len(active) != 1 || active[0].ID != wantID || len(active[0].Releases) == 0 {
+					t.Fatalf("installed notice = %+v", active)
+				}
+				if test.name == "nightly to stable" && (len(active[0].Releases) != 1 || !active[0].RangeComplete) {
+					t.Fatalf("a move to stable shows %d releases, complete=%v, want only the installed one", len(active[0].Releases), active[0].RangeComplete)
+				}
+				last := active[0].Releases[len(active[0].Releases)-1]
+				if last.Version != test.current {
+					t.Fatalf("installed notice ends at %q, want %q", last.Version, test.current)
+				}
+			}
+			if state.WhatsNewFrom != wantFrom || state.WhatsNewVersion != wantVersion {
+				t.Fatalf("in-memory greeting = %q -> %q, want %q -> %q", state.WhatsNewFrom, state.WhatsNewVersion, wantFrom, wantVersion)
+			}
+			reopened := New(settings, test.current)
+			if greeting, err := reopened.Greet(settings); err != nil || greeting != "" {
+				t.Fatalf("restart repeated greeting %q, %v", greeting, err)
+			}
+		})
+	}
+}
+
+type applyingRoot struct{}
+
+func (applyingRoot) ApplyNotices(apply func())        { apply() }
+func (applyingRoot) KeepNoticeSelection(apply func()) { apply() }
+func (applyingRoot) ReportErr(string)                 {}
+func (applyingRoot) ReportDone(string)                {}
+func (applyingRoot) Quit() tea.Cmd                    { return nil }
+
+func TestUnlistedNightlyWaitsForACompletedCheck(t *testing.T) {
+	configDir := t.TempDir()
+	catalog := `{"checked_at":"2026-11-07T00:00:00Z","parser":5,"releases":[{"version":"nightly-1234abcd","published_at":"2026-11-06T00:00:00Z"}]}`
+	testenv.Must(t, os.WriteFile(filepath.Join(configDir, "release-catalog.json"), []byte(catalog), 0o644))
+	state := State{Version: "nightly-ffffffff"}
+	state.UseCached(configDir)
+	if len(state.Releases) != 1 || state.Sources().Update.Unlisted {
+		t.Fatalf("a catalog on disk from before this install marked it unlisted: %+v", state)
+	}
+	without := []update.Release{{Version: "nightly-1234abcd", PublishedAt: time.Now()}}
+	state.Route(applyingRoot{}, UpdateMsg{Releases: without, Failed: true, Stale: true, Err: errors.New("offline")})
+	if state.Sources().Update.Unlisted {
+		t.Fatal("a check that failed marked the running nightly unlisted from the catalog on disk")
+	}
+	state.Route(applyingRoot{}, UpdateMsg{Releases: without})
+	if !state.Sources().Update.Unlisted {
+		t.Fatal("a completed check without the running nightly did not mark it unlisted")
+	}
+	state.Route(applyingRoot{}, UpdateMsg{Releases: without, Failed: true, Stale: true, Err: errors.New("offline")})
+	if !state.Sources().Update.Unlisted {
+		t.Fatal("a failed check cleared what the completed one established")
+	}
+	with := append(without, update.Release{Version: "nightly-ffffffff", PublishedAt: time.Now()})
+	state.Route(applyingRoot{}, UpdateMsg{Releases: with})
+	if state.Sources().Update.Unlisted {
+		t.Fatal("a completed check that lists the running nightly kept it unlisted")
 	}
 }

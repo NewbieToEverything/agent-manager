@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // mountInfo writes a mountinfo fixture and points the reader at it. Each
@@ -16,9 +18,7 @@ func mountInfo(t *testing.T, lines ...string) {
 	for _, line := range lines {
 		body += line + "\n"
 	}
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte(body), 0o644))
 	original := mountInfoFile
 	mountInfoFile = path
 	t.Cleanup(func() { mountInfoFile = original })
@@ -132,9 +132,7 @@ func TestOnWindowsMount(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			mountInfo(t, tt.lines...)
 			got, err := OnWindowsMount(tt.path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if got != tt.want {
 				t.Fatalf("OnWindowsMount(%q) = %v, want %v", tt.path, got, tt.want)
 			}

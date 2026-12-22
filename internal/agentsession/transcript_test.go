@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // pi 1.1.0 and omp 18.8.8 session files, captured after two prompts typed
@@ -19,17 +21,11 @@ func copyPiFixture(t *testing.T, tool, root, cwd string) string {
 		t.Fatalf("fixture for %s: %v %v", tool, names, err)
 	}
 	data, err := os.ReadFile(names[0])
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	dir := filepath.Join(root, piCwdKey(cwd))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(dir, 0o755))
 	path := filepath.Join(dir, filepath.Base(names[0]))
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, data, 0o644))
 	return path
 }
 
@@ -79,9 +75,7 @@ func TestPiTranscriptTailSkipsAgentAuthoredUserMessages(t *testing.T) {
 		`{"type":"message","message":{"role":"user","synthetic":true,"content":[{"type":"text","text":"synthetic"}]}}`,
 		`{"type":"custom","customType":"x","data":{}}`,
 	}
-	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644))
 	prompt, reply, ok := piTranscriptTail(path, func(text string) string { return text })
 	if !ok || prompt != "typed prompt" || reply != "the reply" {
 		t.Fatalf("tail = %q / %q ok=%v", prompt, reply, ok)

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 )
 
@@ -40,9 +41,9 @@ func TestCatalogDocumentsEveryListAction(t *testing.T) {
 func TestCatalogFollowsCustomListBindings(t *testing.T) {
 	ctx := testContext(84)
 	ctx.ListKeys = ctx.ListKeys.
-		With(keybind.NewSession, bindingOf(t, "N")).
-		With(keybind.Kill, bindingOf(t)).
-		With(keybind.Quit, bindingOf(t))
+		With(keybind.NewSession, keybindtest.Binding(t, "N")).
+		With(keybind.Kill, keybindtest.Binding(t)).
+		With(keybind.Quit, keybindtest.Binding(t))
 	rows := map[string]string{}
 	for _, section := range helpSections(ctx) {
 		for _, row := range section.rows {
@@ -249,7 +250,7 @@ func TestCatalogSessionRowsFollowCustomBindings(t *testing.T) {
 	if _, ok := rowFor(defaults, "f3"); !ok {
 		t.Error("default editor row missing")
 	}
-	custom := sessionOf(t, []string{"f9"}, nil, []string{"alt+e"})
+	custom := keybindtest.Session(t, []string{"f9"}, nil, []string{"alt+e"})
 	if desc, ok := rowFor(custom, "f9"); !ok || desc != "back to the manager" {
 		t.Errorf("custom detach row = %q, %v", desc, ok)
 	}
@@ -262,7 +263,7 @@ func TestCatalogSessionRowsFollowCustomBindings(t *testing.T) {
 		t.Errorf("custom editor row = %q, %v", desc, ok)
 	}
 
-	pinned := defaults.With(keybind.TmuxPrefix, bindingOf(t, "ctrl+b"))
+	pinned := defaults.With(keybind.TmuxPrefix, keybindtest.Binding(t, "ctrl+b"))
 	if desc, ok := rowFor(pinned, "ctrl+b"); !ok || desc != "attached: tmux's prefix, in place of yours" {
 		t.Errorf("tmux_prefix row = %q, %v", desc, ok)
 	}
@@ -272,7 +273,7 @@ func TestCatalogSessionRowsFollowCustomBindings(t *testing.T) {
 // row names whatever the saved prompt key is bound to.
 func TestCatalogNamesTheSavedPromptKeys(t *testing.T) {
 	ctx := testContext(84)
-	ctx.SessionKeys = ctx.SessionKeys.With(keybind.SavedPrompt, bindingOf(t, "f6"))
+	ctx.SessionKeys = ctx.SessionKeys.With(keybind.SavedPrompt, keybindtest.Binding(t, "f6"))
 	rows := map[string]string{}
 	for _, section := range helpSections(ctx) {
 		for _, row := range section.rows {
@@ -309,7 +310,7 @@ func TestCatalogNamesTheSetupStepKeys(t *testing.T) {
 // session's own binding rather than the list's.
 func TestSessionKeyMapNamesTheDivider(t *testing.T) {
 	ctx := testContext(84)
-	ctx.SessionKeys = ctx.SessionKeys.With(keybind.Resize, bindingOf(t, "ctrl+@"))
+	ctx.SessionKeys = ctx.SessionKeys.With(keybind.Resize, keybindtest.Binding(t, "ctrl+@"))
 	rows := map[string]string{}
 	for _, section := range helpSections(ctx) {
 		for _, row := range section.rows {
@@ -330,7 +331,7 @@ func TestSessionKeyMapNamesTheDivider(t *testing.T) {
 func TestCatalogNamesTheMoveKeyOnAConnection(t *testing.T) {
 	for key, keys := range map[string]keybind.Table{
 		"m": keybind.DefaultList(),
-		"M": keybind.DefaultList().With(keybind.Move, bindingOf(t, "M")),
+		"M": keybind.DefaultList().With(keybind.Move, keybindtest.Binding(t, "M")),
 	} {
 		ctx := testContext(84)
 		ctx.ListKeys = keys

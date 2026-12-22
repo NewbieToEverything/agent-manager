@@ -119,6 +119,11 @@ def frame(sandbox, name, present, absent=''):
                         lambda value: present in value and (not absent or absent not in value))
 
 
+def close_settings(sandbox, step):
+    key(sandbox, 'Escape')
+    frame(sandbox, step, 'A G E N T', 'Settings')
+
+
 def select_setting(sandbox, label, marker):
     def selected():
         match = re.search(r'│\s+' + re.escape(marker) + r' ([^│\n]+)', capture(sandbox))
@@ -204,6 +209,35 @@ def row_selected(frame, name):
     """
     detail = preview_of(frame)
     return re.search(r'^[^\n]*\b' + re.escape(name) + r'\b', detail, re.MULTILINE) is not None
+
+
+def preview_box(frame):
+    """The pane box the preview draws, as columns x rows: the rows between its last two rules."""
+    lines = [line.rstrip() for line in preview_of(frame).splitlines()]
+    rules = [index for index, line in enumerate(lines) if line and set(line) == {'─'}]
+    if len(rules) < 2:
+        return ''
+    return f'{len(lines[rules[-1]])}x{rules[-1] - rules[-2] - 1}'
+
+
+def wait_pane_box(sandbox, pane, step):
+    """Wait until the store and the agent pane hold the box the preview draws.
+
+    A poll pass that finds a new box queues a pane resize on the main effect
+    lane, which writes the box to the store before it pins the panes. A store
+    lock taken while that resize is owed blocks it, and the work the lock is
+    meant to hold queues behind it instead of running.
+    """
+    db = profile_dir(sandbox) / 'state.db'
+
+    def sizes():
+        with contextlib.closing(sqlite3.connect(str(db), timeout=5)) as conn:
+            row = conn.execute("SELECT value FROM settings WHERE key='pane_size'").fetchone()
+        pinned = sandbox.tmux('display-message', '-p', '-t', pane, '#{pane_width}x#{pane_height}',
+                              socket='agentmgr').stdout.strip()
+        return ' '.join((preview_box(capture(sandbox)), row[0] if row else '', pinned))
+
+    sandbox.wait(step, sizes, lambda value: len(value.split()) == 3 and len(set(value.split())) == 1)
 
 
 def agent_panes(sandbox, command, name='pane'):
@@ -308,7 +342,7 @@ def scenario(sandbox, binary, glyph_mode='advanced'):
     select_setting(sandbox, 'list density', marker)
     key(sandbox, 'Right')
     sandbox.wait('settings-density-cycled', lambda: capture(sandbox), lambda value: 'comfortable' in value)
-    key(sandbox, 'Escape')
+    close_settings(sandbox, 'settings-closed')
     def density():
         with sqlite3.connect(profile_dir(sandbox) / 'state.db') as conn:
             row = conn.execute("SELECT value FROM settings WHERE key='list_density'").fetchone()
@@ -316,7 +350,7 @@ def scenario(sandbox, binary, glyph_mode='advanced'):
     sandbox.wait('settings-persisted', density, lambda value: value == 'comfortable')
     key(sandbox, 's')
     frame(sandbox, 'settings-reopened', 'comfortable')
-    key(sandbox, 'Escape')
+    close_settings(sandbox, 'settings-reclosed')
     select_row(sandbox, name + 'X', 'forking')
     key(sandbox, 'f')
     frame(sandbox, 'fork-open', name + 'X-fork')
@@ -398,6 +432,7 @@ def quit_abandon_lifecycle(sandbox, binary):
     sandbox.wait('archive-ready', lambda: pane_text(sandbox, pane),
                  lambda text: READY_MARKER in text)
     select_row(sandbox, name, 'archive-select')
+    wait_pane_box(sandbox, pane, 'archive-pane-box')
     lock = sqlite3.connect(profile_dir(sandbox) / 'state.db', timeout=1)
     lock.execute('BEGIN IMMEDIATE')
     try:
@@ -407,8 +442,8 @@ def quit_abandon_lifecycle(sandbox, binary):
         key(sandbox, 's')
         frame(sandbox, 'archive-settings-responsive', 'Settings')
         key(sandbox, 'C-c')
-        if (sandbox.artifacts / 'manager-exit-code.txt').exists():
-            raise AssertionError('first quit did not wait for the archive')
+        # The first quit names the job it waits on, the running one first.
+        frame(sandbox, 'archive-running', 'finishing session archive before quitting')
         key(sandbox, 'q')
         exit_file = sandbox.artifacts / 'manager-exit-code.txt'
         sandbox.wait('archive-abandon-exit', lambda: exit_file.read_text().strip() if exit_file.exists() else '',

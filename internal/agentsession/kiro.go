@@ -30,15 +30,19 @@ var kiroSessionList = func(cwd string, env Env) ([]kiroWorkspace, error) {
 	cmd.Dir = cwd
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("kiro-cli chat --list-sessions: %w", err)
+		return nil, fmt.Errorf("kiro-cli chat --list-sessions: %w", opencodeListError(err, out))
 	}
-	return parseKiroSessions(out)
+	workspaces, err := parseKiroSessions(out)
+	if err != nil {
+		return nil, fmt.Errorf("kiro-cli chat --list-sessions: %w", opencodeListError(err, out))
+	}
+	return workspaces, nil
 }
 
 func parseKiroSessions(out []byte) ([]kiroWorkspace, error) {
 	var workspaces []kiroWorkspace
 	if err := json.Unmarshal(out, &workspaces); err != nil {
-		return nil, fmt.Errorf("kiro-cli chat --list-sessions printed no session list: %w", err)
+		return nil, fmt.Errorf("printed no session list: %w", err)
 	}
 	return workspaces, nil
 }
@@ -74,8 +78,13 @@ func captureKiro(cwd string, launchedAt time.Time, claimed map[string]bool) (str
 	return captureCandidates(kiroCandidates(cwd, managerEnv, launchedAt.Add(-clockSlack), claimed))
 }
 
-func snapshotKiro(cwd string, env Env) (map[string]int64, bool) {
-	return snapshotCandidates(kiroCandidates(cwd, env, time.Time{}, nil))
+func snapshotKiro(cwd string, env Env) (map[string]int64, error) {
+	cands, err := kiroCandidates(cwd, env, time.Time{}, nil)
+	if err != nil {
+		return nil, err
+	}
+	snapshot, _ := snapshotCandidates(cands, nil)
+	return snapshot, nil
 }
 
 func recaptureKiro(cwd string, snapshot map[string]int64, claimed map[string]bool) []candidate {

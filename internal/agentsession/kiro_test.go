@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // Printed by kiro-cli 3.1.0 right after the trust gate, before any prompt.
@@ -156,9 +158,7 @@ func TestKiroSessionListRunsInTheSessionDirectory(t *testing.T) {
 [ "$*" = "chat --list-sessions -f json" ] || exit 2
 printf '[{"cwd":"%s","sessions":[{"sessionId":"sess_a92aea39-1bad-4faf-a546-793e09d35d3f","updatedAt":"2026-11-06T15:41:55.078Z"}],"complete":true}]\n' "$(pwd -P)"
 `
-	if err := os.WriteFile(filepath.Join(bin, "kiro-cli"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, "kiro-cli"), []byte(script), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	cwd := t.TempDir()
 	launched := time.Date(2026, 11, 6, 15, 41, 50, 0, time.UTC)

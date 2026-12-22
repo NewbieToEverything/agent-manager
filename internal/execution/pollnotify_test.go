@@ -19,23 +19,21 @@ import (
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/testenv"
+	"github.com/YoanWai/agent-manager/internal/tmux"
 )
 
 // waitForCalls blocks until n notifications have landed. Delivery runs off
 // the refresh path, so assertions have to give it a moment.
 func waitForCalls(t *testing.T, rec *notifyRecorder, n int) []notify.Event {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		calls := rec.all()
-		if len(calls) >= n {
-			return calls
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("want %d notifications, got %v", n, calls)
-		}
-		time.Sleep(10 * time.Millisecond)
+	var calls []notify.Event
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		calls = rec.all()
+		return len(calls) >= n
+	}) {
+		t.Fatalf("want %d notifications, got %v", n, calls)
 	}
+	return calls
 }
 
 func newNotifyTestPoller(t *testing.T) (*Runner, store.Session, *notifyRecorder) {
@@ -82,7 +80,16 @@ func TestNotificationHooksFollowTheBannerTriggerWhateverTheBannerSetting(t *test
 	m.cfg.Tools["claude-hooked"] = hooked
 	createSessionOn(t, m, "needy", "claude-hooked", t.TempDir())
 	sess := m.sessionRows()[0]
-	waitForPane(t, m, sess.ID, "boot-marker")
+	waitForPane(t, m, sess.ID, "Enter to confirm")
+	// waitForPane can return on the tty echo; cat's copy must land before the
+	// reset below, or it redraws the dialog over the working step
+	var pane string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		pane, _ = m.tmux.CapturePane(sess.ID)
+		return strings.Count(pane, "Enter to confirm") >= 2
+	}) {
+		t.Fatalf("cat never printed its copy of the dialog line: %q", pane)
+	}
 
 	configDir := t.TempDir()
 	notified := filepath.Join(configDir, "notified")
@@ -92,9 +99,7 @@ func TestNotificationHooksFollowTheBannerTriggerWhateverTheBannerSetting(t *test
 	hooksToml := "schema_version = 1\n" +
 		"[[hooks.notification]]\ncommand = [" + strconv.Quote(notifyHook) + "]\n" +
 		"[[hooks.session_state]]\ncommand = [" + strconv.Quote(changeHook) + "]\n"
-	if err := os.WriteFile(filepath.Join(configDir, lifecyclehook.HooksFile), []byte(hooksToml), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(configDir, lifecyclehook.HooksFile), []byte(hooksToml), 0o600))
 	var shownMu sync.Mutex
 	var shown []string
 	dispatcher := lifecyclehook.New(lifecyclehook.Options{ConfigDir: configDir, Store: m.store, Version: "test", Show: func(command string) {
@@ -112,41 +117,31 @@ func TestNotificationHooksFollowTheBannerTriggerWhateverTheBannerSetting(t *test
 	m.poller.events = dispatcher
 
 	statusFile := m.poller.hooks.StatusFile(sess.ID)
-	if err := os.MkdirAll(filepath.Dir(statusFile), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(statusFile), 0o755))
 	moveTo := func(from, to string) {
 		t.Helper()
-		if err := os.WriteFile(statusFile, []byte(to), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := m.store.UpdateStatus(sess.ID, from); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(statusFile, []byte(to), 0o644))
+		testenv.Must(t, m.store.UpdateStatus(sess.ID, from))
 		m.poller.Step()
 	}
 	lines := func(path string, n int) []string {
 		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for {
-			data, _ := os.ReadFile(path)
-			got := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-			if len(data) > 0 && len(got) >= n {
-				return got
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%s: want %d lines, got %q", filepath.Base(path), n, data)
-			}
-			time.Sleep(10 * time.Millisecond)
+		var data []byte
+		var got []string
+		if !testenv.WaitFor(5*time.Second, func() bool {
+			data, _ = os.ReadFile(path)
+			got = strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+			return len(data) > 0 && len(got) >= n
+		}) {
+			t.Fatalf("%s: want %d lines, got %q", filepath.Base(path), n, data)
 		}
+		return got
 	}
 
-	if err := m.store.SetSetting(notificationsSetting, "off"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.store.SetSetting(notificationsSetting, "off"))
 	moveTo(status.Idle, status.Waiting)
 	got := lines(notified, 1)
-	if len(got) != 1 || !strings.HasPrefix(got[0], "waiting|needy") || !strings.HasSuffix(got[0], "Waiting: boot-marker") {
+	if len(got) != 1 || !strings.HasPrefix(got[0], "waiting|needy") || !strings.HasSuffix(got[0], "Waiting: Enter to confirm") {
 		t.Fatalf("banners off: a waiting trigger runs the notification hook with the banner title and body, got %q", got)
 	}
 	shownMu.Lock()
@@ -159,6 +154,9 @@ func TestNotificationHooksFollowTheBannerTriggerWhateverTheBannerSetting(t *test
 		t.Fatalf("banners off: no banner shows, got %v", calls)
 	}
 
+	// the dialog closes before the turn goes on
+	testenv.Must(t, m.tmux.SendCommand("send-keys", "-R", "-t", tmux.PaneTarget(sess.ID)))
+
 	moveTo(status.Waiting, status.Working)
 	if got := lines(changes, 2); len(got) != 2 || got[0] != "waiting|" || got[1] != "working|" {
 		t.Fatalf("a session_state hook runs on every change with no banner text, got %q", got)
@@ -167,9 +165,7 @@ func TestNotificationHooksFollowTheBannerTriggerWhateverTheBannerSetting(t *test
 		t.Fatalf("working is not a banner trigger, so the notification hook stays quiet, got %q", got)
 	}
 
-	if err := m.store.SetSetting(notificationsSetting, "on"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.store.SetSetting(notificationsSetting, "on"))
 	moveTo(status.Idle, status.Errored)
 	waitForCalls(t, banners, 1)
 	if got := lines(notified, 2); len(got) != 2 || !strings.HasPrefix(got[1], "errored|needy") {
@@ -183,18 +179,14 @@ func TestNotificationHooksFollowTheBannerTriggerWhateverTheBannerSetting(t *test
 func writeScript(t *testing.T, dir, name, body string) string {
 	t.Helper()
 	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o700))
 	return path
 }
 
 // With banners off a trigger still reports its banner, and nothing shows.
 func TestNotifyTransitionReportsTheTriggerWithBannersOff(t *testing.T) {
 	p, sess, rec := newNotifyTestPoller(t)
-	if err := p.store.SetSetting(notificationsSetting, "off"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, p.store.SetSetting(notificationsSetting, "off"))
 	banner, triggered := p.notifyTransition(sess, status.Waiting, "", "Do you want to proceed?")
 	if !triggered || banner.Kind != notify.Waiting || banner.Text != "Do you want to proceed?" {
 		t.Fatalf("banners off: want the waiting trigger reported, got %+v %v", banner, triggered)
@@ -266,9 +258,7 @@ func TestNotifyTransitionFinishedOptIn(t *testing.T) {
 	if calls := rec.all(); len(calls) != 0 {
 		t.Fatalf("finished should stay quiet by default, got %v", calls)
 	}
-	if err := p.store.SetSetting(notifyFinishedSetting, "on"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, p.store.SetSetting(notifyFinishedSetting, "on"))
 	p.notifyTransition(sess, status.Finished, "", "")
 	calls := waitForCalls(t, rec, 1)
 	if calls[0] != (notify.Event{ID: sess.ID, Session: sess.Name, Tool: sess.Tool, Kind: notify.Finished, Dir: sess.Cwd}) {
@@ -278,9 +268,7 @@ func TestNotifyTransitionFinishedOptIn(t *testing.T) {
 
 func TestNotifyTransitionSilencedBySetting(t *testing.T) {
 	p, sess, rec := newNotifyTestPoller(t)
-	if err := p.store.SetSetting(notificationsSetting, "off"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, p.store.SetSetting(notificationsSetting, "off"))
 	p.notifyTransition(sess, status.Waiting, "", "")
 	p.notifyTransition(sess, status.Errored, "", "")
 	settle()
@@ -300,34 +288,26 @@ func TestRefreshNotifiesWaitingTransitionOnce(t *testing.T) {
 		hooked.Command = `sh -c 'exec cat' --`
 	}
 	m.cfg.Tools["claude-hooked"] = hooked
-	if err := m.spawnSession("claude-hooked", "needy", t.TempDir(), "", "boot-marker", false, false); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.spawnSession("claude-hooked", "needy", t.TempDir(), "", "boot-marker", false, false))
 	m.applyCmd(t, nil)
 	sess := m.sessionRows()[0]
-	waitForPane(t, m, sess.ID, "boot-marker")
+	waitForPane(t, m, sess.ID, "Enter to confirm")
 
 	// Pin the pre-state: whatever earlier refreshes derived, the
 	// transition into waiting is observed by the next refresh and only
 	// there.
-	if err := m.store.UpdateStatus(sess.ID, status.Idle); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.store.UpdateStatus(sess.ID, status.Idle))
 
 	rec := &notifyRecorder{}
 	m.poller.notifyFn = rec.fn()
 
 	statusFile := m.poller.hooks.StatusFile(sess.ID)
-	if err := os.MkdirAll(filepath.Dir(statusFile), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(statusFile, []byte(status.Waiting), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(statusFile), 0o755))
+	testenv.Must(t, os.WriteFile(statusFile, []byte(status.Waiting), 0o644))
 
 	m.applyCmd(t, m.refreshCmd())
 	calls := waitForCalls(t, rec, 1)
-	if calls[0] != (notify.Event{ID: sess.ID, Session: "needy", Tool: "claude-hooked", Kind: notify.Waiting, Dir: sess.Cwd, Text: "boot-marker"}) {
+	if calls[0] != (notify.Event{ID: sess.ID, Session: "needy", Tool: "claude-hooked", Kind: notify.Waiting, Dir: sess.Cwd, Text: "Enter to confirm"}) {
 		t.Fatalf("want one waiting notification titled with the session name and quoting the pane, got %v", calls)
 	}
 
@@ -350,10 +330,8 @@ func TestSessionStateEmitsOnceAcrossManagers(t *testing.T) {
 	m.cfg.Tools["claude-hooked"] = hooked
 	createSessionOn(t, m, "needy", "claude-hooked", t.TempDir())
 	sess := m.sessionRows()[0]
-	waitForPane(t, m, sess.ID, "boot-marker")
-	if err := m.store.UpdateStatus(sess.ID, status.Idle); err != nil {
-		t.Fatal(err)
-	}
+	waitForPane(t, m, sess.ID, "Enter to confirm")
+	testenv.Must(t, m.store.UpdateStatus(sess.ID, status.Idle))
 	second := New(Dependencies{Store: m.store, TMux: m.tmux, Engine: m.poller.engine, Hooks: m.poller.hooks, Git: m.poller.gitDrv}, OptionsFromConfig(m.cfg))
 	rec := &lifecyclehook.Recorder{}
 	for _, p := range []*Runner{m.poller, second} {
@@ -361,12 +339,8 @@ func TestSessionStateEmitsOnceAcrossManagers(t *testing.T) {
 		p.events = rec
 	}
 	statusFile := m.poller.hooks.StatusFile(sess.ID)
-	if err := os.MkdirAll(filepath.Dir(statusFile), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(statusFile, []byte(status.Waiting), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(statusFile), 0o755))
+	testenv.Must(t, os.WriteFile(statusFile, []byte(status.Waiting), 0o644))
 	m.poller.Step()
 	second.Step()
 	got := rec.Events()
@@ -380,9 +354,7 @@ func TestSessionStateEmitsOnceAcrossManagers(t *testing.T) {
 // to the last one the manager sent and then to the launch prompt.
 func TestNotifyTransitionCarriesTheRowsLine(t *testing.T) {
 	p, sess, rec := newNotifyTestPoller(t)
-	if err := p.store.SetSetting(notifyFinishedSetting, "on"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, p.store.SetSetting(notifyFinishedSetting, "on"))
 	p.notifyTransition(sess, status.Waiting, "", "Do you want to proceed?")
 	p.notifyTransition(sess, status.Finished, "write a haiku", "Rivers run.")
 	sess.LastPrompt = "sent through the manager"
@@ -416,39 +388,25 @@ func TestRefreshQuotesTheConversationFollowedThisPass(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	m := buildModel(t)
 	m.poller.reportStyles["claude-hooked"] = "claude"
-	if err := m.store.SetSetting(notifyFinishedSetting, "on"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.store.SetSetting(notifyFinishedSetting, "on"))
 	hooked := m.cfg.Tools["claude-hooked"]
 	if runtime.GOOS != "windows" {
 		hooked.Command = `sh -c 'exec cat' --`
 	}
 	m.cfg.Tools["claude-hooked"] = hooked
-	if err := m.spawnSession("claude-hooked", "needy", t.TempDir(), "", "boot-marker", false, false); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.spawnSession("claude-hooked", "needy", t.TempDir(), "", "boot-marker", false, false))
 	m.applyCmd(t, nil)
 	sess := m.sessionRows()[0]
 	waitForPane(t, m, sess.ID, "boot-marker")
-	if err := m.store.UpdateStatus(sess.ID, status.Idle); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.store.SetAgentSessionID(sess.ID, "old-conv"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.store.UpdateStatus(sess.ID, status.Idle))
+	testenv.Must(t, m.store.SetAgentSessionID(sess.ID, "old-conv"))
 	write := func(id, prompt string) {
 		t.Helper()
 		path, err := agentsession.ClaudeTranscriptPath(sess.Cwd, id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
+		testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 		line := `{"type":"user","message":{"content":[{"type":"text","text":"` + prompt + `"}]}}` + "\n"
-		if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(path, []byte(line), 0o644))
 	}
 	write("old-conv", "previous conversation")
 	write("new-conv", "current conversation")
@@ -461,12 +419,8 @@ func TestRefreshQuotesTheConversationFollowedThisPass(t *testing.T) {
 		return nil
 	}
 	statusFile := m.poller.hooks.StatusFile(sess.ID)
-	if err := os.MkdirAll(filepath.Dir(statusFile), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(statusFile, []byte(status.Finished), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(statusFile), 0o755))
+	testenv.Must(t, os.WriteFile(statusFile, []byte(status.Finished), 0o644))
 	rec := &notifyRecorder{}
 	m.poller.notifyFn = rec.fn()
 	m.applyCmd(t, m.refreshCmd())

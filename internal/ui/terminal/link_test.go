@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestBrowserCommandsHonorBrowserCandidates(t *testing.T) {
@@ -175,9 +177,7 @@ func TestOpenerCommandRevealsFiles(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		folder := t.TempDir()
 		script := filepath.Join(folder, "run.sh")
-		if err := os.WriteFile(script, []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(script, []byte("#!/bin/sh\n"), 0o755))
 		cases = append(cases,
 			run{"linux", "file://" + script, []string{"xdg-open", folder}},
 			run{"linux", "file://" + script + "/.", []string{"xdg-open", folder}},

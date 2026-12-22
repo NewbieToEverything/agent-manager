@@ -5,18 +5,16 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestCreateActiveSessionValidatesResolvedPlacement(t *testing.T) {
 	for _, placement := range []string{"group", "ancestor", "parent-group", "parent", "anchor-group", "anchor", "session", "active-parent", "active-anchor"} {
 		t.Run(placement, func(t *testing.T) {
 			st := newTestStore(t)
-			if err := st.CreateGroup("closed", ""); err != nil {
-				t.Fatal(err)
-			}
-			if err := st.SetGroupArchived("closed", true); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, st.CreateGroup("closed", ""))
+			testenv.Must(t, st.SetGroupArchived("closed", true))
 			sess := sample("new", "")
 			var anchor string
 			switch placement {
@@ -34,9 +32,7 @@ func TestCreateActiveSessionValidatesResolvedPlacement(t *testing.T) {
 				if placement == "parent" || placement == "anchor" {
 					reference.Archived = true
 				}
-				if err := st.CreateSession(reference); err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, st.CreateSession(reference))
 				if strings.Contains(placement, "parent") {
 					sess.ParentID = reference.ID
 				} else {
@@ -49,9 +45,7 @@ func TestCreateActiveSessionValidatesResolvedPlacement(t *testing.T) {
 			}
 			err := create(sess)
 			if strings.HasPrefix(placement, "active-") {
-				if err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, err)
 				stored, err := st.Get(sess.ID)
 				if err != nil || stored.Group != "active" {
 					t.Fatalf("resolved active row=%+v error=%v", stored, err)
@@ -72,9 +66,7 @@ func TestCreateActiveSessionKeepsAConversationOnOneRow(t *testing.T) {
 	st := newTestStore(t)
 	first := sample("first", "")
 	first.Tool, first.AgentSessionID = "codex", "conv-1"
-	if err := st.CreateActiveSession(first); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.CreateActiveSession(first))
 	second := sample("second", "")
 	second.Tool, second.AgentSessionID = "codex", "conv-1"
 	if err := st.CreateActiveSession(second); err == nil || !strings.Contains(err.Error(), "already session first") {

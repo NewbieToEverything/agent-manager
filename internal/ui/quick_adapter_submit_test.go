@@ -11,6 +11,8 @@ import (
 	uiquicksend "github.com/YoanWai/agent-manager/internal/ui/quick/send"
 	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestQuickEnterClearsBeforeTypingNextPrompt(t *testing.T) {
@@ -89,9 +91,7 @@ func TestQuickAltEnterKeepsTheImageUnderItsOwnName(t *testing.T) {
 	m.openQuickMode()
 	q := m.quick()
 	imagePath := filepath.Join(t.TempDir(), "paste-shot.png")
-	if err := os.WriteFile(imagePath, []byte("png"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(imagePath, []byte("png"), 0o600))
 	q.Input.SetValue("look " + composer.Token(1))
 	q.Attachments = []composer.Attachment{{ID: 1, Path: imagePath}}
 	sent := q.Submission()
@@ -171,9 +171,7 @@ func TestQuickRefusedImagesStayOffANewerPrompt(t *testing.T) {
 	m.openQuickMode()
 	q := m.quick()
 	imagePath := filepath.Join(t.TempDir(), "first.png")
-	if err := os.WriteFile(imagePath, []byte("png"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(imagePath, []byte("png"), 0o600))
 	images := []composer.Attachment{{ID: 1, Path: imagePath}}
 	q.Input.SetValue("first " + composer.Token(1))
 	q.Attachments = images
@@ -204,9 +202,7 @@ func TestQuickSpawnThenSessionSendKeepsPromptsSeparate(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	createSession(t, m, "target", t.TempDir(), "")
-	if err := m.services.store.CreateGroup("spawn-here", t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("spawn-here", t.TempDir()))
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "spawn-here")
 	m.openQuickMode()

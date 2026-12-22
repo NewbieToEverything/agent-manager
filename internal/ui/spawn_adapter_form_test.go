@@ -22,14 +22,14 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestNewSessionFormUsesSettingsDefaultTool(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if err := m.services.store.SetDefaultTool("ready-tool"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetDefaultTool("ready-tool"))
 	m.applyTestMsg(t, m.openForm()())
 	if got := m.form().Tool(); got != "ready-tool" {
 		t.Fatalf("new session tool = %q, want settings default", got)
@@ -89,9 +89,7 @@ func TestFormSettingsLoadRefusesLocalChoiceAndReopenedForm(t *testing.T) {
 		m.form().FocusField(m.spawnHost(), spawn.FieldTool)
 		m.handleFormKey(tea.KeyMsg{Type: tea.KeyRight})
 		chosen := m.form().Tool()
-		if err := m.services.store.SetSetting("default_tool", "ready-tool"); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.SetSetting("default_tool", "ready-tool"))
 		m.applyTestMsg(t, cmd())
 		if got := m.form().Tool(); got != chosen {
 			t.Fatalf("async defaults replaced local tool choice: got %q want %q", got, chosen)
@@ -102,9 +100,7 @@ func TestFormSettingsLoadRefusesLocalChoiceAndReopenedForm(t *testing.T) {
 		m := buildModel(t)
 		cmd := m.openForm()
 		generation := m.formPromptFor().Gen
-		if err := m.services.store.SetSetting("default_tool", "ready-tool"); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.SetSetting("default_tool", "ready-tool"))
 		loaded := cmd()
 		m.openForm()
 		if m.formPromptFor().Gen == generation {
@@ -768,14 +764,15 @@ func TestDeferredDirectiveSentWhenPaneReady(t *testing.T) {
 	// already deliver the deferred directive. Either still-pending or
 	// already present in the pane is success; a missing mark before any
 	// send is not possible after spawnSession.
-	deadline := time.Now().Add(5 * time.Second)
-	for sessionHasPendingInput(t, m, sess.ID, launch.DeferredRenameDirective) {
-		if time.Now().After(deadline) {
-			pane, _ := m.services.tmux.CapturePane(sess.ID)
-			t.Fatalf("directive never sent; pane:\n%s", pane)
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		if !sessionHasPendingInput(t, m, sess.ID, launch.DeferredRenameDirective) {
+			return true
 		}
-		time.Sleep(100 * time.Millisecond)
 		m.applyCmd(t, m.refreshCmd())
+		return false
+	}) {
+		pane, _ := m.services.tmux.CapturePane(sess.ID)
+		t.Fatalf("directive never sent; pane:\n%s", pane)
 	}
 	pane, err := m.services.tmux.CapturePane(sess.ID)
 	if err != nil {
@@ -800,18 +797,17 @@ func TestSendModePromptSurvivesPollerRestart(t *testing.T) {
 	m.poller = newPoller(m.services.store, m.services.tmux, m.services.engine, m.services.hooks, m.services.gitDrv,
 		old.options.StatusSources, old.options.SessionStores, old.options.MCPStyles, old.options.ReportStyles, old.options.ShellTools, old.options.Binaries, old.options.Interval)
 	m.applyCmd(t, m.refreshCmd())
-	deadline := time.Now().Add(5 * time.Second)
-	for len(sessionPendingInputs(t, m, sess.ID)) > 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("startup prompt stayed queued after a poller restart and the input box appeared")
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		if len(sessionPendingInputs(t, m, sess.ID)) == 0 {
+			return true
 		}
-		time.Sleep(100 * time.Millisecond)
 		m.applyCmd(t, m.refreshCmd())
+		return false
+	}) {
+		t.Fatal("startup prompt stayed queued after a poller restart and the input box appeared")
 	}
 	pane, err := m.services.tmux.CapturePane(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !strings.Contains(pane, "do the work") || !strings.Contains(pane, "This session is already named") {
 		t.Fatalf("pane did not receive the launch prompt:\n%s", pane)
 	}
@@ -841,9 +837,7 @@ func TestSendModeReconcilesAmbiguousDeliveryWithoutResending(t *testing.T) {
 		t.Fatalf("ambiguous input was not reconciled: %q", inputs)
 	}
 	pane, err := m.services.tmux.CapturePane(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if strings.Contains(pane, "do not resend") {
 		t.Fatalf("ambiguous input was resent:\n%s", pane)
 	}
@@ -910,9 +904,7 @@ func TestSpawnWorktreeSessionCreatesWorktree(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(repo, 0o755))
 	initGitRepo(t, repo)
 
 	if err := m.spawnSession("claude", "wt-feat", repo, "", "", false, true, config.Choice{}); err != nil {
@@ -959,17 +951,11 @@ func TestSpawnWorktreeRollsBackWhenLaunchBuildFails(t *testing.T) {
 	}
 	m := buildModel(t)
 	repo := filepath.Join(t.TempDir(), "repo")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(repo, 0o755))
 	initGitRepo(t, repo)
 	hooksDir := m.services.hooks.Dir()
-	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(hooksDir, 0o555); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(hooksDir, 0o755))
+	testenv.Must(t, os.Chmod(hooksDir, 0o555))
 	t.Cleanup(func() { _ = os.Chmod(hooksDir, 0o755) })
 
 	err := m.spawnSession("claude", "wt-launchfail", repo, "", "", false, true, config.Choice{})

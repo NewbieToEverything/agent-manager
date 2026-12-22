@@ -196,9 +196,9 @@ func (s *State) promptsKey(msg tea.KeyMsg) Result {
 			return s.reloadPrompts()
 		}
 	case "up", "k":
-		p.cursor = max(0, p.cursor-1)
+		p.step(-1)
 	case "down", "j":
-		p.cursor = min(max(0, len(p.rows)-1), p.cursor+1)
+		p.step(1)
 	case "enter", "e":
 		if !p.loading && len(p.rows) > 0 {
 			return s.editPrompt(false)
@@ -210,6 +210,13 @@ func (s *State) promptsKey(msg tea.KeyMsg) Result {
 		}
 	}
 	return Result{}
+}
+
+// step moves the cursor, and past either end it lands on the other.
+func (p *Prompts) step(delta int) {
+	if count := len(p.rows); count > 0 {
+		p.cursor = (p.cursor + delta + count) % count
+	}
 }
 
 func (p *Prompts) focusEditor() tea.Cmd {

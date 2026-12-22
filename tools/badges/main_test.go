@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestCompact(t *testing.T) {
@@ -87,15 +89,11 @@ func TestRunWritesCloneEndpoint(t *testing.T) {
 		t.Fatalf("run() = %v", err)
 	}
 	body, err := os.ReadFile(filepath.Join(outDir, "clones.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	var endpoint struct {
 		Message string `json:"message"`
 	}
-	if err := json.Unmarshal(body, &endpoint); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal(body, &endpoint))
 	if endpoint.Message != "1.9k" {
 		t.Fatalf("clones.json message = %q, want 1.9k", endpoint.Message)
 	}

@@ -17,6 +17,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 type exitStatus int
@@ -67,9 +69,7 @@ func (f *fakeHosts) reset() {
 func mustJSON(t *testing.T, value any) []byte {
 	t.Helper()
 	out, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	return out
 }
 
@@ -78,7 +78,7 @@ func gpuSnapshot() sessioncmd.Snapshot {
 		Version:      sessioncmd.SnapshotVersion,
 		ManagerAwake: true,
 		Sessions: []sessioncmd.Session{{
-			ID: "r1", Name: "remote-worker", Tool: "claude", Group: "work", Directory: "/home/me", Status: "idle", Running: true,
+			ID: "r1", SpawnedBy: "creator", Name: "remote-worker", Tool: "claude", Group: "work", Directory: "/home/me", Status: "idle", Running: true,
 		}},
 		Terminals: []sessioncmd.Terminal{
 			{ID: "t1", Name: "shell", Group: "work", Directory: "/home/me", Running: true, ParentID: "r1", ParentName: "remote-worker"},
@@ -110,7 +110,7 @@ func newRemoteFixture(t *testing.T, sessionID string, answer func(destination st
 		connections: []store.Connection{{Name: "gpu", Destination: "me@gpu"}},
 	}
 	f.profile = t.TempDir()
-	t.Cleanup(func() { os.RemoveAll(remote.ControlDir(f.profile)) })
+	testenv.RemoveIfNew(t, remote.ControlDir(f.profile))
 	f.withStore = storeAt(f.profile)
 	f.session = f.connect(t, sessionID)
 	return f
@@ -134,13 +134,11 @@ func (f *remoteFixture) connect(t *testing.T, sessionID string) *mcp.ClientSessi
 func (f *remoteFixture) opener(t *testing.T, host, terminalID string) string {
 	t.Helper()
 	var opener string
-	if err := f.withStore(func(st *store.Store) error {
+	testenv.Must(t, f.withStore(func(st *store.Store) error {
 		var err error
 		opener, err = st.RemoteTerminalOpener(host, terminalID)
 		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	return opener
 }
 
@@ -149,9 +147,7 @@ func structured(t *testing.T, result *mcp.CallToolResult, into any) {
 	if result.IsError {
 		t.Fatalf("tool error: %+v", result.Content)
 	}
-	if err := json.Unmarshal(mustJSON(t, result.StructuredContent), into); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, json.Unmarshal(mustJSON(t, result.StructuredContent), into))
 }
 
 func resultText(result *mcp.CallToolResult) string {
@@ -162,6 +158,13 @@ func resultText(result *mcp.CallToolResult) string {
 		}
 	}
 	return text.String()
+}
+
+func TestQualifySessionLeavesAnUnrecordedCreatorEmpty(t *testing.T) {
+	got := qualifySession("gpu", sessioncmd.Session{ID: "r1"})
+	if got.ID != "gpu::r1" || got.SpawnedBy != "" {
+		t.Fatalf("qualified session = %+v", got)
+	}
 }
 
 func TestListingsAppendEachConnectionWithQualifiedIDs(t *testing.T) {
@@ -178,7 +181,7 @@ func TestListingsAppendEachConnectionWithQualifiedIDs(t *testing.T) {
 	structured(t, result, &sessions)
 	want := []sessionRow{
 		{Session: f.local.listed[0]},
-		{Session: sessioncmd.Session{ID: "gpu::r1", Name: "remote-worker", Tool: "claude", Group: "work", Directory: "/home/me", Status: "idle", Running: true}, Host: "gpu"},
+		{Session: sessioncmd.Session{ID: "gpu::r1", SpawnedBy: "gpu::creator", Name: "remote-worker", Tool: "claude", Group: "work", Directory: "/home/me", Status: "idle", Running: true}, Host: "gpu"},
 	}
 	if !reflect.DeepEqual(sessions.Sessions, want) {
 		t.Fatalf("sessions = %+v\nwant %+v", sessions.Sessions, want)
@@ -187,7 +190,7 @@ func TestListingsAppendEachConnectionWithQualifiedIDs(t *testing.T) {
 		t.Fatalf("connection errors = %+v", sessions.ConnectionErrors)
 	}
 	text := resultText(result)
-	for _, want := range []string{"lead (id cafe)", "SSH connection gpu:\n- remote-worker (id gpu::r1)", "SSH connection cpu (not refreshed: unreachable over SSH"} {
+	for _, want := range []string{"lead (id cafe)", "SSH connection gpu:\n- remote-worker (id gpu::r1)", "spawned by gpu::creator", "SSH connection cpu (not refreshed: unreachable over SSH"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("list text lacks %q:\n%s", want, text)
 		}
@@ -228,7 +231,7 @@ func TestAnUnreachableHostKeepsItsLastRowsMarkedStale(t *testing.T) {
 	result := callTool(t, f.session, "list_sessions", map[string]any{})
 	var sessions listSessionsOutput
 	structured(t, result, &sessions)
-	if len(sessions.Sessions) != 2 || sessions.Sessions[1].ID != "gpu::r1" || !sessions.Sessions[1].Stale {
+	if len(sessions.Sessions) != 2 || sessions.Sessions[1].ID != "gpu::r1" || sessions.Sessions[1].SpawnedBy != "gpu::creator" || !sessions.Sessions[1].Stale {
 		t.Fatalf("sessions = %+v, want gpu's last row marked stale", sessions.Sessions)
 	}
 	if sessions.Sessions[0].Stale {
@@ -246,7 +249,7 @@ func TestAnUnreachableHostKeepsItsLastRowsMarkedStale(t *testing.T) {
 		t.Fatalf("a host inside its retry wait was dialled again: %+v", calls)
 	}
 	structured(t, result, &sessions)
-	if len(sessions.Sessions) != 2 || !sessions.Sessions[1].Stale || len(sessions.ConnectionErrors) != 1 {
+	if len(sessions.Sessions) != 2 || sessions.Sessions[1].SpawnedBy != "gpu::creator" || !sessions.Sessions[1].Stale || len(sessions.ConnectionErrors) != 1 {
 		t.Fatalf("resting host listing = %+v", sessions)
 	}
 }
@@ -293,9 +296,7 @@ func TestListingsWithNoConnectionsKeepTheirOutput(t *testing.T) {
 			t.Errorf("%s text = %q, want %q", tc.tool, text, tc.text)
 		}
 		var want any
-		if err := json.Unmarshal(mustJSON(t, tc.want), &want); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, json.Unmarshal(mustJSON(t, tc.want), &want))
 		if !reflect.DeepEqual(result.StructuredContent, want) {
 			t.Errorf("%s structured = %v, want %v", tc.tool, result.StructuredContent, want)
 		}
@@ -317,9 +318,7 @@ func TestListingsWithNoConnectionsKeepTheirOutput(t *testing.T) {
 
 func TestQualifiedIDsRouteToTheirHost(t *testing.T) {
 	hostname, err := os.Hostname()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	hostname, _, _ = strings.Cut(hostname, ".")
 	from := "--from=" + senderName("lead", hostname)
 	remoteSession := sessioncmd.Session{ID: "r1", Name: "remote-worker", Tool: "claude", Status: "idle"}
@@ -425,9 +424,7 @@ func TestARemoteRefusalReachesTheAgent(t *testing.T) {
 	f := newRemoteFixture(t, "cafe", func(string, []string) ([]byte, []byte, error) {
 		return nil, []byte("agent-manager: terminal t1 is nested under remote-worker; only that session drives it\n"), exitStatus(1)
 	})
-	if err := f.withStore(func(st *store.Store) error { return st.SetRemoteTerminalOpener("gpu", "t1", "cafe") }); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, f.withStore(func(st *store.Store) error { return st.SetRemoteTerminalOpener("gpu", "t1", "cafe") }))
 	text, isError := callText(t, f.session, "send_terminal", map[string]any{"terminal_id": "gpu::t1", "command": "ls"})
 	if !isError || text != "gpu: terminal t1 is nested under remote-worker; only that session drives it" {
 		t.Fatalf("send_terminal = %q, error %v", text, isError)

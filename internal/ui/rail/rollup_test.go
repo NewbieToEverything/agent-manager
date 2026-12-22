@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/ui/rail"
+	"github.com/YoanWai/agent-manager/internal/ui/theme"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -22,10 +23,10 @@ func TestGroupRollupCountsTheSubtreeOnly(t *testing.T) {
 	if counts["working"] != 1 || counts["waiting"] != 1 || len(counts) != 2 {
 		t.Fatalf("work subtree counts = %v", counts)
 	}
-	if got := ansi.Strip(rail.GroupStatusBreakdown(rail.Theme{}, sessions, "work")); got != "1 working · 1 waiting" {
+	if got := ansi.Strip(rail.GroupStatusBreakdown(theme.Palettes[0], sessions, "work")); got != "1 working · 1 waiting" {
 		t.Fatalf("breakdown = %q", got)
 	}
-	if got := rail.GroupStatusBreakdown(rail.Theme{}, sessions, "empty"); strings.TrimSpace(ansi.Strip(got)) != "" {
+	if got := rail.GroupStatusBreakdown(theme.Palettes[0], sessions, "empty"); strings.TrimSpace(ansi.Strip(got)) != "" {
 		t.Fatalf("an empty subtree should render no breakdown, got %q", got)
 	}
 }

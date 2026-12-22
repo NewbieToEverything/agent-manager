@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // A launcher such as a Volta shim spawns the CLI as its child, and gemini
@@ -20,9 +22,7 @@ import (
 func TestASpawnedAgentRunsInTheLaunchedGroupWithinTwoLevels(t *testing.T) {
 	start := func(command *exec.Cmd) int {
 		t.Helper()
-		if err := command.Start(); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, command.Start())
 		t.Cleanup(func() {
 			command.Process.Kill()
 			command.Wait()
@@ -39,9 +39,7 @@ func TestASpawnedAgentRunsInTheLaunchedGroupWithinTwoLevels(t *testing.T) {
 	ownGroup := exec.Command("sleep", "63")
 	ownGroup.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	gone := exec.Command("true")
-	if err := gone.Run(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, gone.Run())
 	dir := t.TempDir()
 	grandchildFile, greatGrandchildFile := filepath.Join(dir, "grandchild"), filepath.Join(dir, "great-grandchild")
 	pids := map[string]int{
@@ -75,12 +73,14 @@ func TestASpawnedAgentRunsInTheLaunchedGroupWithinTwoLevels(t *testing.T) {
 
 func readPIDFile(t *testing.T, path string) int {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	var pid int
+	if !testenv.WaitFor(5*time.Second, func() bool {
 		data, _ := os.ReadFile(path)
-		if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
-			return pid
-		}
+		var err error
+		pid, err = strconv.Atoi(strings.TrimSpace(string(data)))
+		return err == nil
+	}) {
+		t.Fatalf("no pid in %s", path)
 	}
-	t.Fatalf("no pid in %s", path)
-	return 0
+	return pid
 }

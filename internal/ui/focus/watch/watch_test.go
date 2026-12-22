@@ -1,12 +1,15 @@
 package watch
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/testenv"
@@ -30,12 +33,8 @@ func TestFocusWatchForwardDistinguishesUnavailableFromAdmitted(t *testing.T) {
 	}
 	t.Cleanup(func() { driver.Kill(id) })
 	watch.SetFocus(id)
-	deadline := time.Now().Add(5 * time.Second)
-	for !watch.Serving(id) {
-		if time.Now().After(deadline) {
-			t.Fatal("control client never served the session")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool { return watch.Serving(id) }) {
+		t.Fatal("control client never served the session")
 	}
 
 	command := `display-message -p -t ` + tmux.PaneTarget(id) + ` "#{session_name}"`
@@ -47,32 +46,18 @@ func TestFocusWatchForwardDistinguishesUnavailableFromAdmitted(t *testing.T) {
 	}
 }
 
-// The pane writes an invisible update before each echo, as Codex, Muse and
-// Oh My Pi do.
+// The pane's echo is released once its invisible update's frame has
+// arrived, so the echo's frame waits on the watcher alone: held behind the
+// frame budget, it could not arrive until that budget had passed since the
+// update's frame.
 func TestFocusWatchEchoesAQuietPaneAtOnce(t *testing.T) {
 	driver, id, arrivals, watch := startFocusArrivalWatch(t)
-	echo := `bash -c 'echo $((6*7))ready; while IFS= read -rsn1 key; do printf "\033[?25h"; sleep 0.01; printf "<%s>" "$key"; done'`
-	if err := driver.SendText(id, echo); err != nil {
+	if err := driver.SendText(id, `bash -c '`+heldEchoPane+`'`); err != nil {
 		t.Fatalf("SendText: %v", err)
 	}
 
 	waitFocusArrival(t, arrivals, "42ready")
 
-	// The echo's frame comes a capture gap after the invisible update's frame
-	// when it is not held and a frame budget after when it is, plus one
-	// capture either way. That capture is timed beside each attempt and taken
-	// off, so the bound sits halfway between the two however slow the host.
-	target := tmux.PaneTarget(id)
-	captureTime := func() time.Duration {
-		start := time.Now()
-		for _, command := range []string{"capture-pane -p -e -t " + target,
-			`display-message -p -t ` + target + ` "` + paneStateFormat + `"`} {
-			if available, err := watch.Forward(command); !available || err != nil {
-				t.Fatalf("timing a capture: available %v, err %v", available, err)
-			}
-		}
-		return time.Since(start)
-	}
 	fastest := time.Hour
 	for attempt := range 5 {
 		time.Sleep(2 * frameBudget)
@@ -81,34 +66,40 @@ func TestFocusWatchEchoesAQuietPaneAtOnce(t *testing.T) {
 		}
 		key := string(rune('a' + attempt))
 		token := "<" + key + ">"
-		if err := driver.SendRaw("send-keys -t " + tmux.PaneTarget(id) + " -l " + key); err != nil {
-			t.Fatalf("send-keys: %v", err)
+		pressFocusKey(t, watch, id, key)
+		update := waitFocusArrival(t, arrivals, "")
+		if strings.Contains(update.preview, token) {
+			t.Fatalf("the pane echoed %s before its release", token)
 		}
-		gap := echoAfterUpdate(t, arrivals, token, time.Now())
-		fastest = min(fastest, gap-captureTime())
+		pressFocusKey(t, watch, id, ".")
+		echoed := waitFocusArrival(t, arrivals, token)
+		fastest = min(fastest, echoed.at.Sub(update.at))
 	}
-	if bound := (captureGap + frameBudget) / 2; fastest >= bound {
-		t.Fatalf("echo waited %v after the invisible update's frame, want under %v", fastest, bound)
+	if fastest >= frameBudget {
+		t.Fatalf("echo came %v after the invisible update's frame, want under the %v frame budget", fastest, frameBudget)
 	}
 }
 
-// echoAfterUpdate is how long after the previous frame, or after sent when
-// there was none, the frame showing token arrived.
-func echoAfterUpdate(t *testing.T, arrivals <-chan focusArrival, token string, sent time.Time) time.Duration {
-	t.Helper()
-	previous := sent
-	deadline := time.After(5 * time.Second)
-	for {
-		select {
-		case got := <-arrivals:
-			if strings.Contains(got.preview, token) {
-				return got.at.Sub(previous)
-			}
-			previous = got.at
-		case <-deadline:
-			t.Fatalf("no preview containing %q", token)
+// The loop alone, on a virtual clock: an unchanged write's frame does not
+// hold the echo that follows it past one capture gap.
+func TestFocusWatchLoopEchoesAfterAnUnchangedWriteWithinACaptureGap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		loop := startCaptureLoop(t)
+		defer loop.close()
+		synctest.Sleep(2 * frameBudget)
+		loop.output("seed")
+		loop.output("<a>")
+		loop.wantFrames(2)
+		time.Sleep(captureGap - time.Nanosecond)
+		synctest.Wait()
+		loop.wantFrames(2)
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		loop.wantFrames(3)
+		if got := loop.frames()[2]; got.preview != "<a>" || got.at.Sub(loop.frames()[1].at) != captureGap {
+			t.Fatalf("echo after invisible update = %+v", got)
 		}
-	}
+	})
 }
 
 // A focused pane streams at the frame budget; one only previewed beside the
@@ -279,6 +270,12 @@ func startFocusArrivalWatch(t *testing.T) (*tmux.Driver, string, <-chan focusArr
 	return driver, id, arrivals, watch
 }
 
+// Each key is typed as soon as the last one's echo shows, so that echo has
+// just changed the preview, and a stream variant changes it on every
+// capture. The pane writes an invisible update per key and holds the echo
+// until the test releases it, so no fork sits between two frames. A hold
+// behind the frame budget would leave one gap from the last echo's frame to
+// this one's longer than that budget.
 func TestFocusWatchEchoesRepeatedInputBeforeTheFrameBudget(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
@@ -287,35 +284,127 @@ func TestFocusWatchEchoesRepeatedInputBeforeTheFrameBudget(t *testing.T) {
 			if stream {
 				background = `while :; do printf "\033[s\033[1;1H%05d\033[u" "$((++i))"; sleep 0.004; done & `
 			}
-			echo := `bash -c '` + background + `echo $((6*7))ready; while IFS= read -rsn1 key; do printf "\033[?25h"; sleep 0.025; printf "<%s>" "$key"; done'`
-			if err := driver.SendText(id, echo); err != nil {
-				t.Fatal(err)
-			}
-			waitFocusArrival(t, arrivals, "42ready")
-			var echoes []time.Duration
+			testenv.Must(t, driver.SendText(id, `bash -c '`+background+heldEchoPane+`'`))
+			previous := waitFocusArrival(t, arrivals, "42ready")
+			var longest []time.Duration
 			for attempt := range 12 {
 				key := string(rune('a' + attempt))
+				token := "<" + key + ">"
 				watch.InputSent(id)
-				if available, err := watch.Forward("send-keys -t " + tmux.PaneTarget(id) + " -l " + key); !available || err != nil {
-					t.Fatal("control client did not accept input")
+				pressFocusKey(t, watch, id, key)
+				frame := waitFocusArrival(t, arrivals, "")
+				if strings.Contains(frame.preview, token) {
+					t.Fatalf("the pane echoed %s before its release", token)
 				}
-				sent := time.Now()
-				got := waitFocusArrival(t, arrivals, "<"+key+">")
-				echoes = append(echoes, got.at.Sub(sent))
+				gap := frame.at.Sub(previous.at)
+				watch.InputSent(id)
+				pressFocusKey(t, watch, id, ".")
+				for !strings.Contains(frame.preview, token) {
+					next := waitFocusArrival(t, arrivals, "")
+					gap = max(gap, next.at.Sub(frame.at))
+					frame = next
+				}
+				longest = append(longest, gap)
+				previous = frame
 			}
-			slices.Sort(echoes)
-			if median := echoes[len(echoes)/2]; median >= 3*frameBudget/4 {
-				t.Fatalf("median echo took %v, want under %v", median, 3*frameBudget/4)
+			slices.Sort(longest)
+			if median := longest[len(longest)/2]; median >= frameBudget {
+				t.Fatalf("median longest gap between frames from one echo to the next was %v, want under the %v frame budget", median, frameBudget)
 			}
 		})
 	}
 }
 
+// The loop alone, on a virtual clock: after input, the echo's frame comes
+// one capture gap after the frame before it, with or without a stream
+// changing the pane.
+func TestFocusWatchLoopEchoesRepeatedInputWithinACaptureGap(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				loop := startCaptureLoop(t)
+				defer loop.close()
+				for attempt := range 12 {
+					synctest.Sleep(2 * frameBudget)
+					if stream {
+						loop.output(fmt.Sprintf("stream%d", attempt))
+					}
+					loop.watch.InputSent(captureLoopFocusID)
+					synctest.Wait()
+					count := len(loop.frames())
+					loop.output(loop.currentPane())
+					if stream {
+						time.Sleep(captureGap - time.Nanosecond)
+						synctest.Wait()
+						loop.wantFrames(count)
+						time.Sleep(time.Nanosecond)
+						synctest.Wait()
+					}
+					loop.wantFrames(count + 1)
+					unchanged := loop.frames()[count]
+					token := fmt.Sprintf("<%d>", attempt)
+					loop.output(token)
+					time.Sleep(captureGap - time.Nanosecond)
+					synctest.Wait()
+					loop.wantFrames(count + 1)
+					time.Sleep(time.Nanosecond)
+					synctest.Wait()
+					loop.wantFrames(count + 2)
+					got := loop.frames()[count+1]
+					if got.preview != token || got.at.Sub(unchanged.at) != captureGap {
+						t.Fatalf("echo %d = %+v after %+v", attempt, got, unchanged)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestFocusWatchIgnoresInputForOtherPanesAndPolledMode(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		id     string
+		polled bool
+	}{
+		{name: "other pane", id: "other"},
+		{name: "polled", id: captureLoopFocusID, polled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				loop := startCaptureLoop(t)
+				defer loop.close()
+				loop.watch.polled = tc.polled
+				synctest.Sleep(frameBudget)
+				loop.output("stream")
+				loop.wantFrames(2)
+				loop.watch.InputSent(tc.id)
+				synctest.Wait()
+				loop.output("next")
+				synctest.Sleep(frameBudget - time.Nanosecond)
+				loop.wantFrames(2)
+				synctest.Sleep(time.Nanosecond)
+				loop.wantFrames(3)
+			})
+		})
+	}
+}
+
+func TestFocusWatchForwardsInputAndCapturesReplyDuringOutput(t *testing.T) {
+	driver, id, arrivals, watch := startFocusArrivalWatch(t)
+	waitFocusArrival(t, arrivals, "")
+	testenv.Must(t, driver.SendText(id, `stty -echo; (i=1; while [ "$i" -le 20 ]; do printf '%s-stream-%s\n' "$((6*7))" "$i"; i=$((i+1)); sleep 0.1; done) & `+
+		`IFS= read -r key; printf '%s-reply-%s\n' "$((6*7))" "$key"; wait`))
+	waitFocusArrival(t, arrivals, "42-stream-1")
+	if available, err := watch.Forward("send-keys -t " + tmux.PaneTarget(id) + " -- a Enter"); !available || err != nil {
+		t.Fatalf("forwarded key = available %v, err %v", available, err)
+	}
+	watch.InputSent(id)
+	waitFocusArrival(t, arrivals, "42-reply-a")
+}
+
 func TestFocusWatchWaitsForPaneOutputAfterInput(t *testing.T) {
 	driver, id, arrivals, watch := startFocusArrivalWatch(t)
-	if err := driver.SendText(id, `stty -echo; echo $((6*7))ready; exec sleep 10`); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, driver.SendText(id, `stty -echo; echo $((6*7))ready; exec sleep 10`))
 	waitFocusArrival(t, arrivals, "42ready")
 	time.Sleep(2 * frameBudget)
 	for len(arrivals) > 0 {
@@ -333,54 +422,51 @@ func TestFocusWatchWaitsForPaneOutputAfterInput(t *testing.T) {
 }
 
 func TestFocusWatchBoundsInputCapturesAndRestoresTheStreamBudget(t *testing.T) {
-	driver, id, arrivals, watch := startFocusArrivalWatch(t)
-	if err := driver.SendText(id, "for i in $(seq 1 800); do echo line$i; sleep 0.004; done"); err != nil {
-		t.Fatal(err)
-	}
-	waitFocusArrival(t, arrivals, "line1")
-	inputDone := make(chan struct{})
-	go func() {
-		defer close(inputDone)
-		ticker := time.NewTicker(time.Millisecond)
-		defer ticker.Stop()
-		until := time.After(500 * time.Millisecond)
-		for {
-			select {
-			case <-ticker.C:
-				watch.InputSent(id)
-			case <-until:
-				return
+	synctest.Test(t, func(t *testing.T) {
+		loop := startCaptureLoop(t)
+		defer loop.close()
+		for tick := range 500 {
+			loop.watch.InputSent(captureLoopFocusID)
+			synctest.Wait()
+			loop.output(fmt.Sprintf("line%d", tick))
+			time.Sleep(time.Millisecond)
+			synctest.Wait()
+		}
+		loop.wantFrames(1 + 500/int(captureGap/time.Millisecond))
+		for index := 1; index < len(loop.frames()); index++ {
+			if gap := loop.frames()[index].at.Sub(loop.frames()[index-1].at); gap != captureGap {
+				t.Fatalf("input capture gap = %v, want %v", gap, captureGap)
 			}
 		}
-	}()
-	var stamps []time.Time
-	for collecting := true; collecting; {
-		select {
-		case got := <-arrivals:
-			stamps = append(stamps, got.at)
-		case <-inputDone:
-			collecting = false
+		time.Sleep(2 * frameBudget)
+		synctest.Wait()
+		loop.output("stream")
+		for index := range 5 {
+			previous := loop.frames()[len(loop.frames())-1]
+			loop.output(fmt.Sprintf("next%d", index))
+			count := len(loop.frames())
+			synctest.Sleep(frameBudget - time.Nanosecond)
+			loop.wantFrames(count)
+			synctest.Sleep(time.Nanosecond)
+			loop.wantFrames(count + 1)
+			if gap := loop.frames()[count].at.Sub(previous.at); gap != frameBudget {
+				t.Fatalf("stream capture gap = %v, want %v", gap, frameBudget)
+			}
 		}
-	}
-	if len(stamps) < 10 {
-		t.Fatalf("input produced %d previews, want at least 10", len(stamps))
-	}
-	for i := 1; i < len(stamps); i++ {
-		if gap := stamps[i].Sub(stamps[i-1]); gap < captureGap {
-			t.Fatalf("input captures came %v apart, want at least %v", gap, captureGap)
-		}
-	}
-	time.Sleep(3 * frameBudget)
-	for len(arrivals) > 0 {
-		<-arrivals
-	}
-	previous := waitFocusArrival(t, arrivals, "line")
-	for range 5 {
-		got := waitFocusArrival(t, arrivals, "line")
-		if gap := got.at.Sub(previous.at); gap < frameBudget {
-			t.Fatalf("stream captures after input came %v apart, want at least %v", gap, frameBudget)
-		}
-		previous = got
+	})
+}
+
+// heldEchoPane writes an invisible update for each key, as Codex, Muse and
+// Oh My Pi do ahead of an echo, then echoes the key once the next key
+// releases it.
+const heldEchoPane = `echo $((6*7))ready; while IFS= read -rsn1 key; do printf "\033[?25h"; IFS= read -rsn1 release; printf "<%s>" "$key"; done`
+
+// pressFocusKey types into the pane over the watcher's control client, so a
+// key costs no forked tmux client.
+func pressFocusKey(t *testing.T, watch *Watcher, id, key string) {
+	t.Helper()
+	if available, err := watch.Forward("send-keys -t " + tmux.PaneTarget(id) + " -l " + key); !available || err != nil {
+		t.Fatalf("send-keys %s: available %v, err %v", key, available, err)
 	}
 }
 
@@ -461,14 +547,8 @@ func TestFocusWatchBacksOffAfterFailure(t *testing.T) {
 	// The session does not exist, so the attach fails and the watcher
 	// releases its claim, marking the id failed.
 	watch.SetFocus(id)
-	deadline := time.After(5 * time.Second)
-	for watch.Watching() == id {
-		select {
-		case <-deadline:
-			t.Fatal("failed watcher never released its claim")
-		default:
-			time.Sleep(5 * time.Millisecond)
-		}
+	if !testenv.WaitFor(5*time.Second, func() bool { return watch.Watching() != id }) {
+		t.Fatal("failed watcher never released its claim")
 	}
 
 	// The next selection sync must not reopen inside the backoff window.
@@ -489,14 +569,8 @@ func TestFocusWatchBacksOffAfterFailure(t *testing.T) {
 	// race-free evidence the attach was attempted.
 	watch.RetryNow()
 	watch.SetFocus(id)
-	deadline = time.After(5 * time.Second)
-	for !failedAt().After(firstFailure) {
-		select {
-		case <-deadline:
-			t.Fatal("retryNow did not lift the backoff")
-		default:
-			time.Sleep(5 * time.Millisecond)
-		}
+	if !testenv.WaitFor(5*time.Second, func() bool { return failedAt().After(firstFailure) }) {
+		t.Fatal("retryNow did not lift the backoff")
 	}
 }
 
@@ -768,12 +842,8 @@ func TestFocusWatchPassesTheWatchedSessionsClipboard(t *testing.T) {
 		t.Cleanup(func() { driver.Kill(id) })
 	}
 	watch.SetFocus(focused)
-	deadline := time.Now().Add(5 * time.Second)
-	for !watch.Serving(focused) {
-		if time.Now().After(deadline) {
-			t.Fatal("control client never served the session")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool { return watch.Serving(focused) }) {
+		t.Fatal("control client never served the session")
 	}
 	copyText := func(id, text string) {
 		t.Helper()
@@ -826,12 +896,8 @@ func TestFocusWatchPassesTheWatchedSessionsClipboard(t *testing.T) {
 		t.Fatalf("set-clipboard on: %v: %s", err, out)
 	}
 	watch.SetFocus(background)
-	deadline = time.Now().Add(5 * time.Second)
-	for !watch.Serving(background) {
-		if time.Now().After(deadline) {
-			t.Fatal("control client never served the new session")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testenv.WaitFor(5*time.Second, func() bool { return watch.Serving(background) }) {
+		t.Fatal("control client never served the new session")
 	}
 	copyText(focused, "oldfocus")
 	copyText(background, "newfocus")
@@ -842,5 +908,171 @@ func TestFocusWatchPassesTheWatchedSessionsClipboard(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the new focused session's copy was not passed on")
+	}
+}
+
+// Where the server keeps what it prints to a control client, a forked client
+// reads the pane instead. Whichever reads, the frame has to be the same
+// bytes: colors, wide cells, blank rows and the rows of history above them.
+func TestFocusWatchFramesAgreeWhicheverClientReads(t *testing.T) {
+	skipControlMode(t)
+	testenv.SkipPOSIXShell(t)
+	driver := requireDriver(t)
+	id := "rd" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
+	if err := driver.Create(id, os.TempDir(), "", nil, 80, 24); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { driver.Kill(id) })
+	if err := driver.SendText(id, `clear; i=0; while [ $i -lt 40 ]; do printf '\033[31mrow %d\033[0m 界 \033[1;44m bold on blue \033[0m\n' $i; i=$((i+1)); done; printf '\n\nreaders-agree\n\n'; exec sleep 600`); err != nil {
+		t.Fatalf("SendText: %v", err)
+	}
+
+	read := func(keeps bool) (frame, history string, asked int) {
+		t.Helper()
+		msgs := make(chan any, 256)
+		watch := newTestWatcher(driver, func(msg any) {
+			select {
+			case msgs <- msg:
+			default:
+			}
+		})
+		var questions atomic.Int32
+		watch.keepsPrints = func(context.Context, *tmux.Control) bool {
+			questions.Add(1)
+			return keeps
+		}
+		defer watch.Close()
+		watch.SetFocus(id)
+		deadline := time.After(10 * time.Second)
+		for {
+			select {
+			case msg := <-msgs:
+				if lost, ok := msg.(lostMsg); ok {
+					t.Fatalf("keeps=%t: watcher lost its client: %v", keeps, lost.err)
+				}
+				got, ok := msg.(Frame)
+				if !ok || !strings.Contains(got.Preview, "\nreaders-agree\n") {
+					continue
+				}
+				rows, ok := watch.History(id, 30)
+				if !ok {
+					t.Fatalf("keeps=%t: no history", keeps)
+				}
+				return got.Preview, rows, int(questions.Load())
+			case <-deadline:
+				t.Fatalf("keeps=%t: the pane's last row never arrived in a frame", keeps)
+			}
+		}
+	}
+	overControl, historyOverControl, _ := read(false)
+	forked, historyForked, asked := read(true)
+	if forked != overControl {
+		t.Fatalf("frames differ:\n forked %q\ncontrol %q", forked, overControl)
+	}
+	if historyForked != historyOverControl {
+		t.Fatalf("history differs:\n forked %q\ncontrol %q", historyForked, historyOverControl)
+	}
+	if !strings.Contains(forked, "\x1b[31mrow 39") || !strings.Contains(forked, "界") || !strings.HasSuffix(forked, "\n") {
+		t.Fatalf("frame = %q, want the colored rows, the wide cell and the closing line break", forked)
+	}
+	if !strings.Contains(historyForked, "row 10") {
+		t.Fatalf("history = %q, want rows above the screen", historyForked)
+	}
+	if asked == 0 {
+		t.Fatal("the watcher never asked which client should read")
+	}
+}
+
+// heardLines collects what a control client is sent, written by the process
+// copying its stdout while the test reads.
+type heardLines struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (h *heardLines) Write(data []byte) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.text.Write(data)
+}
+
+func (h *heardLines) String() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.text.String()
+}
+
+// Reading a pane must not make tmux tell other control clients anything:
+// tmux before 3.7 crashes when a control client is told something while it
+// attaches (tmux/tmux#4980), and a watched pane is read many times a second.
+// A capture into a paste buffer would do exactly that on every frame.
+func TestFocusWatchReadsWithoutNotifyingOtherControlClients(t *testing.T) {
+	skipControlMode(t)
+	testenv.SkipPOSIXShell(t)
+	driver := requireDriver(t)
+	// %client-detached arrived in tmux 3.2.
+	requireTmuxAtLeast(t, 3, 2)
+	id := "qt" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
+	if err := driver.Create(id, os.TempDir(), "", nil, 80, 24); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { driver.Kill(id) })
+
+	session, _, _ := strings.Cut(tmux.PaneTarget(id), ":")
+	observer := tmuxCmd("-C", "attach-session", "-t", session)
+	stdin, err := observer.StdinPipe()
+	testenv.Must(t, err)
+	heard := &heardLines{}
+	observer.Stdout = heard
+	if err := observer.Start(); err != nil {
+		t.Fatalf("observer: %v", err)
+	}
+	t.Cleanup(func() {
+		stdin.Close()
+		observer.Wait()
+	})
+	waitHeard := func(what string, times int) {
+		t.Helper()
+		if !testenv.WaitFor(5*time.Second, func() bool { return strings.Count(heard.String(), what) >= times }) {
+			t.Fatalf("the observing client never heard %q; it heard %q", what, heard.String())
+		}
+	}
+	waitHeard("%session-changed", 1)
+	detached := strings.Count(heard.String(), "%client-detached")
+
+	for _, keeps := range []bool{false, true} {
+		frames := make(chan struct{}, 256)
+		watch := newTestWatcher(driver, func(msg any) {
+			if _, ok := msg.(Frame); ok {
+				select {
+				case frames <- struct{}{}:
+				default:
+				}
+			}
+		})
+		watch.keepsPrints = func(context.Context, *tmux.Control) bool { return keeps }
+		watch.SetFocus(id)
+		for frame := 0; frame < 4; frame++ {
+			// Typed, not pasted: a paste goes through a buffer of its own.
+			typed := tmuxCmd("send-keys", "-t", tmux.PaneTarget(id), fmt.Sprintf("echo read-%t-%d", keeps, frame), "Enter")
+			if out, err := typed.CombinedOutput(); err != nil {
+				t.Fatalf("send-keys: %v: %s", err, out)
+			}
+			select {
+			case <-frames:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("keeps=%t: no frame after the pane changed", keeps)
+			}
+		}
+		if _, ok := watch.History(id, 20); !ok {
+			t.Fatalf("keeps=%t: no history", keeps)
+		}
+		watch.Close()
+	}
+	// Each watcher's own client leaving is news to the observer; by then it
+	// has heard everything the reads before it caused.
+	waitHeard("%client-detached", detached+2)
+	if text := heard.String(); strings.Contains(text, "%paste-buffer") {
+		t.Fatalf("reading the pane changed a paste buffer, which every control client is told about:\n%s", text)
 	}
 }

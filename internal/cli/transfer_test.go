@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/store"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestExportImportFilesAndStreams(t *testing.T) {
@@ -23,26 +25,16 @@ func TestExportImportFilesAndStreams(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			source := t.TempDir()
 			st := settingsStore(t, source)
-			if err := st.SetEditor("editor --token private-value"); err != nil {
-				t.Fatal(err)
-			}
-			if err := st.SaveSessionPreset("", store.SessionPreset{Name: "review", Instructions: "Review carefully"}); err != nil {
-				t.Fatal(err)
-			}
-			if err := st.AddGroup("project", "/source/project", "on", "main", ""); err != nil {
-				t.Fatal(err)
-			}
-			if err := st.AddConnection(store.Connection{Name: "remote", Destination: "user@host"}); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, st.SetEditor("editor --token private-value"))
+			testenv.Must(t, st.SaveSessionPreset("", store.SessionPreset{Name: "review", Instructions: "Review carefully"}))
+			testenv.Must(t, st.AddGroup("project", "/source/project", "on", "main", ""))
+			testenv.Must(t, st.AddConnection(store.Connection{Name: "remote", Destination: "user@host"}))
 			var exported, warnings bytes.Buffer
 			var args []string
 			if fileMode {
 				args = []string{filepath.Join(t.TempDir(), "config.json")}
 			}
-			if err := runExport(&exported, &warnings, sampleSpecs, args, source); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, runExport(&exported, &warnings, sampleSpecs, args, source))
 			if !strings.Contains(warnings.String(), "secrets") || !strings.Contains(warnings.String(), "excludes sessions") {
 				t.Fatalf("warnings = %s", &warnings)
 			}
@@ -51,9 +43,7 @@ func TestExportImportFilesAndStreams(t *testing.T) {
 			}
 			if fileMode {
 				info, err := os.Stat(args[0])
-				if err != nil {
-					t.Fatal(err)
-				}
+				testenv.Must(t, err)
 				if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 					t.Fatalf("mode = %v", info.Mode())
 				}
@@ -65,9 +55,7 @@ func TestExportImportFilesAndStreams(t *testing.T) {
 			}
 			target := t.TempDir()
 			var imported bytes.Buffer
-			if err := runImport(&imported, &exported, sampleSpecs, args, target); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, runImport(&imported, &exported, sampleSpecs, args, target))
 			restored := settingsStore(t, target)
 			editor, err := restored.Editor()
 			if err != nil || editor != "editor --token private-value" {
@@ -87,47 +75,27 @@ func TestExportImportFilesAndStreams(t *testing.T) {
 func TestTransferSectionSelection(t *testing.T) {
 	source := t.TempDir()
 	st := settingsStore(t, source)
-	if err := st.SetEditor("code"); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SaveSessionPreset("", store.SessionPreset{Name: "review", Instructions: "Review"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.AddGroup("project", "/project", "", "", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.AddConnection(store.Connection{Name: "server", Destination: "host"}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetEditor("code"))
+	testenv.Must(t, st.SaveSessionPreset("", store.SessionPreset{Name: "review", Instructions: "Review"}))
+	testenv.Must(t, st.AddGroup("project", "/project", "", "", ""))
+	testenv.Must(t, st.AddConnection(store.Connection{Name: "server", Destination: "host"}))
 	for _, section := range []string{"settings", "presets", "groups", "connections"} {
 		t.Run(section, func(t *testing.T) {
 			var out bytes.Buffer
-			if err := runExport(&out, io.Discard, sampleSpecs, []string{"--" + section}, source); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, runExport(&out, io.Discard, sampleSpecs, []string{"--" + section}, source))
 			var fields map[string]json.RawMessage
-			if err := json.Unmarshal(out.Bytes(), &fields); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, json.Unmarshal(out.Bytes(), &fields))
 			if len(fields) != 2 || fields[section] == nil {
 				t.Fatalf("fields = %#v", fields)
 			}
 			out.Reset()
-			if err := runExport(&out, io.Discard, sampleSpecs, nil, source); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, runExport(&out, io.Discard, sampleSpecs, nil, source))
 			target := t.TempDir()
-			if err := runImport(io.Discard, &out, sampleSpecs, []string{"--" + section}, target); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, runImport(io.Discard, &out, sampleSpecs, []string{"--" + section}, target))
 			var imported bytes.Buffer
-			if err := runExport(&imported, io.Discard, sampleSpecs, nil, target); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, runExport(&imported, io.Discard, sampleSpecs, nil, target))
 			fields = nil
-			if err := json.Unmarshal(imported.Bytes(), &fields); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, json.Unmarshal(imported.Bytes(), &fields))
 			if len(fields) != 2 || fields[section] == nil {
 				t.Fatalf("imported = %#v", fields)
 			}
@@ -140,9 +108,7 @@ func TestImportRejectsMalformedDocuments(t *testing.T) {
 		t.Run(input, func(t *testing.T) {
 			dir := t.TempDir()
 			st := settingsStore(t, dir)
-			if err := st.SetEditor("keep-me"); err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, st.SetEditor("keep-me"))
 			if err := runImport(io.Discard, strings.NewReader(input), sampleSpecs, nil, dir); err == nil {
 				t.Fatal("invalid import succeeded")
 			}

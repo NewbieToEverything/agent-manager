@@ -8,6 +8,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/ui/composer"
 	"github.com/YoanWai/agent-manager/internal/ui/surface"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // surfaceRoot is the root as the bar reaches it, recording instead of
@@ -62,9 +64,7 @@ func TestSurfaceTakesKeysAndTheListsMouse(t *testing.T) {
 // prompt, so nothing would reference them.
 func TestLeaveDropsTheDraftsImages(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "draft.png")
-	if err := os.WriteFile(path, []byte("png"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(path, []byte("png"), 0o600))
 	s := NewSurface(&surfaceRoot{})
 	s.Attachments = []composer.Attachment{{ID: 1, Path: path}}
 	s.Leave(nil)

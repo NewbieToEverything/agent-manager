@@ -7,12 +7,13 @@ import (
 )
 
 // Mirrored is what one stored row means for the live preferences: the
-// symbols mode, the editor line, the ←→ value, or a two-way row's side.
+// symbols mode, the editor line, the ←→ value, the scroll step, or a two-way row's side.
 type Mirrored struct {
-	GlyphMode presentation.GlyphMode
-	Editor    string
-	ArrowStep string
-	Flag      *bool
+	GlyphMode  presentation.GlyphMode
+	Editor     string
+	ArrowStep  string
+	ScrollStep int
+	Flag       *bool
 }
 
 // Mirror reads one row the way the frame's cached preferences spell it. A
@@ -25,6 +26,8 @@ func Mirror(key, value string) Mirrored {
 		return Mirrored{Editor: value}
 	case ArrowStepSetting:
 		return Mirrored{ArrowStep: ArrowStep(value)}
+	case ScrollStepSetting:
+		return Mirrored{ScrollStep: ScrollStepLines(value)}
 	}
 	if !slices.Contains(FlagKeys(), key) {
 		return Mirrored{}

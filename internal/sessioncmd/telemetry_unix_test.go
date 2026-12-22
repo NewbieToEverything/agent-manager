@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"syscall"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // Gemini's relaunched child logs on after the agent's own pid is killed
@@ -13,9 +15,7 @@ import (
 func TestGroupAliveWhileAnyProcessIsLeftInTheGroup(t *testing.T) {
 	leader := exec.Command("sleep", "60")
 	leader.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := leader.Start(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, leader.Start())
 	child := exec.Command("sleep", "60")
 	child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: leader.Process.Pid}
 	if err := child.Start(); err != nil {

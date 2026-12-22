@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 var transferSpecs = []SettingSpec{
@@ -26,47 +28,27 @@ func TestConfigurationRoundTripAndMerge(t *testing.T) {
 		},
 		Connections: []Connection{{Name: "z-server", Destination: "user@host", Binary: "~/bin/agent-manager"}, {Name: "a-server", Destination: "alias"}},
 	}
-	if err := source.ImportConfiguration(original, transferSpecs); err != nil {
-		t.Fatal(err)
-	}
-	if err := source.CreateSession(sample("source-session", original.Groups[0].Name)); err != nil {
-		t.Fatal(err)
-	}
-	if err := source.SetSetting("pane_size", "120x40"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, source.ImportConfiguration(original, transferSpecs))
+	testenv.Must(t, source.CreateSession(sample("source-session", original.Groups[0].Name)))
+	testenv.Must(t, source.SetSetting("pane_size", "120x40"))
 	exported, err := source.ExportConfiguration(allConfiguration, transferSpecs)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !reflect.DeepEqual(exported, original) {
 		t.Fatalf("export = %#v, want %#v", exported, original)
 	}
 	target := reopen(t, t.TempDir())
-	if err := target.ImportConfiguration(Configuration{Version: 1,
+	testenv.Must(t, target.ImportConfiguration(Configuration{Version: 1,
 		Settings:    map[string]string{"theme": "classic"},
 		Presets:     []SessionPreset{{Name: "review", Instructions: "Old text"}, {Name: "unrelated", Instructions: "Keep me"}},
 		Groups:      []ConfigurationGroup{{Name: original.Groups[0].Name, Path: "/old"}, {Name: "unrelated"}},
 		Connections: []Connection{{Name: "z-server", Destination: "old-host"}, {Name: "unrelated", Destination: "keep-host"}},
-	}, transferSpecs); err != nil {
-		t.Fatal(err)
-	}
-	if err := target.SetGroupArchived(original.Groups[0].Name, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := target.SetSetting("pane_size", "80x24"); err != nil {
-		t.Fatal(err)
-	}
-	if err := target.CreateSession(sample("target-session", original.Groups[0].Name)); err != nil {
-		t.Fatal(err)
-	}
-	if err := target.ImportConfiguration(exported, transferSpecs); err != nil {
-		t.Fatal(err)
-	}
+	}, transferSpecs))
+	testenv.Must(t, target.SetGroupArchived(original.Groups[0].Name, true))
+	testenv.Must(t, target.SetSetting("pane_size", "80x24"))
+	testenv.Must(t, target.CreateSession(sample("target-session", original.Groups[0].Name)))
+	testenv.Must(t, target.ImportConfiguration(exported, transferSpecs))
 	got, err := target.ExportConfiguration(allConfiguration, transferSpecs)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !reflect.DeepEqual(got.Settings, original.Settings) || len(got.Presets) != 2 || len(got.Groups) != 3 || len(got.Connections) != 3 {
 		t.Fatalf("merged = %#v", got)
 	}
@@ -83,9 +65,7 @@ func TestConfigurationRoundTripAndMerge(t *testing.T) {
 		t.Fatalf("sessions = %#v, %v", sessions, err)
 	}
 	keys, err := target.ListKeys()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if action, _ := keys.ActionFor("N"); action != "new_session" {
 		t.Fatalf("imported key action = %q", action)
 	}
@@ -94,9 +74,7 @@ func TestConfigurationRoundTripAndMerge(t *testing.T) {
 		t.Fatalf("preset = %#v, %v", preset, err)
 	}
 	groups, err := target.Groups()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if groups[0].Path != "/projects" || !groups[0].Archived {
 		t.Fatalf("group = %#v", groups[0])
 	}
@@ -104,9 +82,7 @@ func TestConfigurationRoundTripAndMerge(t *testing.T) {
 	if err != nil || size != "80x24" {
 		t.Fatalf("runtime setting = %q, %v", size, err)
 	}
-	if err := target.ImportConfiguration(exported, transferSpecs); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, target.ImportConfiguration(exported, transferSpecs))
 	again, err := target.ExportConfiguration(allConfiguration, transferSpecs)
 	if err != nil || !reflect.DeepEqual(got, again) {
 		t.Fatalf("repeat import = %#v, %v", again, err)
@@ -116,17 +92,11 @@ func TestConfigurationRoundTripAndMerge(t *testing.T) {
 func TestConfigurationKeepsKeysOfANewerRelease(t *testing.T) {
 	stored := `{"detach":["ctrl+s"],"from_a_newer_release":["f12"]}`
 	source := reopen(t, t.TempDir())
-	if err := source.SetSetting(keysSetting("session"), stored); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, source.SetSetting(keysSetting("session"), stored))
 	exported, err := source.ExportConfiguration(allConfiguration, transferSpecs)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	target := reopen(t, t.TempDir())
-	if err := target.ImportConfiguration(exported, transferSpecs); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, target.ImportConfiguration(exported, transferSpecs))
 	raw, err := target.Setting(keysSetting("session"))
 	if err != nil || raw != stored {
 		t.Fatalf("imported keys = %s, %v", raw, err)
@@ -154,9 +124,7 @@ func TestConfigurationImportRejectsInvalidDataWithoutWriting(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			st := reopen(t, t.TempDir())
 			before, err := st.Settings()
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			if err := st.ImportConfiguration(test.data, transferSpecs); err == nil {
 				t.Fatal("invalid import succeeded")
 			}
@@ -170,9 +138,7 @@ func TestConfigurationImportRejectsInvalidDataWithoutWriting(t *testing.T) {
 
 func TestConfigurationImportRollsBackDatabaseFailure(t *testing.T) {
 	st := reopen(t, t.TempDir())
-	if err := st.SetSetting("theme", "classic"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.SetSetting("theme", "classic"))
 	if _, err := st.db.Exec(`CREATE TRIGGER reject_preset BEFORE INSERT ON session_presets BEGIN SELECT RAISE(ABORT, 'test failure'); END`); err != nil {
 		t.Fatal(err)
 	}

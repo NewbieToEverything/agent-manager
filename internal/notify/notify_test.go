@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func restore() func() {
@@ -357,18 +359,16 @@ func TestNotifyLinuxClickRaisesTerminalAndSelectsSession(t *testing.T) {
 	configDir = func() (string, error) { return dir, nil }
 	emitSeq = func(string) error { return nil }
 	Notify(Event{ID: "sess-9", Session: "deploy", Tool: "claude", Kind: Waiting})
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if id, ok := TakeFocus(dir); ok {
-			if id != "sess-9" {
-				t.Fatalf("focus request = %q, want sess-9", id)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the click never left a focus request")
-		}
-		time.Sleep(10 * time.Millisecond)
+	var id string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var ok bool
+		id, ok = TakeFocus(dir)
+		return ok
+	}) {
+		t.Fatal("the click never left a focus request")
+	}
+	if id != "sess-9" {
+		t.Fatalf("focus request = %q, want sess-9", id)
 	}
 	var send, raise []string
 	for _, call := range rec.calls() {
@@ -552,18 +552,16 @@ func TestNotifyLinuxDelayedClickStillSelectsSession(t *testing.T) {
 		t.Fatal("nothing was clicked yet")
 	}
 	close(answered)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if id, ok := TakeFocus(dir); ok {
-			if id != "sess-late" {
-				t.Fatalf("focus request = %q, want sess-late", id)
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the delayed click never reached the manager")
-		}
-		time.Sleep(10 * time.Millisecond)
+	var id string
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		var ok bool
+		id, ok = TakeFocus(dir)
+		return ok
+	}) {
+		t.Fatal("the delayed click never reached the manager")
+	}
+	if id != "sess-late" {
+		t.Fatalf("focus request = %q, want sess-late", id)
 	}
 }
 

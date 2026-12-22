@@ -23,7 +23,7 @@ type helpRows struct {
 func (h *helpRows) action(does string, actions ...string) {
 	var glyphs []string
 	for _, action := range actions {
-		if glyph := h.list.Binding(action).Text(" / ", h.mode.Effective() == presentation.GlyphModeAdvanced); glyph != "" {
+		if glyph := h.list.Binding(action).Text(" / ", h.mode.Effective() != presentation.GlyphModeBasic); glyph != "" {
 			glyphs = append(glyphs, glyph)
 		}
 	}
@@ -82,7 +82,7 @@ func sessionRowHelpRows(list keybind.Table, mode presentation.GlyphMode) [][2]st
 	h.fixed("", "settings swap what the two do")
 	h.action("mark it idle when it is finished or waiting, without entering it", keybind.MarkIdle)
 	h.action("quick prompt mode: answer the session without attaching", keybind.Prompt)
-	h.action("copy its newest reply to the clipboard", keybind.CopyReply)
+	h.action("copy menu: y reply, n name, i id, d dir, b branch, c conversation id", keybind.CopyReply)
 	h.action("review its diff", keybind.Review)
 	h.action("fork it into a new session in the same group", keybind.Fork)
 	h.action("rename it, and re-pick its tool", keybind.Rename)
@@ -107,14 +107,14 @@ func markHelpRows(list keybind.Table, glyphs Glyphs) [][2]string {
 		{g.IdleGlyph + " idle", "nothing running"},
 		{g.StatusGlyph("errored") + " errored", "the tool reported an error"},
 		{g.StatusGlyph("dead") + " dead", "the tmux session is gone"},
-		{g.StartingGlyph + " starting", "the pane is still launching; its row mark spins"},
-		{g.InboxGlyph + "N", "messages from another agent, held until this one is at rest"},
+		{g.StartingGlyph + " starting", "launching, or yet to start its first prompt; its row mark spins"},
+		{g.InboxGlyph + " N", "messages from another agent, held until this one is at rest"},
 		{g.ReorderGrip, "drag handle; click, then use arrows to move, enter to drop"},
 		{g.BranchGlyph, "worktree branch or conversation fork"},
 		{g.GroupClosedGlyph + " / " + g.GroupOpenGlyph, "collapsed / expanded group"},
 		{glyphs.AfterTurnArchive + " / " + glyphs.AfterTurnKill, "the agent asked to be archived / killed once this turn ends"},
 	}
-	if filter := list.Binding(keybind.Filter).Text(" / ", mode.Effective() == presentation.GlyphModeAdvanced); filter != "" {
+	if filter := list.Binding(keybind.Filter).Text(" / ", mode.Effective() != presentation.GlyphModeBasic); filter != "" {
 		rows = append(rows, [2]string{"", filter + " filters the list down to the marks that need you"})
 	}
 	return rows
@@ -139,6 +139,8 @@ func connectionRowHelpRows(list keybind.Table, mode presentation.GlyphMode) [][2
 	h.action("fold / unfold", keybind.Open)
 	h.action("edit its name and SSH destination", keybind.Rename)
 	h.action("remove it; its sessions keep running on that host", keybind.Delete)
+	h.action("move it up among the connections", keybind.ReorderUp)
+	h.action("move it down among the connections", keybind.ReorderDown)
 	h.action("new session or terminal on that host", keybind.NewSession, keybind.Terminal)
 	h.action("move one of its agents to another group there", keybind.Move)
 	h.fixed("", "its agents: attach, prompt, kill, revive, archive, restore, delete")
@@ -204,7 +206,7 @@ func helpSections(ctx Context) []helpSection {
 		}},
 		{title: titledWith("settings", list, mode, keybind.Settings), rows: [][2]string{
 			{presentation.NavigationLabel(mode, "↑↓ / wheel"), "pick a field"},
-			{presentation.NavigationLabel(mode, "←→"), "change the value, including Compatible / Advanced symbols"},
+			{presentation.NavigationLabel(mode, "←→"), "change the value, including the set of symbols"},
 			{"click", "pick a field, click it again to change or run it"},
 			{"click once", "the docs, saved prompts and the symbols preview"},
 			{"↵", "run the field's action, like saved prompts or the docs"},
@@ -286,6 +288,7 @@ func sessionHelpRows(keys keybind.Table, arrowStep, attachedBack bool, mouseRows
 		rows = append(rows, [2]string{label, "attached: tmux's prefix, in place of yours"})
 	}
 	rows = append(rows, [2]string{"pgup/pgdn", "focused: scroll the pane's history on its normal screen"})
+	rows = append(rows, [2]string{presentation.NavigationLabel(mode, "shift+↑↓"), "focused: scroll that history by the Settings scroll step"})
 	return append(rows, mouseRows...)
 }
 
@@ -301,7 +304,7 @@ func resizeHelp(mode presentation.GlyphMode) string {
 func titledWith(name string, list keybind.Table, mode presentation.GlyphMode, actions ...string) string {
 	var glyphs []string
 	for _, action := range actions {
-		if glyph := list.Binding(action).Text(" / ", mode.Effective() == presentation.GlyphModeAdvanced); glyph != "" {
+		if glyph := list.Binding(action).Text(" / ", mode.Effective() != presentation.GlyphModeBasic); glyph != "" {
 			glyphs = append(glyphs, glyph)
 		}
 	}

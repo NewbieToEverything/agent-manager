@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func stubUID(t *testing.T, uid int) {
@@ -289,9 +291,7 @@ dep_install_cmd "tmux git"
 	}
 
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "brew"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "brew"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
 	got, code = runDash(t, body, []string{"PATH=" + dir + ":/usr/bin:/bin"})
 	if code != 0 || got != "brew install tmux git" {
 		t.Fatalf("darwin with brew: exit %d\n%q", code, got)
@@ -305,9 +305,7 @@ dep_install_cmd "tmux notify-send"
 `
 	dir := t.TempDir()
 	for _, name := range []string{"apt-get", "zypper", "sudo"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0o755))
 	}
 	writeExe(t, filepath.Join(dir, "id"), "#!/bin/sh\nprintf '1000\\n'\n")
 	apt, code := runDash(t, body, []string{"PATH=" + dir})
@@ -316,9 +314,7 @@ dep_install_cmd "tmux notify-send"
 	}
 	zypperDir := t.TempDir()
 	for _, name := range []string{"zypper", "id", "sudo"} {
-		if err := os.WriteFile(filepath.Join(zypperDir, name), []byte("#!/bin/sh\nprintf '1000\\n'\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(filepath.Join(zypperDir, name), []byte("#!/bin/sh\nprintf '1000\\n'\n"), 0o755))
 	}
 	zypper, code := runDash(t, body, []string{"PATH=" + zypperDir})
 	if code != 0 || zypper != "sudo zypper install -y tmux libnotify-tools" {
@@ -336,9 +332,7 @@ printf '%s\n' "$missing"
 `
 	requireDash(t)
 	bin := t.TempDir()
-	if err := os.Symlink("/usr/bin/grep", filepath.Join(bin, "grep")); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.Symlink("/usr/bin/grep", filepath.Join(bin, "grep")))
 	base := []string{"PATH=" + bin}
 	headless, code := runDash(t, body, base)
 	if code != 0 || strings.TrimSpace(headless) != "" {
@@ -374,9 +368,7 @@ func TestInWSLDoesNotAbort(t *testing.T) {
 func installFuncs(t *testing.T, names ...string) string {
 	t.Helper()
 	source, err := os.ReadFile(repoFile(t, "install.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	var body strings.Builder
 	for _, name := range names {
 		body.WriteString(extractFunc(t, string(source), name))
@@ -388,9 +380,7 @@ func installFuncs(t *testing.T, names ...string) string {
 func repoFile(t *testing.T, name string) string {
 	t.Helper()
 	dir, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for {
 		candidate := filepath.Join(dir, name)
 		if _, err := os.Stat(candidate); err == nil {
@@ -575,9 +565,7 @@ func TestPowerShellAttestationFallsBackToTheOldSigner(t *testing.T) {
 		t.Skip("the gh stub is a shell script")
 	}
 	source, err := os.ReadFile(repoFile(t, "install.ps1"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	dir := t.TempDir()
 	log := filepath.Join(dir, "gh.log")
 	writeExe(t, filepath.Join(dir, "gh"), attestationGhStub)
@@ -712,9 +700,7 @@ func writeGhStub(t *testing.T, exit int) string {
 func powershellFence(t *testing.T, path, marker string) string {
 	t.Helper()
 	source, err := os.ReadFile(repoFile(t, path))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	lines := strings.Split(strings.ReplaceAll(string(source), "\r\n", "\n"), "\n")
 	for i := 0; i < len(lines); i++ {
 		if strings.TrimSpace(lines[i]) != "```powershell" {

@@ -12,6 +12,8 @@ import (
 	uicapture "github.com/YoanWai/agent-manager/internal/ui/preview/capture"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // handleMsg routes each message family to the file that owns it. A case
@@ -42,11 +44,10 @@ func TestSecondQuitBindingAbandonsDrain(t *testing.T) {
 	for _, name := range []string{"q", "f12"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			ownServer(t)
 			m := buildModel(t)
 			key, err := keybind.Parse(name)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			m.services.listKeys = m.services.listKeys.With(keybind.Quit, keybind.Keys(key))
 			msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")}
 			if name == "f12" {

@@ -9,6 +9,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/diff"
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	uiframe "github.com/YoanWai/agent-manager/internal/ui/frame"
 	uihelp "github.com/YoanWai/agent-manager/internal/ui/help"
@@ -24,6 +25,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func typeHelpSearch(m *Model, query string, finish bool) {
@@ -184,9 +187,7 @@ func TestHelpContentAndLayout(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			golden, err := os.ReadFile(filepath.Join("testdata", "help", test.name+".txt"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			got := readableHelpFrame(preparedView(test.model))
 			want := strings.TrimSuffix(string(golden), "\n")
 			if got != want {
@@ -420,8 +421,8 @@ func TestHelpModeOwnsKeysBeforeListOverlays(t *testing.T) {
 func TestHelpContextForwardsCustomSessionAndListTablesThroughView(t *testing.T) {
 	m := helpModel()
 	m.layout.height = 160
-	m.services.listKeys = m.services.listKeys.With(keybind.NewSession, bindingOf(t, "N"))
-	m.services.keys = sessionOf(t, []string{"f9"}, []string{"ctrl+g"}, []string{"alt+e"})
+	m.services.listKeys = m.services.listKeys.With(keybind.NewSession, keybindtest.Binding(t, "N"))
+	m.services.keys = keybindtest.Session(t, []string{"f9"}, []string{"ctrl+g"}, []string{"alt+e"})
 	frame := ansi.Strip(preparedView(m))
 	hasRow := func(key, description string) bool {
 		for _, line := range strings.Split(frame, "\n") {
@@ -594,7 +595,7 @@ func helpOpen(m *Model) bool {
 
 func TestHelpCloseFollowsSavedBindingWithoutStealingSearch(t *testing.T) {
 	m := helpModel()
-	m.services.listKeys = m.services.listKeys.With(keybind.Help, bindingOf(t, "H", "f2"))
+	m.services.listKeys = m.services.listKeys.With(keybind.Help, keybindtest.Binding(t, "H", "f2"))
 	m.handleKey(runeKey("?"))
 	if !m.helpOpen() {
 		t.Fatal("old help binding closed dialog")
@@ -610,7 +611,7 @@ func TestHelpCloseFollowsSavedBindingWithoutStealingSearch(t *testing.T) {
 		t.Fatal("saved help binding did not close dialog")
 	}
 	m.openHelp()
-	m.services.listKeys = m.services.listKeys.With(keybind.Help, bindingOf(t))
+	m.services.listKeys = m.services.listKeys.With(keybind.Help, keybindtest.Binding(t))
 	m.handleKey(runeKey("?"))
 	if !m.helpOpen() {
 		t.Fatal("disabled help binding retained old alias")
@@ -627,7 +628,7 @@ func TestHelpCloseFollowsSavedBindingWithoutStealingSearch(t *testing.T) {
 
 func TestHelpToggleDoesNotOverrideDocs(t *testing.T) {
 	m := helpModel()
-	m.services.listKeys = m.services.listKeys.With(keybind.Help, bindingOf(t, "o"))
+	m.services.listKeys = m.services.listKeys.With(keybind.Help, keybindtest.Binding(t, "o"))
 	_, cmd := m.handleKey(runeKey("o"))
 	if !m.helpOpen() || cmd == nil {
 		t.Fatal("toggle stole local docs action")

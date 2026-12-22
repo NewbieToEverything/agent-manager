@@ -13,6 +13,8 @@ import (
 	uigeometrypanes "github.com/YoanWai/agent-manager/internal/ui/geometry/panes"
 	uiinstall "github.com/YoanWai/agent-manager/internal/ui/launchhint/install"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestSplitWidthsUsesRatio(t *testing.T) {
@@ -575,9 +577,7 @@ func TestStartupPreservesExistingPaneHeight(t *testing.T) {
 		t.Fatal(err)
 	}
 	loaded, err := New(m.services.cfg, m.services.store, m.services.tmux, m.services.engine, m.services.hooks, "dev")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	loaded.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	loaded.applyCmd(t, loaded.refreshCmd())
 	if _, h := windowSize(t, id); h < 80 {

@@ -1,10 +1,12 @@
 package ui
 
 import (
-	"github.com/YoanWai/agent-manager/internal/keybind"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 )
 
 // Model's fields are grouped by the feature that owns them. Later steps move
@@ -22,7 +24,7 @@ func TestModelFieldCap(t *testing.T) {
 func TestNewHandsTheKeyTableToTmux(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	stored := keybind.DefaultSession().With(keybind.Detach, bindingOf(t, "f9")).With(keybind.Review, bindingOf(t, "ctrl+g"))
+	stored := keybind.DefaultSession().With(keybind.Detach, keybindtest.Binding(t, "f9")).With(keybind.Review, keybindtest.Binding(t, "ctrl+g"))
 	if err := m.services.store.SetKeys(stored); err != nil {
 		t.Fatalf("SetKeys: %v", err)
 	}

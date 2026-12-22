@@ -6,6 +6,8 @@ import (
 	uidialogs "github.com/YoanWai/agent-manager/internal/ui/dialogs"
 	uiapply "github.com/YoanWai/agent-manager/internal/ui/dialogs/apply"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func moveOpen(m *Model) bool {
@@ -76,12 +78,8 @@ func TestMoveArchivedSessionEnterPreservesCurrentGroup(t *testing.T) {
 	seedGroups(t, m, "hidden/deep", "target")
 	createSession(t, m, "kept", t.TempDir(), "hidden/deep")
 	sess := sessionRow(t, m, "kept").sess
-	if err := m.services.store.SetArchived(sess.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.services.store.SetGroupArchived("hidden", true); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetArchived(sess.ID, true))
+	testenv.Must(t, m.services.store.SetGroupArchived("hidden", true))
 	m.rail.SetArchived(true)
 	m.applyCmd(t, m.refreshCmd())
 	m.selectSessionRow(t, "kept")
@@ -113,13 +111,9 @@ func TestMoveArchivedNestedTerminalEnterPreservesParent(t *testing.T) {
 	m.selectSessionRow(t, "parent")
 	child := spawnTerminal(t, m)
 	for _, sess := range m.workspace.sessions {
-		if err := m.services.store.SetArchived(sess.ID, true); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.store.SetArchived(sess.ID, true))
 	}
-	if err := m.services.store.SetGroupArchived("hidden", true); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetGroupArchived("hidden", true))
 	m.rail.SetArchived(true)
 	m.applyCmd(t, m.refreshCmd())
 	m.selectSessionRow(t, child.Name)
@@ -135,9 +129,7 @@ func TestMoveArchivedNestedTerminalEnterPreservesParent(t *testing.T) {
 func TestMoveArchivedGroupEnterPreservesCurrentParent(t *testing.T) {
 	m := buildModel(t)
 	seedGroups(t, m, "hidden/deep")
-	if err := m.services.store.SetGroupArchived("hidden", true); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetGroupArchived("hidden", true))
 	m.rail.SetArchived(true)
 	m.applyCmd(t, m.refreshCmd())
 	m.selectGroupRow(t, "hidden/deep")
@@ -148,9 +140,7 @@ func TestMoveArchivedGroupEnterPreservesCurrentParent(t *testing.T) {
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m.applyCmd(t, cmd)
 	groups, err := m.services.store.Groups()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	found := false
 	for _, group := range groups {
 		if group.Name == "hidden/deep" {

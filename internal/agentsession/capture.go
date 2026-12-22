@@ -103,8 +103,8 @@ func snapshotUnder(sessionStore, cwd, profile string, env Env) (map[string]int64
 	switch sessionStore {
 	case "codex":
 		return snapshotCodex(codexRoot(env), cwd)
-	case "opencode":
-		snapshot, err := snapshotOpencode(cwd, env)
+	case "opencode", "kiro":
+		snapshot, err := snapshotListed(sessionStore, cwd, env)
 		return snapshot, err == nil
 	case "gemini":
 		return snapshotGemini(geminiRoot(env), cwd)
@@ -120,8 +120,6 @@ func snapshotUnder(sessionStore, cwd, profile string, env Env) (map[string]int64
 		return snapshotOmp(ompRoot(env), cwd)
 	case "cursor":
 		return snapshotCursor(cursorConfigDir(env), cwd)
-	case "kiro":
-		return snapshotKiro(cwd, env)
 	default:
 		return nil, false
 	}
@@ -265,6 +263,15 @@ func snapshotCommandCode(root, cwd string) (map[string]int64, bool) {
 func recaptureCommandCode(root, cwd string, snapshot map[string]int64, claimed map[string]bool) []candidate {
 	cands, err := commandCodeCandidates(root, cwd, time.Time{}, claimed)
 	return recaptureCandidates(cands, err, snapshot)
+}
+
+// snapshotListed snapshots a tool that lists its conversations through its
+// own CLI, keeping the error that explains a failed list.
+func snapshotListed(sessionStore, cwd string, env Env) (map[string]int64, error) {
+	if sessionStore == "kiro" {
+		return snapshotKiro(cwd, env)
+	}
+	return snapshotOpencode(cwd, env)
 }
 
 func snapshotOpencode(cwd string, env Env) (map[string]int64, error) {
@@ -640,6 +647,9 @@ var (
 	opencodeOmittedStderr = regexp.MustCompile(`\n\.\.\. omitting [0-9]+ bytes \.\.\.\n`)
 )
 
+// opencodeListError turns a failed session-list subprocess into a bounded,
+// redacted error. kiro reuses it, since both tools list sessions through
+// their own CLI.
 func opencodeListError(err error, stdout []byte) error {
 	output := stdout
 	var exitErr *exec.ExitError
@@ -654,9 +664,6 @@ func opencodeListError(err error, stdout []byte) error {
 		output = []byte("[output omitted after input limit]")
 	}
 	redact := func(text string) string {
-		if len(text) > opencodeRedactionInputBytes {
-			return "[diagnostic omitted after input limit]"
-		}
 		text = ansi.Strip(text)
 		// Redact before unescaping so quotes inside a secret cannot end its value.
 		for {

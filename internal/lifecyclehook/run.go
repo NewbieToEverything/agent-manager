@@ -50,10 +50,13 @@ func run(ctx context.Context, argv, env []string, stdin []byte) (string, error) 
 	return output.String(), err
 }
 
-// inheritedBanner is a banner variable a manager started from a
-// notification hook inherited, which only that notification's hooks get.
+// inheritedBanner is a banner or update variable a manager started from a
+// hook inherited, which only that hook's event gets.
 func inheritedBanner(kv string) bool {
-	for _, key := range []string{"AM_NOTIFY_KIND=", "AM_TITLE=", "AM_BODY="} {
+	for _, key := range []string{
+		"AM_NOTIFY_KIND=", "AM_TITLE=", "AM_BODY=",
+		"AM_VERSION_CURRENT=", "AM_VERSION_LATEST=", "AM_VERSION_PREVIOUS=", "AM_RELEASE_URL=",
+	} {
 		if strings.HasPrefix(kv, key) {
 			return true
 		}

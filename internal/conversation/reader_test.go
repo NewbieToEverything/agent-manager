@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // recordedNow is this test process standing in for an agent whose launch
@@ -16,22 +18,16 @@ func recordedNow() Agent {
 
 func holdOpen(t *testing.T, path string) *os.File {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	file, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { file.Close() })
 	return file
 }
 
 func TestHeldConversationOfAProcessThatIsGone(t *testing.T) {
 	gone := exec.Command("true")
-	if err := gone.Run(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, gone.Run())
 	var reader Reader
 	if id, err := reader.Current("muse", Agent{PID: gone.Process.Pid}, time.Time{}); err != nil || id != "" {
 		t.Fatalf("gone process = %q, %v; want nothing", id, err)

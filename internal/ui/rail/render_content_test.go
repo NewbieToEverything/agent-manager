@@ -8,13 +8,13 @@ import (
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	"github.com/YoanWai/agent-manager/internal/ui/theme"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestContentMarksPreserveQuotedTextForEveryTool(t *testing.T) {
 	cfg, err := config.Default()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	const text = "❯↳⌕⚙⚠✔✖↓■ ↵⌫🬹🬂🬨 ◂▸╭╮╰╯━╸┃┄▀▄▐▜▟▍▎▏▌║ 界e\u0301"
 	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced} {
 		r := renderer{ctx: RenderContext{GlyphMode: mode, Theme: theme.Palettes[0]}, palette: newPalette(theme.Palettes[0])}

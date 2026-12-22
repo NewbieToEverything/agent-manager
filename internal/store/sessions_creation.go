@@ -22,11 +22,21 @@ func (s *Store) ConversationFree(tool, agentSessionID string) error {
 }
 
 func conversationFree(db queryRower, tool, agentSessionID string) error {
+	return conversationFreeExcept(db, tool, agentSessionID, "")
+}
+
+// ConversationFreeExcept refuses a conversation another row of the same CLI
+// holds, while the row named by exceptID may hold it itself.
+func (s *Store) ConversationFreeExcept(tool, agentSessionID, exceptID string) error {
+	return conversationFreeExcept(s.db, tool, agentSessionID, exceptID)
+}
+
+func conversationFreeExcept(db queryRower, tool, agentSessionID, exceptID string) error {
 	if agentSessionID == "" {
 		return nil
 	}
 	var id, name string
-	err := db.QueryRow(`SELECT id, name FROM sessions WHERE tool = ? AND agent_session_id = ?`, tool, agentSessionID).Scan(&id, &name)
+	err := db.QueryRow(`SELECT id, name FROM sessions WHERE tool = ? AND agent_session_id = ? AND id != ?`, tool, agentSessionID, exceptID).Scan(&id, &name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

@@ -1,0 +1,38 @@
+[
+  {
+    "tag_name": "nightly-abcdef01",
+    "html_url": "https://github.com/wainmann/agent-manager/releases/tag/nightly-abcdef01",
+    "published_at": "2026-11-30T00:00:00Z",
+    "prerelease": true,
+    "author": {
+      "login": "github-actions[bot]"
+    },
+    "body": "Prerelease build of main.\n\n## Changes\n\n* feat(workspace): show the nightly history by @alice in https://github.com/wainmann/agent-manager/commit/abcdef01\n\n## Verify\n\nVerify archive checksums.\n\n## Highlights\n- Unused editorial highlight\n\n## Thank you\n- @editor unused editorial thanks"
+  },
+  {
+    "tag_name": "v0.50.0",
+    "html_url": "https://github.com/wainmann/agent-manager/releases/tag/v0.50.0",
+    "published_at": "2026-11-28T00:00:00Z",
+    "body": "## What's Changed\n* feat(stable): keep stable notices by @stable in https://github.com/wainmann/agent-manager/pull/1"
+  },
+  {
+    "tag_name": "nightly-ffffffff",
+    "html_url": "https://github.com/wainmann/agent-manager/releases/tag/nightly-ffffffff",
+    "published_at": "2026-11-29T00:00:00Z",
+    "prerelease": true,
+    "author": {
+      "login": "github-actions[bot]"
+    },
+    "body": "Prerelease build of main.\n\n## Changes\n\n* fix(tmux): keep older shells usable by @older in https://github.com/wainmann/agent-manager/commit/ffffffff\n\n## Verify\n\nVerify archive checksums.\n\n## Highlights\n- Unused editorial highlight\n\n## Thank you\n- @editor unused editorial thanks"
+  },
+  {
+    "tag_name": "nightly-1234abcd",
+    "html_url": "https://github.com/wainmann/agent-manager/releases/tag/nightly-1234abcd",
+    "published_at": "2026-12-01T00:00:00Z",
+    "prerelease": true,
+    "author": {
+      "login": "github-actions[bot]"
+    },
+    "body": "Prerelease build of main.\n\n## Changes\n\n* fix(ui): keep changes readable by @bob in https://github.com/wainmann/agent-manager/commit/1234abcd\n* docs(update): explain nightly updates by @carol in https://github.com/wainmann/agent-manager/commit/98765432\n\n## Verify\n\nVerify archive checksums.\n\n## Highlights\n- Unused editorial highlight\n\n## Thank you\n- @editor unused editorial thanks"
+  }
+]

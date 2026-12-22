@@ -29,6 +29,7 @@ type Session struct {
 	LastStatusAt   time.Time
 	LaunchAt       time.Time
 	AgentSessionID string
+	Branch         string
 	ParentID       string
 	Prompt         string
 	PaneLine       string

@@ -16,6 +16,8 @@ import (
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestNestedGroupsTree(t *testing.T) {
@@ -619,9 +621,7 @@ func TestBulkActionsRespectStatusFilter(t *testing.T) {
 	}
 	loadStoredRows(t, m)
 	for _, id := range []string{"w", "busy"} {
-		if err := m.services.tmux.Create(id, t.TempDir(), "cat", nil, 80, 24); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, m.services.tmux.Create(id, t.TempDir(), "cat", nil, 80, 24))
 	}
 	// Confirmation reads the last poll's pane projection; the worker will
 	// revalidate the real windows before acting.
@@ -758,9 +758,7 @@ func TestForkClearsStatusFilter(t *testing.T) {
 	createSession(t, m, "source", dir, "")
 	m.selectSessionRow(t, "source")
 	source := railSelectedSession(m)
-	if err := m.services.store.SetAgentSessionID(source.ID, "source-conversation"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetAgentSessionID(source.ID, "source-conversation"))
 	for i := range m.workspace.sessions {
 		if m.workspace.sessions[i].ID == source.ID {
 			m.workspace.sessions[i].AgentSessionID = "source-conversation"
@@ -936,9 +934,7 @@ func TestGroupMenuCreatesAndNeverAttaches(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	dir := t.TempDir()
-	if err := m.services.store.CreateGroup("work", dir); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.CreateGroup("work", dir))
 	m.applyCmd(t, m.refreshCmd())
 	createSession(t, m, "alpha", dir, "work")
 	m.selectGroupRow(t, "work")
@@ -1100,5 +1096,21 @@ func TestADeadRowWithAPendingEndOffersItsCancel(t *testing.T) {
 	m.drainEffects(t)
 	if got, _ := m.services.store.Get(sess.ID); got.AfterTurn != "" {
 		t.Fatalf("Cancel kill on the dead row left %q pending", got.AfterTurn)
+	}
+}
+
+// The copy menu's directory is where the pane is now: a terminal that ran cd
+// copies the directory it moved to, not the one it launched in.
+func TestRailSnapshotCarriesTheLiveDirectory(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.workspace.sessions = []store.Session{{ID: "moved", Name: "moved", Tool: "terminal", Cwd: "/launch"}, {ID: "unread", Name: "unread", Tool: "terminal", Cwd: "/stored"}}
+	m.workspace.panes = map[string]tmux.Pane{"moved": {Path: "/launch/subdir"}}
+	got := map[string]string{}
+	for _, session := range m.railSnapshot().Sessions {
+		got[session.ID] = session.Cwd
+	}
+	if got["moved"] != "/launch/subdir" || got["unread"] != "/stored" {
+		t.Fatalf("rail directories = %v, want the live pane path and the stored one without a pane", got)
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/shirou/gopsutil/v4/disk"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestDarwinDiskCapacity(t *testing.T) {
@@ -17,9 +19,7 @@ func TestDarwinDiskCapacity(t *testing.T) {
 			t.Fatalf("readDarwinDisk(%q): %v", path, err)
 		}
 		usage, err := disk.Usage(path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, err)
 		if total != usage.Total {
 			t.Fatalf("total = %d, kernel total = %d", total, usage.Total)
 		}

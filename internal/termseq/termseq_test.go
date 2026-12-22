@@ -31,18 +31,14 @@ func TestPassthroughDoublesEscapes(t *testing.T) {
 func TestEmitWrapsOnlyUnderTmux(t *testing.T) {
 	sink, restore := swap(false)
 	defer restore()
-	if err := Emit("\x1b]111\x07"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, Emit("\x1b]111\x07"))
 	if got := sink.String(); got != "\x1b]111\x07" {
 		t.Fatalf("bare emit = %q", got)
 	}
 
 	sink, restoreTmux := swap(true)
 	defer restoreTmux()
-	if err := Emit("\x1b]111\x07"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, Emit("\x1b]111\x07"))
 	if got := sink.String(); got != "\x1bPtmux;\x1b\x1b]111\x07\x1b\\" {
 		t.Fatalf("tmux emit = %q", got)
 	}

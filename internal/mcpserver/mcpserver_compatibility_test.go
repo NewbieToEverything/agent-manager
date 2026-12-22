@@ -8,6 +8,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestLegacyProtocolClientsKeepTextResultsAndMutationRefusals(t *testing.T) {
@@ -18,15 +20,11 @@ func TestLegacyProtocolClientsKeepTextResultsAndMutationRefusals(t *testing.T) {
 			server := newServer(t.TempDir(), "cafe", "test", true, &fakeTerminalCommands{}, commands, &fakeReporter{})
 			serverTransport, clientTransport := mcp.NewInMemoryTransports()
 			serverSession, err := server.Connect(ctx, serverTransport, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			t.Cleanup(func() { serverSession.Close() })
 			client := mcp.NewClient(&mcp.Implementation{Name: "legacy-contract-test", Version: "test"}, nil)
 			session, err := client.Connect(ctx, clientTransport, &mcp.ClientSessionOptions{ProtocolVersion: version})
-			if err != nil {
-				t.Fatal(err)
-			}
+			testenv.Must(t, err)
 			t.Cleanup(func() { session.Close() })
 			if negotiated := session.InitializeResult().ProtocolVersion; negotiated != version {
 				t.Fatalf("negotiated %s, want %s", negotiated, version)

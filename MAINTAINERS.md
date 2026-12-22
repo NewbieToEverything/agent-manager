@@ -14,7 +14,6 @@ Team [@wainmann/collaborators](https://github.com/orgs/wainmann/teams/collaborat
 
 | GitHub | Focus areas |
 | --- | --- |
-| [@ribeirojose](https://github.com/ribeirojose) | UI, remote |
 | [@ipl31](https://github.com/ipl31) | UI, terminal |
 | [@subbeh](https://github.com/subbeh) | MCP, sessions |
 

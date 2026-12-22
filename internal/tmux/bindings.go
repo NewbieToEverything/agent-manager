@@ -205,7 +205,7 @@ func (d *Driver) ensureBindingsIn(id string) error {
 	// list-keys starts a server that exits again straight away when it has
 	// no sessions, so the list can find none. Nothing needs the setup then:
 	// Create runs this again once a session brings the server up.
-	if _, err = d.runIn(id, commandList(commands...)...); err != nil && noServer(err.Error()) {
+	if _, err = d.runIn(id, commandList(commands...)...); err != nil && noServer(commandOutput(err)) {
 		return nil
 	}
 	return err

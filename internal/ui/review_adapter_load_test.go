@@ -3,6 +3,12 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
 	"github.com/YoanWai/agent-manager/internal/diff"
 	"github.com/YoanWai/agent-manager/internal/git"
 	uireview "github.com/YoanWai/agent-manager/internal/ui/review"
@@ -10,11 +16,8 @@ import (
 	uistartup "github.com/YoanWai/agent-manager/internal/ui/startup"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
-	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestDiffReviewShowsWholeFile(t *testing.T) {
@@ -47,9 +50,7 @@ func TestDiffReviewShowsWholeFile(t *testing.T) {
 func TestReviewLoadsFilesOnDemand(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "lazy", gitRepoWithTwoChangedFiles(t))
 	if len(m.review.Snapshot().Set.Files) != 2 {
 		t.Fatalf("want 2 files, got %d", len(m.review.Snapshot().Set.Files))
@@ -80,9 +81,7 @@ func TestReviewLoadsFilesOnDemand(t *testing.T) {
 func TestRefreshFileLoadsRunSerially(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "serial", gitRepoWithTwoChangedFiles(t))
 	set := m.review.SetCopy()
 	requests := make([]uireview.FileRequest, 8)
@@ -104,9 +103,7 @@ func TestRefreshFileLoadsRunSerially(t *testing.T) {
 func TestInFlightLoadDroppedWhileAnnotating(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "inflight", gitRepoWithTwoChangedFiles(t))
 	linesBefore := len(m.currentFileDiff().Lines)
 	m.openAnnotate()
@@ -126,13 +123,9 @@ func TestInFlightLoadDroppedWhileAnnotating(t *testing.T) {
 func TestBinaryFileShowsBinaryNotZeroCounts(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitRepoWithTwoChangedFiles(t)
-	if err := os.WriteFile(filepath.Join(dir, "logo.png"), []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\x00binary"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "logo.png"), []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\x00binary"), 0o644))
 	openReviewOn(t, m, "binary", dir)
 	for i := range m.review.Snapshot().Set.Files {
 		if m.review.Snapshot().Set.Files[i].File.Path == "logo.png" {
@@ -164,9 +157,7 @@ func TestBinaryFileShowsBinaryNotZeroCounts(t *testing.T) {
 func TestTrackedBinaryPastEagerCapShowsBinary(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := t.TempDir()
 	run := func(args ...string) {
 		cmd := exec.Command(args[0], args[1:]...)
@@ -179,9 +170,7 @@ func TestTrackedBinaryPastEagerCapShowsBinary(t *testing.T) {
 		}
 	}
 	write := func(name, content string) {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
 	}
 	run("git", "init", "-b", "main")
 	const filler = 250
@@ -236,9 +225,7 @@ func TestTrackedBinaryPastEagerCapShowsBinary(t *testing.T) {
 func TestProbeAndLoadAgreeOnFingerprint(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	umbrella, _ := umbrellaWithBranchedRepo(t)
 	openReviewOn(t, m, "probe", umbrella)
 	sess, ok := m.diffSession()
@@ -246,9 +233,7 @@ func TestProbeAndLoadAgreeOnFingerprint(t *testing.T) {
 		t.Fatal("no diff session")
 	}
 
-	if err := m.services.store.SetReviewBase(sess.ID, m.review.Snapshot().RepoSelected, "feature"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetReviewBase(sess.ID, m.review.Snapshot().RepoSelected, "feature"))
 	for m.review.Snapshot().Scope != git.ScopeBranch {
 		request, accepted := m.review.CycleScope()
 		if !accepted {
@@ -287,9 +272,7 @@ func TestCycleDiffScopeReportsAFailedBaseLookup(t *testing.T) {
 	if len(m.review.Snapshot().Set.Files) == 0 {
 		t.Fatal("expected files")
 	}
-	if err := m.services.store.Close(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.Close())
 	cmd := m.cycleDiffScope()
 	if cmd == nil {
 		t.Fatal("cycling the scope should start a load")
@@ -335,13 +318,9 @@ func TestReviewUntrackedFileShowsCountWithoutOpening(t *testing.T) {
 func TestReviewUntrackedImageShowsBinaryWithoutOpening(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := gitTestRepo(t)
-	if err := os.WriteFile(filepath.Join(dir, "shot.png"), []byte("\x89PNG\r\n\x1a\n\x00\x00binary"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "shot.png"), []byte("\x89PNG\r\n\x1a\n\x00\x00binary"), 0o644))
 	openReviewOn(t, m, "shots", dir)
 	var shot *uireview.FileSummary
 	files := m.review.Snapshot().Set.Files
@@ -440,9 +419,7 @@ func TestFailedDiffLoadKeepsRepoPicker(t *testing.T) {
 func TestReviewTargetsTheGroupBaseUnlessOnePicked(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	repo := gitRepoWithSecondBranch(t)
 	if err := m.services.store.CreateGroup("grp", repo); err != nil {
 		t.Fatalf("group: %v", err)
@@ -470,9 +447,7 @@ func TestReviewTargetsTheGroupBaseUnlessOnePicked(t *testing.T) {
 	if result := load(); !strings.HasPrefix(result.Set.BaseDesc, "feature@") {
 		t.Fatalf("vs target should read the group's base, got %q (err=%v)", result.Set.BaseDesc, result.Err)
 	}
-	if err := m.services.store.SetReviewBase(sess.ID, m.review.Snapshot().RepoSelected, "main"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, m.services.store.SetReviewBase(sess.ID, m.review.Snapshot().RepoSelected, "main"))
 	if result := load(); !strings.HasPrefix(result.Set.BaseDesc, "main@") {
 		t.Fatalf("a base picked in review wins over the group's, got %q", result.Set.BaseDesc)
 	}
@@ -480,9 +455,7 @@ func TestReviewTargetsTheGroupBaseUnlessOnePicked(t *testing.T) {
 
 func gitTestRepo(t *testing.T) string {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := t.TempDir()
 	run := func(args ...string) {
 		cmd := exec.Command("git", args...)
@@ -494,17 +467,11 @@ func gitTestRepo(t *testing.T) string {
 	run("init", "-b", "main")
 	run("config", "user.email", "t@t")
 	run("config", "user.name", "t")
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644))
 	run("add", "-A")
 	run("commit", "-m", "init")
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() { println(1) }\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "extra.txt"), []byte("hello\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() { println(1) }\n"), 0o644))
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "extra.txt"), []byte("hello\n"), 0o644))
 	return dir
 }
 
@@ -512,9 +479,7 @@ func gitTestRepo(t *testing.T) string {
 // terminal, so the review viewport has to scroll to reach the end.
 func gitRepoWithLongFile(t *testing.T, lines int) string {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := t.TempDir()
 	run := func(args ...string) {
 		t.Helper()
@@ -527,9 +492,7 @@ func gitRepoWithLongFile(t *testing.T, lines int) string {
 	run("init", "-b", "main")
 	run("config", "user.email", "t@t")
 	run("config", "user.name", "t")
-	if err := os.WriteFile(filepath.Join(dir, "long.txt"), []byte("seed\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "long.txt"), []byte("seed\n"), 0o644))
 	run("add", "-A")
 	run("commit", "-m", "init")
 
@@ -537,9 +500,7 @@ func gitRepoWithLongFile(t *testing.T, lines int) string {
 	for i := 1; i <= lines; i++ {
 		fmt.Fprintf(&b, "line-%03d\n", i)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "long.txt"), []byte(b.String()), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "long.txt"), []byte(b.String()), 0o644))
 	return dir
 }
 
@@ -547,9 +508,7 @@ func gitRepoWithLongFile(t *testing.T, lines int) string {
 // pane, so every line soft-wraps onto several painted rows.
 func gitRepoWithWideFile(t *testing.T, lines, lineWidth int) string {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	dir := t.TempDir()
 	run := func(args ...string) {
 		t.Helper()
@@ -562,9 +521,7 @@ func gitRepoWithWideFile(t *testing.T, lines, lineWidth int) string {
 	run("init", "-b", "main")
 	run("config", "user.email", "t@t")
 	run("config", "user.name", "t")
-	if err := os.WriteFile(filepath.Join(dir, "wide.txt"), []byte("seed\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "wide.txt"), []byte("seed\n"), 0o644))
 	run("add", "-A")
 	run("commit", "-m", "init")
 
@@ -572,9 +529,7 @@ func gitRepoWithWideFile(t *testing.T, lines, lineWidth int) string {
 	for i := 1; i <= lines; i++ {
 		fmt.Fprintf(&b, "wide-%03d %s\n", i, strings.Repeat("x", lineWidth))
 	}
-	if err := os.WriteFile(filepath.Join(dir, "wide.txt"), []byte(b.String()), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "wide.txt"), []byte(b.String()), 0o644))
 	return dir
 }
 
@@ -592,9 +547,7 @@ func gitRepoWithTwoChangedFiles(t *testing.T) string {
 		}
 	}
 	write := func(name, content string) {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
 	}
 	run("git", "init", "-b", "main")
 	write("a.go", "package a\n\nfunc A() int { return 1 }\n")
@@ -623,20 +576,14 @@ func umbrellaWithTwoRepos(t *testing.T) (umbrella, dirtyName string) {
 	}
 	for _, name := range []string{"alpha", "bravo"} {
 		dir := filepath.Join(umbrella, name)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n\nfunc A() int { return 1 }\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.MkdirAll(dir, 0o755))
+		testenv.Must(t, os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n\nfunc A() int { return 1 }\n"), 0o644))
 		run(dir, "git", "init")
 		run(dir, "git", "add", ".")
 		run(dir, "git", "commit", "-m", "init")
 	}
 	dirty := filepath.Join(umbrella, "bravo")
-	if err := os.WriteFile(filepath.Join(dirty, "a.go"), []byte("package a\n\nfunc A() int { return 99 }\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dirty, "a.go"), []byte("package a\n\nfunc A() int { return 99 }\n"), 0o644))
 	return umbrella, "bravo"
 }
 
@@ -718,9 +665,7 @@ func openReviewOn(t *testing.T, m *Model, name, dir string) {
 func TestNoReloadWhileAnnotating(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "ann", gitRepoWithTwoChangedFiles(t))
 	linesBefore := len(m.currentFileDiff().Lines)
 
@@ -770,9 +715,7 @@ func (m *Model) refreshDiff(t *testing.T) {
 func TestScopeCycleDoesNotReanchor(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	openReviewOn(t, m, "scoped", gitRepoWithTwoChangedFiles(t))
 	m.pressDiffKey(t, 'n')
 	m.openAnnotate()
@@ -815,9 +758,7 @@ func writeGitRepo(t *testing.T, committed, working map[string]string) string {
 
 func writeRepoFile(t *testing.T, dir, name, content string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
 }
 
 // gitRepoWithBinaryBetweenTextFiles changes a tracked binary file sitting
@@ -866,9 +807,7 @@ func gitRepoWithLockFileBetweenTextFiles(t *testing.T) string {
 func addDirtyRepo(t *testing.T, umbrella, name string) {
 	t.Helper()
 	dir := filepath.Join(umbrella, name)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(dir, 0o755))
 	run := func(args ...string) {
 		cmd := exec.Command(args[0], args[1:]...)
 		cmd.Dir = dir
@@ -879,15 +818,11 @@ func addDirtyRepo(t *testing.T, umbrella, name string) {
 			t.Fatalf("%v: %v: %s", args, err, out)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n\nfunc A() int { return 1 }\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n\nfunc A() int { return 1 }\n"), 0o644))
 	run("git", "init", "-b", "main")
 	run("git", "add", ".")
 	run("git", "commit", "-m", "init")
-	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n\nfunc A() int { return 77 }\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n\nfunc A() int { return 77 }\n"), 0o644))
 }
 
 func gitRepoWithSecondBranch(t *testing.T) string {
@@ -904,9 +839,7 @@ func gitRepoWithSecondBranch(t *testing.T) string {
 		}
 	}
 	write := func(name, content string) {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
 	}
 	run("git", "init", "-b", "main")
 	write("a.go", "package a\n\nfunc A() int { return 1 }\n")
@@ -939,9 +872,7 @@ func umbrellaWithBranchedRepo(t *testing.T) (umbrella, repoRoot string) {
 	t.Helper()
 	umbrella = t.TempDir()
 	repoRoot = filepath.Join(umbrella, "solo")
-	if err := os.MkdirAll(repoRoot, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(repoRoot, 0o755))
 	run := func(args ...string) {
 		cmd := exec.Command(args[0], args[1:]...)
 		cmd.Dir = repoRoot
@@ -953,9 +884,7 @@ func umbrellaWithBranchedRepo(t *testing.T) (umbrella, repoRoot string) {
 		}
 	}
 	write := func(content string) {
-		if err := os.WriteFile(filepath.Join(repoRoot, "a.go"), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, os.WriteFile(filepath.Join(repoRoot, "a.go"), []byte(content), 0o644))
 	}
 	run("git", "init", "-b", "main")
 	write("package a\n\nfunc A() int { return 1 }\n")
@@ -976,9 +905,7 @@ func umbrellaWithBranchedRepo(t *testing.T) (umbrella, repoRoot string) {
 func TestCLIReviewBaseReachesLoadAcrossSymlinkBoundary(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	if m.services.gitDrv == nil {
-		t.Skip("git not installed")
-	}
+	testenv.RequireGit(t)
 	_, repoRoot := umbrellaWithBranchedRepo(t)
 	umbrella := filepath.Dir(repoRoot)
 	openReviewOn(t, m, "cliboundary", umbrella)
@@ -1026,19 +953,13 @@ func TestCLIReviewBaseReachesLoadAcrossSymlinkBoundary(t *testing.T) {
 	// Mirror the CLI exactly: OpenRepo yields the same symlink-resolved toplevel
 	// the review-base subcommand stores, so the mailbox holds the resolved root.
 	repo, err := m.services.gitDrv.OpenRepo(repoRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if repo.Root != resolvedRoot {
 		t.Fatalf("test premise broken: git toplevel %q should match the resolved selection %q", repo.Root, resolvedRoot)
 	}
 	path := m.services.hooks.ReviewBaseFile(sess.ID)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(repo.Root+"\nfeature\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	testenv.Must(t, os.WriteFile(path, []byte(repo.Root+"\nfeature\n"), 0o644))
 	m.applyCmd(t, m.refreshCmd())
 
 	branchReload()

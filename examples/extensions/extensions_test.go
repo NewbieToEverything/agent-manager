@@ -16,6 +16,8 @@ import (
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestMain(m *testing.M) {
@@ -86,32 +88,22 @@ func TestArchiveExtensionUsesCanonicalBackendAndNextObservation(t *testing.T) {
 	}
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { st.Close() })
 	driver, err := tmux.NewWithSocket(fmt.Sprintf("am-poc-ext-%d", time.Now().UnixNano()))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, id := range []string{"cafe", "beef"} {
-		if err := st.CreateSession(store.Session{ID: id, Name: id, Tool: "fake", Status: "finished", Cwd: dir, CreatedAt: time.Now()}); err != nil {
-			t.Fatal(err)
-		}
+		testenv.Must(t, st.CreateSession(store.Session{ID: id, Name: id, Tool: "fake", Status: "finished", Cwd: dir, CreatedAt: time.Now()}))
 	}
 	backend, err := sessioncmd.BorrowBackend(sessioncmd.Runtime{
 		Config: config.Config{Tools: map[string]config.Tool{"fake": {}}}, Store: st, Driver: driver,
 		Hooks: hooks.NewManager(dir), Snapshot: st.SetSnapshot,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { backend.Close() })
 	commands := sessioncmd.NewSessionsWithBackend(backend, sessioncmd.CLIVocabulary())
 	before, err := st.ListSessions(true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	outcomes := ArchiveFinished("dead", execution.ReadOnly(execution.Snapshot{Sessions: before}), commands)
 	if len(outcomes) != 2 || outcomes[0].Err == nil || outcomes[1].Err == nil {
 		t.Fatalf("invalid caller outcomes=%+v", outcomes)
@@ -125,9 +117,7 @@ func TestArchiveExtensionUsesCanonicalBackendAndNextObservation(t *testing.T) {
 		t.Fatalf("canonical archive outcomes=%+v", outcomes)
 	}
 	after, err := st.ListSessions(true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got := ArchiveFinished("cafe", execution.ReadOnly(execution.Snapshot{Sessions: after}), commands); len(got) != 0 {
 		t.Fatalf("next observation repeated archive=%+v", got)
 	}

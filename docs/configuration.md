@@ -1,8 +1,41 @@
 # Configuration
 
-Everything you can change lives in Settings (`s` by default): the keys, the editor `o` opens, the theme, and the rest of its rows (see [Keys](usage.md#keys)). The manager stores each choice in `state.db` (SQLite) in your OS user config dir, `~/Library/Application Support/agent-manager/` on macOS and `~/.config/agent-manager/` on Linux, with `XDG_CONFIG_HOME` honored when set. Changes are saved as you leave Settings and take effect then, with no restart. Only the rows you changed are written, so a change another manager or the CLI made in the meantime is kept. `agent-manager settings` lists, reads and writes the same keys from a shell (see [Settings from a shell](usage.md#settings-from-a-shell)).
+Everything you can change lives in Settings (`s` by default): the keys, the editor `o` opens, the theme, and the rest of its rows (see [Keys](usage.md#keys)). The manager stores each choice in `state.db` (SQLite) in the config directory. That is `AGENT_MANAGER_CONFIG_DIR` when it is set, otherwise `agent-manager` under `XDG_CONFIG_HOME` when that is set (it must be an absolute path, and a relative value is an error), otherwise `agent-manager` under your OS user config dir: `~/Library/Application Support/agent-manager/` on macOS, `~/.config/agent-manager/` on Linux and `%AppData%\agent-manager` on Windows. Point `AGENT_MANAGER_CONFIG_DIR` at another directory to run a second, separate manager store or a throwaway one. Changes are saved as you leave Settings and take effect then, with no restart. Only the rows you changed are written, so a change another manager or the CLI made in the meantime is kept. `agent-manager settings` lists, reads and writes the same keys from a shell (see [Settings from a shell](usage.md#settings-from-a-shell)).
 
 The **editor** row picks the command `o` opens a directory in (see [Opening the editor](usage.md#opening-the-editor)), and the **keybindings** row opens the [key picker](#key-bindings). Panes are polled every two seconds for status, preview, and stats.
+
+## Stderr log
+
+While the manager is on screen, its stderr goes to `stderr.log` in the config directory, mode 0600, so a message from the operating system or a library does not paint over the interface. The log restarts once it passes 256 KiB, checked every minute. A terminal editor, an attached session and a package manager's upgrade still get the terminal. A fatal error prints its trace to the terminal as well as the log, and when the interface stops on an error the manager prints the log's path. A stderr you redirect yourself, as in `agent-manager 2>errors.txt`, is left alone. `serve`, `mcp` and the other commands keep their normal stderr.
+
+## Crash reports
+
+Crash reporting is strictly opt-in and off by default. The **crash reports** row
+in Settings stores `crash_reports` in `state.db`, with values `on` and `off`.
+The shell reads and writes the same choice:
+
+```bash
+agent-manager settings set crash_reports on
+agent-manager settings get crash_reports
+agent-manager settings set crash_reports off
+```
+
+The preference is read when a panic is reported, so a saved change applies
+without restarting, including a change made from another process.
+
+- `AGENT_MANAGER_CRASH_REPORTS=1` or `true` enables reporting.
+- `AGENT_MANAGER_CRASH_REPORTS=0` or `false` disables reporting even when the
+  stored setting is `on`. Any other set value also disables it.
+- `AGENT_MANAGER_SENTRY_DSN` overrides the default Sentry EU destination only
+  when opted in. It does not enable reporting by itself.
+
+Reporting initializes Sentry only after an opted-in panic and waits up to two
+seconds to flush it. It preserves panic propagation and Bubble Tea's terminal
+restoration and exit behavior. Reports contain application function names,
+repo-relative filenames and line numbers, version, release/dev environment, OS
+and architecture. The environment follows the same release detection as the
+updater, including nightly releases. See [Privacy](code-signing.md#privacy)
+for the allowlist and Sentry's privacy policy.
 
 ## Lifecycle hooks
 
@@ -21,9 +54,11 @@ command = ["/usr/local/bin/agent-events"]
 
 `schema_version` is required and must be `1`. An empty file, a missing version, or a version this manager does not read refuses the whole file. The manager posts that reason in Messages and writes it to `hooks_config_error`. A good load clears it.
 
-Each `[[hooks.<event>]]` block names one command. The events are `session_start`, `session_state`, `notification`, `session_archive`, `session_restore`, `session_kill`, `task_claim`, `task_finish`, `review_round` and `reservation_set`. `command` is an argv, with no shell unless you put one there. `command[0]` is looked up on `PATH`. On Windows a PowerShell script runs through PowerShell, for example `command = ["pwsh", "-NoProfile", "-File", 'C:\Users\me\hook.ps1']`. `timeout` defaults to 5s and must sit between 1s and 30s. `events` filters `session_state` by the new status, and is refused on any other event. Empty or omitted means every status. A `session_state` hook runs on every stored change that its `events` list allows, whatever the banner settings say. A turn that starts and ends between two polls is still reported. The poll that finds its output stores `working`, and the next poll stores the status the turn ended on, so the hook sees both changes about one poll late. The manager tells such a turn by the newest prompt or reply on screen changing while the session rests at `finished` or `idle`, at the same pane width. A turn that ends on a question still reports `waiting` without the `working` before it. A turn whose prompt and reply match the turn before it word for word is not told apart, and neither is one on a CLI whose rules set no `user_echo`.
+Each `[[hooks.<event>]]` block names one command. The events are `session_start`, `session_state`, `notification`, `session_archive`, `session_restore`, `session_kill`, `task_claim`, `task_finish`, `review_round`, `reservation_set`, `update_available` and `upgraded`. `command` is an argv, with no shell unless you put one there. `command[0]` is looked up on `PATH`. On Windows a PowerShell script runs through PowerShell, for example `command = ["pwsh", "-NoProfile", "-File", 'C:\Users\me\hook.ps1']`. `timeout` defaults to 5s and must sit between 1s and 30s. `events` filters `session_state` by the new status, and is refused on any other event. Empty or omitted means every status. A `session_state` hook runs on every stored change that its `events` list allows, whatever the banner settings say. A turn that starts and ends between two polls is still reported. The poll that finds its output stores `working`, and the next poll stores the status the turn ended on, so the hook sees both changes about one poll late. The manager tells such a turn by the newest prompt or reply on screen changing while the session rests at `finished` or `idle`, at the same pane width. A turn that ends on a question still reports `waiting` without the `working` before it. A turn whose prompt and reply match the turn before it word for word is not told apart, and neither is one on a CLI whose rules set no `user_echo`.
 
 `notification` fires on every change that triggers the native banner, right after that change's `session_state`. That is `waiting`, `errored`, and `finished` while `notify on finish` is on. The `notifications` row in Settings only shows or hides the banner, so a `notification` hook still runs with banners off. Its JSON line carries the banner under `notification`, and its environment adds `AM_NOTIFY_KIND`, `AM_TITLE` and `AM_BODY`.
+
+`update_available` fires from the release check the manager already runs for the update badge, once for each newer version it finds. It needs the terminal UI open, because `serve` makes no release check. `upgraded` fires once when a manager or `serve` starts on a newer version than the last one it recorded. The first start only records the version, and a dev build records nothing. Neither event has a session, so the session fields are empty. The JSON line carries `update` with `current`, plus `latest` and `url` on `update_available` and `previous` on `upgraded`. The environment adds `AM_VERSION_CURRENT`, and `AM_VERSION_LATEST` and `AM_RELEASE_URL` or `AM_VERSION_PREVIOUS`, which are set only on the event that has them.
 
 `[[hooks.all]]` runs for every event above, so one script can handle all of them. It gets the same JSON line and `AM_*` variables, with `AM_EVENT` set to the event that fired, so a banner trigger reaches it twice, once as `session_state` and once as `notification`. It takes `command` and `timeout`. `events` belongs to `session_state`, and an `all` block that sets it refuses the file. The script reads `AM_EVENT` and the status on stdin to pick what it handles. For each event the manager runs that event's own hooks first and the `all` hooks after them, each in file order. A command listed in both places runs twice. Later releases add events, and an `all` hook receives those too, so a script must ignore an `AM_EVENT` it does not know.
 
@@ -42,6 +77,7 @@ The manager writes one compact JSON line to the command's stdin.
 | `task` | id, title and owner, on a task event. The body is not included |
 | `reservation` | action (`reserve` or `release`), pattern, mode and expires_at |
 | `review` | comment_count, round and repo, on a confirmed review send |
+| `update` | current, latest and url on `update_available`, current and previous on `upgraded` |
 
 `directory` is the repository checkout when the session has a worktree, and the session directory otherwise. `worktree` is the worktree checkout when one exists, and empty otherwise. `AM_CWD` is always the session directory, which is the worktree checkout when the manager made one. A hook that `cd`s to `directory` lands in the main checkout of a worktree session. A hook that `cd`s to `AM_CWD` lands in the checkout the agent is using.
 
@@ -177,7 +213,7 @@ Only a key you moved is stored. An action at its shipped default follows that de
 
 Inside a session, attached or focused, the manager keeps a few keys for itself and hands every other key to the agent. The actions are `detach` (default `ctrl+q` and `ctrl+\`, back to the manager), `review` (default `ctrl+r`, the session's diff review), `editor` (default `f3`, its directory in your editor), `saved_prompt` (default `f4`, the saved prompts list; focused only, since an attach does not bind it), `resize` (default `ctrl+]`, the split's divider, the same gesture the list has; kept by a focused session, since an attach has no split and leaves the key to the agent) and `tmux_prefix` (off by default). Moving one frees a key that collides with a key your agent uses, and turning one off hands its key to the agent like any other.
 
-In a focused session, PgUp/PgDn scroll the pane's tmux history when the pane is on its normal screen, has not claimed mouse input, and has history to show. Otherwise the agent gets them, and alt+PgUp/alt+PgDn always reach the agent. Hermes recalls earlier prompts with Up/Down.
+In a focused session, PgUp/PgDn scroll the pane's tmux history a page at a time, and Shift+Up/Shift+Down by the Settings `scroll step` (1, 3, 5 or 10 lines, default 3, also the wheel's step), when the pane is on its normal screen, has not claimed mouse input, and has history to show. Otherwise the agent gets them, and alt+PgUp/alt+PgDn always reach the agent. Hermes recalls earlier prompts with Up/Down.
 
 A session key is `ctrl+<letter>` (the symbols `@ \ ] ^ _` too), `alt+<letter or digit>`, or `f1` to `f12`. A key with no modifier is refused here, since it would take a character away from the agent, as are `ctrl+i`, `ctrl+m` and `ctrl+[`, which the terminal sends as tab, enter and escape. Bubble Tea, the framework the manager is built on, cannot read `ctrl+shift` combinations yet, so those are out for now. `detach` always keeps at least one key: it is the way back from a focused session.
 

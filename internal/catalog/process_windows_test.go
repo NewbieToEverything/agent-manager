@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 // A manager killed outright never reaches StopAll; the job it held closes
@@ -19,18 +21,12 @@ func TestAManagerThatDiesTakesItsCatalogServersWithIt(t *testing.T) {
 	serverFile, childFile := filepath.Join(dir, "server.pid"), filepath.Join(dir, "child.pid")
 	host := exec.Command(os.Args[0])
 	host.Env = append(os.Environ(), "CATALOG_FAKE=catalog-host", "CATALOG_SERVER_PID="+serverFile, "CATALOG_CHILD_PID="+childFile)
-	if err := host.Start(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, host.Start())
 	server, child := waitPid(t, serverFile), waitPid(t, childFile)
-	if err := host.Process.Kill(); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, host.Process.Kill())
 	_ = host.Wait()
-	for deadline := time.Now().Add(2 * time.Second); processAlive(server) || processAlive(child); time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("server %d alive %v, child %d alive %v after the manager died", server, processAlive(server), child, processAlive(child))
-		}
+	if !testenv.WaitFor(2*time.Second, func() bool { return !processAlive(server) && !processAlive(child) }) {
+		t.Fatalf("server %d alive %v, child %d alive %v after the manager died", server, processAlive(server), child, processAlive(child))
 	}
 }
 

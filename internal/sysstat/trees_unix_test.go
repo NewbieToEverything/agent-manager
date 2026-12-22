@@ -14,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestParsePSTime(t *testing.T) {
@@ -75,13 +77,9 @@ func TestTreesLeaveOutZombies(t *testing.T) {
 	parent := exec.Command(os.Args[0], "-test.run=^TestTreesLeaveOutZombies$")
 	parent.Env = append(os.Environ(), zombieParentEnv+"=1")
 	stdin, err := parent.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	stdout, err := parent.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if err := parent.Start(); err != nil {
 		t.Fatalf("start parent: %v", err)
 	}

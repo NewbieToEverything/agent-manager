@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestEnvProfilesSetMergesUnsetAndDelete(t *testing.T) {
@@ -12,9 +14,7 @@ func TestEnvProfilesSetMergesUnsetAndDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	merged, err := st.SetEnvVars("work", map[string]string{"KUBECONFIG": "/k2", "EMPTY": ""})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	want := map[string]string{"CLAUDE_CONFIG_DIR": "/home/me/.claude.work", "KUBECONFIG": "/k2", "EMPTY": ""}
 	if !reflect.DeepEqual(merged.Vars, want) {
 		t.Fatalf("merged = %v, want %v", merged.Vars, want)
@@ -23,16 +23,12 @@ func TestEnvProfilesSetMergesUnsetAndDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	profiles, err := st.EnvProfiles()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if len(profiles) != 2 || profiles[0].Name != "alpha" || profiles[1].Name != "work" || !reflect.DeepEqual(profiles[1].Vars, want) {
 		t.Fatalf("profiles = %#v", profiles)
 	}
 	unset, err := st.UnsetEnvVars("work", []string{"KUBECONFIG", "EMPTY", "NEVER_SET"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if !reflect.DeepEqual(unset.Vars, map[string]string{"CLAUDE_CONFIG_DIR": "/home/me/.claude.work"}) {
 		t.Fatalf("unset = %v", unset.Vars)
 	}
@@ -96,9 +92,7 @@ func TestLaunchEnvRefusesAProfileThatIsGone(t *testing.T) {
 
 func TestSessionAndGroupKeepTheirEnvironment(t *testing.T) {
 	st := newTestStore(t)
-	if err := st.CreateSession(Session{ID: "s1", Name: "one", Tool: "claude", Cwd: "/tmp", Group: "office", Status: "idle", Environment: "work"}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.CreateSession(Session{ID: "s1", Name: "one", Tool: "claude", Cwd: "/tmp", Group: "office", Status: "idle", Environment: "work"}))
 	got, err := st.Get("s1")
 	if err != nil || got.Environment != "work" {
 		t.Fatalf("Get = %q, %v", got.Environment, err)
@@ -107,24 +101,16 @@ func TestSessionAndGroupKeepTheirEnvironment(t *testing.T) {
 	if err != nil || len(listed) != 1 || listed[0].Environment != "work" {
 		t.Fatalf("ListSessions = %#v, %v", listed, err)
 	}
-	if err := st.AddGroup("team", "/tmp", "", "", "work"); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SetGroupEnvironment("office", "work"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.AddGroup("team", "/tmp", "", "", "work"))
+	testenv.Must(t, st.SetGroupEnvironment("office", "work"))
 	groups, err := st.Groups()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	for _, g := range groups {
 		if g.Environment != "work" {
 			t.Fatalf("group %s environment = %q", g.Name, g.Environment)
 		}
 	}
-	if err := st.RenameGroup("team", "crew"); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.RenameGroup("team", "crew"))
 	if groups, err = st.Groups(); err != nil {
 		t.Fatal(err)
 	}

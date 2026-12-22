@@ -17,6 +17,11 @@ builds:
       - arm64
     ldflags:
       - -s -w -X main.version={{.Version}}
+    # Windows binaries signed by SignPath before this run replace the fresh
+    # builds here, ahead of the archives, checksums and package manifests.
+    hooks:
+      post:
+        - cmd: sh tools/release/use-signed-windows.sh "{{ .Path }}" "{{ .Os }}" "{{ .Arch }}"
 
 archives:
   - formats: [tar.gz]

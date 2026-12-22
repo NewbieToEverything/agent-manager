@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestDecodeTimeReadsBothEncodings(t *testing.T) {
@@ -24,19 +26,13 @@ func TestDecodeTimeReadsBothEncodings(t *testing.T) {
 // two sessions started in the same second stay distinguishable and ordered.
 func TestCreatedAtKeepsSubSecondPrecision(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	t.Cleanup(func() { st.Close() })
 
 	launch := time.Now().Truncate(time.Second).Add(250 * time.Millisecond)
-	if err := st.CreateSession(Session{ID: "s1", Name: "n", Tool: "codex", Cwd: "/x", Group: "g", Status: "idle", CreatedAt: launch}); err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, st.CreateSession(Session{ID: "s1", Name: "n", Tool: "codex", Cwd: "/x", Group: "g", Status: "idle", CreatedAt: launch}))
 	got, err := st.Get("s1")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testenv.Must(t, err)
 	if got.CreatedAt.UnixNano() != launch.UnixNano() {
 		t.Fatalf("CreatedAt round-trip lost precision: got %d, want %d",
 			got.CreatedAt.UnixNano(), launch.UnixNano())

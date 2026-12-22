@@ -22,6 +22,13 @@ const (
 
 var tabLabels = [...]string{TabOverview: "Overview", TabChanges: "Changes", TabThanks: "Thanks"}
 
+func (n Notice) tabs() []string {
+	if n.Nightly {
+		return tabLabels[:TabThanks]
+	}
+	return tabLabels[:]
+}
+
 // changeFilters is the order f steps the Changes list through; "" is all.
 var changeFilters = []string{"", KindFeature, KindFix, KindOther}
 
@@ -95,7 +102,11 @@ func releaseTab(n Notice, tab Tab, filter string, width int, t Theme, mode prese
 // is on, and the notes link at the right; an available release moves the
 // link into its update bar.
 func versionLine(n Notice, width int, t Theme, mode presentation.GlyphMode) string {
-	line := chip("v"+bareVersion(n.Version), t.Accent, t) + "  " + t.Muted.Render(origin(n))
+	version := "v" + bareVersion(n.Version)
+	if n.Nightly {
+		version = "Nightly " + strings.TrimPrefix(n.Version, "nightly-")
+	}
+	line := chip(version, t.Accent, t) + "  " + t.Muted.Render(origin(n))
 	if n.URL == "" || n.IsUpdate() {
 		return line
 	}
@@ -182,9 +193,10 @@ func actionBar(key, label, right string, tone lipgloss.Color, width int, t Theme
 // cells a side, or by one in a pane too narrow for that.
 func tabStrip(n Notice, active Tab, filter string, width int, t Theme, mode presentation.GlyphMode) (strip, under string, hits []paneHit) {
 	counts := [...]int{TabChanges: changeCount(n), TabThanks: len(mergedThanks(n.Releases))}
-	texts := make([]string, len(tabLabels))
+	labels := n.tabs()
+	texts := make([]string, len(labels))
 	natural := 0
-	for index, label := range tabLabels {
+	for index, label := range labels {
 		texts[index] = label
 		if Tab(index) != TabOverview {
 			texts[index] += " " + strconv.Itoa(counts[index])
@@ -197,7 +209,7 @@ func tabStrip(n Notice, active Tab, filter string, width int, t Theme, mode pres
 	}
 	underline := lipgloss.NewStyle().Foreground(t.Accent)
 	x := 0
-	for index, label := range tabLabels {
+	for index, label := range labels {
 		tab := Tab(index)
 		lead := pad
 		if index == 0 {
