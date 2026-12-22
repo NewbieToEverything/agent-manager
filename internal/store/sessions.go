@@ -539,6 +539,37 @@ func (s *Store) ReportAgentSessionID(id, tool, agentSessionID string, launch int
 	return ReportAdopted, tx.Commit()
 }
 
+// AdoptRevivedConversation moves a revived session onto the conversation its
+// revive was asked to resume, for the launch that revive just stamped. Unlike
+// a report it never takes the conversation from another row, since the choice
+// was checked before the launch and a row that took it since keeps it.
+func (s *Store) AdoptRevivedConversation(id, tool, agentSessionID string, launch int64) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := conversationFreeExcept(tx, tool, agentSessionID, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(
+		`INSERT OR IGNORE INTO conversation_owners (conversation_id, session_id) VALUES (?, ?)`,
+		agentSessionID, id); err != nil {
+		return err
+	}
+	res, err := tx.Exec(
+		`UPDATE sessions SET agent_session_id = ?, relaunch_snapshot = ''
+		 WHERE id = ? AND tool = ? AND agent_launched_at = ?`,
+		agentSessionID, id, tool, launch)
+	if err != nil {
+		return err
+	}
+	if err := requireRow(res, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // OwnConversation records a conversation the session's agent reported from
 // outside its pane, where Claude Code's daemon runs it under the session's
 // settings after /background, /fork or the agent view. The row stays where

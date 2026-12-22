@@ -218,6 +218,9 @@ func (m Model) menuItemAt(x, y int, frame Frame) (int, bool) {
 }
 
 func (m *Model) reorderMouse(msg tea.MouseMsg, frame Frame, ctx MouseContext) Decision {
+	if m.reorder.cancelling {
+		return Decision{Consumed: true}
+	}
 	if tea.MouseEvent(msg).IsWheel() {
 		if step := presentation.WheelStep(msg); step != 0 {
 			return m.stepLifted(step)

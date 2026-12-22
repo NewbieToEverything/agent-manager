@@ -30,7 +30,7 @@ const (
 	usageMessageStatus = "message-status <message-id> [--json]"
 	usageKill          = "kill <session-id> [--json]"
 	usageDelete        = "delete <session-id> [--json]"
-	usageRevive        = "revive <session-id> [--json]"
+	usageRevive        = "revive <session-id> [--resume <conversation-id>] [--json]"
 	usageArchive       = "archive <session-id> [--restore] [--json]"
 	usageMove          = "move <session-id> <group> [--json]"
 	usageRenameSession = `rename-session <session-id> "<name>" [--json]`
@@ -58,6 +58,7 @@ type sessionCommands interface {
 	Kill(sessionID, targetID string) (sessioncmd.Session, error)
 	Delete(sessionID, targetID string) (sessioncmd.Deletion, error)
 	Revive(sessionID, targetID string) (sessioncmd.Session, error)
+	ReviveConversation(sessionID, targetID, resume string) (sessioncmd.Session, error)
 	Archive(sessionID, targetID string, archived bool) (sessioncmd.Session, error)
 	Move(sessionID, targetID, group string) (sessioncmd.Session, error)
 	RenameSession(sessionID, targetID, name string) (sessioncmd.Session, error)
@@ -398,12 +399,13 @@ func runDelete(out io.Writer, sessions sessionCommands, args []string, sessionID
 
 func runRevive(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {
 	set := newFlagSet(usageRevive)
+	resume := set.String("resume", "", "conversation id to resume instead of the one the session holds; later revives keep it")
 	asJSON := jsonFlag(set)
 	operands, err := parseCommand(out, set, args, 1, 1)
 	if err != nil {
 		return err
 	}
-	revived, err := sessions.Revive(sessionID, operands[0])
+	revived, err := sessions.ReviveConversation(sessionID, operands[0], *resume)
 	if err != nil {
 		return err
 	}

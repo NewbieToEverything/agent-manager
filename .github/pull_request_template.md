@@ -54,6 +54,10 @@ For changes with no tool-dependent behavior, say so in one sentence.
 Add before and after screenshots whenever the change can be shown visually.
 A short recording can replace them when interaction or motion matters more.
 If useful visual evidence is not possible, explain why.
+For commit-tied proof on UI or perf PRs, you can also publish to the PR Artifacts tab
+with `gh pr-artifact publish` using standard Wainmann names: `visual-diff` (TUI captures
+or `benchstat` HTML), `verification` (checks and session proof), or optional `code-tour`.
+Keep the inline summary or screenshots below while Pull Request Artifacts is in public preview.
 -->
 
 **Before:**

@@ -3,6 +3,8 @@ package tmux
 import (
 	"github.com/YoanWai/agent-manager/internal/testenv"
 	"os"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -200,5 +202,21 @@ func TestResizePinsTheAgentWindowNotTheCurrentOne(t *testing.T) {
 	}
 	if got := panes[id]; got.Width != 100 || got.Height != 30 {
 		t.Fatalf("agent pane = %dx%d, want the preview box 100x30", got.Width, got.Height)
+	}
+}
+
+func TestClientEncoding(t *testing.T) {
+	driver := &Driver{bin: Binary, socket: testSocket}
+	if args := driver.AttachCommand("enc").Args; slices.Contains(args, "-u") {
+		t.Errorf("interactive attach forces UTF-8: %q", args)
+	}
+	wantUTF8 := runtime.GOOS != "windows"
+	for _, args := range [][]string{
+		driver.command("list-panes", "-a").Args,
+		driver.commandContext(t.Context(), "-C", "attach-session", "-t", "am_enc").Args,
+	} {
+		if slices.Contains(args, "-u") != wantUTF8 {
+			t.Errorf("%q: want -u present = %t", args, wantUTF8)
+		}
 	}
 }

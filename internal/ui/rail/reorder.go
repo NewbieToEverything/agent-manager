@@ -2,6 +2,7 @@ package rail
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	tea "github.com/charmbracelet/bubbletea"
@@ -15,7 +16,7 @@ func (m *Model) requestReorder(delta int) Decision {
 	if row.isRoot() {
 		return Decision{Consumed: true, Error: "root stays at the top of the list"}
 	}
-	if row.host != "" {
+	if row.host != "" && row.kind != ConnectionRow {
 		return Decision{Consumed: true, Error: RemoteRefusal("reorder")}
 	}
 	request, ok := m.swapRequest(row, delta)
@@ -24,8 +25,11 @@ func (m *Model) requestReorder(delta int) Decision {
 		if delta > 0 {
 			edge = "bottom"
 		}
-		if row.kind == SessionRow {
+		switch row.kind {
+		case SessionRow:
 			what = "session"
+		case ConnectionRow:
+			what = "connection"
 		}
 		return Decision{Consumed: true, Error: fmt.Sprintf("%s already at the %s of its level", what, edge)}
 	}
@@ -37,7 +41,10 @@ func (m Model) swapRequest(row treeRow, delta int) (Mutation, bool) {
 	if !ok {
 		return Mutation{}, false
 	}
-	if row.kind == GroupRow {
+	switch row.kind {
+	case ConnectionRow:
+		return Mutation{Kind: SwapConnection, Host: row.host, TargetHost: target.host, Lift: m.reorder.lift, OffsetDelta: delta}, true
+	case GroupRow:
 		return Mutation{
 			Kind:          SwapGroup,
 			Path:          row.group,
@@ -63,6 +70,12 @@ func (m Model) visibleReorderTarget(row treeRow, delta int) (treeRow, bool) {
 	}
 	for index := m.cursor + step; index >= 0 && index < len(m.rows); index += step {
 		candidate := m.rows[index]
+		if row.kind == ConnectionRow {
+			if candidate.kind == ConnectionRow {
+				return candidate, true
+			}
+			continue
+		}
 		if candidate.isRoot() || candidate.host != row.host {
 			continue
 		}
@@ -81,6 +94,21 @@ func (m Model) visibleReorderTarget(row treeRow, delta int) (treeRow, bool) {
 
 func (m Model) knownGroupSiblings(parent string) []string {
 	return append([]string(nil), childIndex(groupClosure(m.snapshot.Groups, m.snapshot.Sessions), m.snapshot.Groups)[parent]...)
+}
+
+func (m *Model) ApplyConnectionOrder(request Mutation, hosts []Host) Decision {
+	snapshot := m.snapshot
+	snapshot.Hosts = hosts
+	m.Reconcile(snapshot)
+	if m.reorder.active && request.Lift == m.reorder.lift {
+		swaps := m.reorder.connectionSwaps
+		if len(swaps) > 0 && swaps[len(swaps)-1].Host == request.Host && swaps[len(swaps)-1].TargetHost == request.TargetHost {
+			m.reorder.connectionSwaps = swaps[:len(swaps)-1]
+		} else {
+			m.reorder.connectionSwaps = append(swaps, request)
+		}
+	}
+	return m.ApplyMutation(request, nil)
 }
 
 func (m *Model) ApplyMutation(request Mutation, mutationErr error) Decision {
@@ -105,11 +133,12 @@ func (m *Model) ApplyMutation(request Mutation, mutationErr error) Decision {
 			return Decision{Consumed: true, Refresh: request.Refresh, Selection: selectedOf(m), Mutations: []Mutation{m.saveFolds()}}
 		}
 	}
-	if request.OffsetDelta != 0 && m.reorder.active {
+	sameLift := request.Kind != SwapConnection || request.Lift == m.reorder.lift
+	if request.OffsetDelta != 0 && m.reorder.active && sameLift {
 		m.reorder.offset += request.OffsetDelta
 		m.reorder.moved = true
 	}
-	if request.FinishReorder {
+	if request.FinishReorder && sameLift {
 		m.finishReorder()
 	}
 	m.rebuildRows()
@@ -159,6 +188,13 @@ func (m *Model) swapGroupLocal(path, targetPath string) {
 	}
 }
 
+func (m *Model) swapConnectionLocal(name, targetName string) {
+	hosts := m.snapshot.Hosts
+	current := slices.IndexFunc(hosts, func(host Host) bool { return host.Name == name })
+	target := slices.IndexFunc(hosts, func(host Host) bool { return host.Name == targetName })
+	hosts[current], hosts[target] = hosts[target], hosts[current]
+}
+
 func (m *Model) enterReorder(key string) {
 	m.lifts++
 	m.menu = rowMenu{}
@@ -170,6 +206,14 @@ func (m *Model) finishReorder() { m.reorder = reorderState{} }
 func (m *Model) reorderKey(msg tea.KeyMsg, ctx KeyContext) Decision {
 	key := keybind.Normalize(msg.String())
 	action, _ := ctx.ListKeys.ActionFor(key)
+	// A lift cancelled while its move saves waits for the undo; only
+	// quitting still goes through, and it leaves the lift to that undo.
+	if m.reorder.cancelling && key != "esc" {
+		if action == keybind.Quit {
+			return m.intent(Quit)
+		}
+		return Decision{Consumed: true}
+	}
 	switch {
 	case action == keybind.Quit:
 		m.finishReorder()
@@ -178,11 +222,16 @@ func (m *Model) reorderKey(msg tea.KeyMsg, ctx KeyContext) Decision {
 		m.finishReorder()
 		return Decision{Consumed: true}
 	case key == "esc":
-		requests := m.planUndo()
-		if len(requests) == 0 {
-			m.finishReorder()
+		if ctx.Saving {
+			// The drag ends here, so letting the button go does not
+			// commit the lift and drop the cancel still waiting.
+			m.reorder.cancelling = true
+			m.reorder.dragging = false
+			m.reorder.drop = nil
+			m.reorder.autoscroll = autoscrollState{}
+			return Decision{Consumed: true}
 		}
-		return Decision{Consumed: true, Mutations: requests}
+		return m.cancelReorder()
 	case key == "up" || action == keybind.Up || action == keybind.ReorderUp:
 		return m.stepLifted(-1)
 	case key == "down" || action == keybind.Down || action == keybind.ReorderDown:
@@ -190,6 +239,24 @@ func (m *Model) reorderKey(msg tea.KeyMsg, ctx KeyContext) Decision {
 	default:
 		return Decision{Consumed: true}
 	}
+}
+
+// SettleCancel runs an Escape that arrived while a move was saving; the
+// host calls it once nothing is.
+func (m *Model) SettleCancel() (Decision, bool) {
+	if !m.reorder.active || !m.reorder.cancelling {
+		return Decision{}, false
+	}
+	return m.cancelReorder(), true
+}
+
+func (m *Model) cancelReorder() Decision {
+	m.reorder.cancelling = false
+	requests := m.planUndo()
+	if len(requests) == 0 {
+		m.finishReorder()
+	}
+	return Decision{Consumed: true, Mutations: requests}
 }
 
 func (m *Model) stepLifted(delta int) Decision {
@@ -207,6 +274,16 @@ func (m *Model) stepLifted(delta int) Decision {
 }
 
 func (m Model) planUndo() []Mutation {
+	if row, ok := m.row(); ok && row.kind == ConnectionRow {
+		var requests []Mutation
+		for index := len(m.reorder.connectionSwaps) - 1; index >= 0; index-- {
+			request := m.reorder.connectionSwaps[index]
+			request.OffsetDelta = -request.OffsetDelta
+			request.FinishReorder = index == 0
+			requests = append(requests, request)
+		}
+		return requests
+	}
 	scratch := m
 	scratch.snapshot = cloneSnapshot(m.snapshot)
 	scratch.rows = append([]treeRow(nil), m.rows...)
@@ -235,9 +312,12 @@ func (m Model) planUndo() []Mutation {
 }
 
 func (m *Model) applyPlannedSwap(request Mutation) {
-	if request.Kind == SwapSession {
+	switch request.Kind {
+	case SwapSession:
 		m.swapSessionLocal(request.SessionID, request.TargetID)
-	} else {
+	case SwapConnection:
+		m.swapConnectionLocal(request.Host, request.TargetHost)
+	default:
 		m.materializeGroupsLocal(request.GroupSiblings)
 		m.swapGroupLocal(request.Path, request.TargetPath)
 	}

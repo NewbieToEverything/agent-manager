@@ -949,7 +949,7 @@ func quits(msg tea.Msg) bool {
 		return isQuit
 	}
 	for _, part := range batch {
-		if quits(part()) {
+		if part != nil && quits(part()) {
 			return true
 		}
 	}

@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -112,14 +111,6 @@ func requireRow(res sql.Result, id string) error {
 		return fmt.Errorf("session %s: %w", id, ErrSessionGone)
 	}
 	return nil
-}
-
-// escapeLike escapes the LIKE metacharacters so a group path is matched
-// literally in a `? || '/%'` prefix pattern, paired with ESCAPE '\'. Group
-// names may contain '_' or '%', which LIKE would otherwise treat as
-// wildcards and let one group's subtree bleed into another's.
-func escapeLike(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
 func boolToInt(b bool) int {

@@ -170,7 +170,7 @@ func TestRelaunchInPaneResumesTheStoredConversationUnderItsStampedLaunch(t *test
 		t.Fatalf("report: %v %v", result, err)
 	}
 	tool := testConfigTool(t, "reporter")
-	relaunched, _, err := RelaunchInPane(h.driver, h.store, hooks.NewManager(t.TempDir()), nil, created.ID, tool, "")
+	relaunched, _, err := RelaunchInPane(h.driver, h.store, hooks.NewManager(t.TempDir()), nil, created.ID, tool, "", resumeOverride{})
 	if err != nil {
 		t.Fatalf("RelaunchInPane: %v", err)
 	}

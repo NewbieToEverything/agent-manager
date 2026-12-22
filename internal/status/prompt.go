@@ -1,6 +1,7 @@
 package status
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -185,6 +186,17 @@ func RuneAtColumn(line []rune, column int) int {
 type PromptRules struct {
 	Engine *Engine
 	Tool   string
+}
+
+var shellPromptWithAttachedMarker = regexp.MustCompile(`^[a-zA-Z0-9_.-]+@[a-zA-Z0-9_.-]+:[^\s$#]*[$#]$`)
+
+// EmptyShellPromptAtCaret recognizes a shell prompt whose marker touches
+// the path. Captures can omit the separator and spaces typed after it,
+// so the cursor must be exactly one cell past the marker.
+func (r PromptRules) EmptyShellPromptAtCaret(row string, caretX int) bool {
+	prompt := strings.TrimSuffix(row, " ")
+	return r.Tool == "terminal" && shellPromptWithAttachedMarker.MatchString(prompt) &&
+		caretX == ansi.StringWidth(prompt)+1
 }
 
 func (r PromptRules) InputPrefix(row string) (string, bool) {

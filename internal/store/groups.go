@@ -78,18 +78,17 @@ func (s *Store) RenameGroup(oldPath, newPath string) error {
 		return err
 	}
 	defer tx.Rollback()
-	likeOld := escapeLike(oldPath)
 	_, err = tx.Exec(
 		`UPDATE groups SET name = ? || substr(name, length(?)+1)
-		 WHERE name = ? OR name LIKE ? || '/%' ESCAPE '\'`,
-		newPath, oldPath, oldPath, likeOld)
+		 WHERE name = ? OR instr(name, ?) = 1`,
+		newPath, oldPath, oldPath, oldPath+"/")
 	if err != nil {
 		return err
 	}
 	_, err = tx.Exec(
 		`UPDATE sessions SET group_name = ? || substr(group_name, length(?)+1)
-		 WHERE group_name = ? OR group_name LIKE ? || '/%' ESCAPE '\'`,
-		newPath, oldPath, oldPath, likeOld)
+		 WHERE group_name = ? OR instr(group_name, ?) = 1`,
+		newPath, oldPath, oldPath, oldPath+"/")
 	if err != nil {
 		return err
 	}
@@ -159,9 +158,9 @@ func (s *Store) RemoveGroup(path string) (removedGroups, movedSessions []string,
 		return nil, nil, ErrGroupNotFound
 	}
 	held, err := txStrings(tx,
-		`SELECT id FROM sessions WHERE group_name = ? OR group_name LIKE ? || '/%' ESCAPE '\'
+		`SELECT id FROM sessions WHERE group_name = ? OR instr(group_name, ?) = 1
 		 ORDER BY group_name, parent_id, sort_order`,
-		path, escapeLike(path))
+		path, path+"/")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -276,7 +275,8 @@ func EffectivelyArchived(archived map[string]bool, path string) bool {
 }
 
 // inSubtree reports whether a group path is the root itself or any group
-// nested under it.
+// nested under it. The SQL queries use instr to match the same literal,
+// case-sensitive prefix. SQLite's LIKE also matches other capitalizations.
 func inSubtree(path, root string) bool {
 	return path == root || strings.HasPrefix(path, root+"/")
 }
@@ -366,15 +366,14 @@ func (s *Store) SetGroupArchived(path string, archived bool) error {
 	}
 	defer tx.Rollback()
 	flag := boolToInt(archived)
-	likePath := escapeLike(path)
 	if _, err := tx.Exec(
-		`UPDATE groups SET archived = ? WHERE name = ? OR name LIKE ? || '/%' ESCAPE '\'`,
-		flag, path, likePath); err != nil {
+		`UPDATE groups SET archived = ? WHERE name = ? OR instr(name, ?) = 1`,
+		flag, path, path+"/"); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(
-		`UPDATE sessions SET archived = ? WHERE group_name = ? OR group_name LIKE ? || '/%' ESCAPE '\'`,
-		flag, path, likePath); err != nil {
+		`UPDATE sessions SET archived = ? WHERE group_name = ? OR instr(group_name, ?) = 1`,
+		flag, path, path+"/"); err != nil {
 		return err
 	}
 	if !archived {

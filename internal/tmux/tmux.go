@@ -159,6 +159,12 @@ var ConfigFile string
 // with it. tmux requires -L <socket> before the command word.
 func SocketArgs(socket string, a ...string) []string {
 	args := []string{"-L", socket}
+	// Without a UTF-8 locale tmux replaces non-ASCII text with underscores,
+	// even in pane paths. Only an interactive attach writes to the user's
+	// terminal. A control client starts with -C and the manager reads it.
+	if runtime.GOOS != "windows" && a[0] != "attach-session" {
+		args = append(args, "-u")
+	}
 	if ConfigFile != "" && runtime.GOOS != "windows" {
 		args = append(args, "-f", ConfigFile)
 	}

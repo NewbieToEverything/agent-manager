@@ -253,18 +253,11 @@ func TestStopAllEndsACLIMidAnswer(t *testing.T) {
 		_, err := Fetch(context.Background(), "codex", os.Args[0], t.TempDir())
 		done <- err
 	}()
-	var pid int
-	if !testenv.WaitFor(10*time.Second, func() bool {
-		running.Lock()
-		defer running.Unlock()
-		for proc := range running.procs {
-			pid = proc.cmd.Process.Pid
-		}
-		return pid != 0
-	}) {
-		t.Fatal("the CLI never started")
-	}
+	pid := waitRunningPid(t)
 	StopAll()
+	if processAlive(pid) {
+		t.Fatalf("process %d outlived StopAll", pid)
+	}
 	select {
 	case err := <-done:
 		if err == nil {
@@ -272,9 +265,6 @@ func TestStopAllEndsACLIMidAnswer(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Fetch still waits on a stopped CLI")
-	}
-	if processAlive(pid) {
-		t.Fatalf("process %d outlived StopAll", pid)
 	}
 }
 
@@ -290,8 +280,11 @@ func TestStopAllKillsAChildThatIgnoresTheStop(t *testing.T) {
 		_, err := Fetch(context.Background(), "codex", os.Args[0], t.TempDir())
 		done <- err
 	}()
-	child := waitPid(t, pidFile)
+	child, server := waitPid(t, pidFile), waitRunningPid(t)
 	StopAll()
+	if processAlive(server) {
+		t.Fatalf("server %d outlived StopAll", server)
+	}
 	<-done
 	if !testenv.WaitFor(2*time.Second, func() bool { return !processAlive(child) }) {
 		t.Fatalf("child %d outlived StopAll", child)
@@ -315,6 +308,23 @@ func TestStopAllKillsAChildItsServerLeftBehind(t *testing.T) {
 	if !testenv.WaitFor(2*time.Second, func() bool { return !processAlive(child) }) {
 		t.Fatalf("child %d outlived StopAll", child)
 	}
+}
+
+// waitRunningPid returns the pid of the CLI a Fetch started.
+func waitRunningPid(t *testing.T) int {
+	t.Helper()
+	var pid int
+	if !testenv.WaitFor(10*time.Second, func() bool {
+		running.Lock()
+		defer running.Unlock()
+		for proc := range running.procs {
+			pid = proc.cmd.Process.Pid
+		}
+		return pid != 0
+	}) {
+		t.Fatal("the CLI never started")
+	}
+	return pid
 }
 
 // waitPid reads the pid a fake publishes at path once it is there.

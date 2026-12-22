@@ -23,9 +23,10 @@ type Precondition struct {
 // parent moved, the group path a move produced, and a label failure worth a
 // status line.
 type Result struct {
-	Sessions []store.Session
-	Warning  error
-	NewPath  string
+	Connections []store.Connection
+	Sessions    []store.Session
+	Warning     error
+	NewPath     string
 }
 
 type Writer struct {
@@ -71,6 +72,8 @@ func (w Writer) Apply(mutation uirail.Mutation, placement Precondition) (Result,
 		err = w.store.SwapSessionOrder(mutation.SessionID, mutation.TargetID)
 	case uirail.SwapGroup:
 		err = w.store.SwapGroupOrder(mutation.Path, mutation.TargetPath, mutation.GroupSiblings...)
+	case uirail.SwapConnection:
+		result.Connections, err = w.store.SwapConnectionOrder(mutation.Host, mutation.TargetHost)
 	case uirail.PlaceSession:
 		err = w.store.PlaceSession(mutation.SessionID, mutation.Group, mutation.ParentID)
 	case uirail.PlaceSessionBefore:

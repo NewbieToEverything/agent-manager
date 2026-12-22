@@ -107,13 +107,8 @@ func TestForkSelectedSessionCreatesNamedSibling(t *testing.T) {
 	stored, err := m.services.store.Get(forkedID)
 	testenv.Must(t, err)
 
-	var raw []byte
-	testenv.WaitFor(2*time.Second, func() bool {
-		raw, err = os.ReadFile(argsFile)
-		return err == nil
-	})
-	testenv.Must(t, err)
-	got := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	raw := readWhenWritten(t, argsFile)
+	got := strings.Split(strings.TrimSpace(raw), "\n")
 	want := []string{"source-conversation", stored.AgentSessionID, "child fork"}
 	if len(got) != len(want) {
 		t.Fatalf("fork args = %q", raw)
@@ -747,14 +742,8 @@ func TestForkInSourceOpensTheForkTheSourceMade(t *testing.T) {
 	if forked.ID == "" || forked.AgentSessionID != "fork-conversation" {
 		t.Fatalf("forked session = %+v, want it bound to fork-conversation", forked)
 	}
-	var raw []byte
-	var err error
-	testenv.WaitFor(2*time.Second, func() bool {
-		raw, err = os.ReadFile(argsFile)
-		return err == nil
-	})
-	if err != nil || strings.TrimSpace(string(raw)) != "fork-conversation" {
-		t.Fatalf("fork command args = %q, err = %v; want fork-conversation", raw, err)
+	if got := strings.TrimSpace(readWhenWritten(t, argsFile)); got != "fork-conversation" {
+		t.Fatalf("fork command args = %q, want fork-conversation", got)
 	}
 }
 

@@ -102,6 +102,7 @@ type fakeSessionCommands struct {
 	releasedPaths []string
 	reservations  []sessioncmd.Reservation
 	revivedID     string
+	revivedResume string
 	killedID      string
 	focusedID     string
 	focusEntered  bool
@@ -171,6 +172,11 @@ func (f *fakeSessionCommands) Read(_ string, id string) (sessioncmd.SessionScree
 func (f *fakeSessionCommands) Revive(_ string, id string) (sessioncmd.Session, error) {
 	f.revivedID = id
 	return f.created, f.err
+}
+
+func (f *fakeSessionCommands) ReviveConversation(sessionID, id, resume string) (sessioncmd.Session, error) {
+	f.revivedResume = resume
+	return f.Revive(sessionID, id)
 }
 
 func (f *fakeSessionCommands) Kill(_ string, id string) (sessioncmd.Session, error) {
@@ -1515,5 +1521,44 @@ func TestCreateSessionForwardsSessionPreset(t *testing.T) {
 	result = callTool(t, session, "create_session", map[string]any{})
 	if result.IsError || fake.createdOpts.Preset != "" {
 		t.Fatalf("omitted preset: %+v %+v", result, fake.createdOpts)
+	}
+}
+
+func TestReviveSessionForwardsTheResumeConversation(t *testing.T) {
+	fake := &fakeSessionCommands{created: sessioncmd.Session{ID: "a1b2c3d4", Name: "payments-retry", AgentSessionID: "conv-new"}}
+	session := connectServer(t, newServer(t.TempDir(), "abc123", "test", true, &fakeTerminalCommands{}, fake, &fakeReporter{}))
+
+	text, isError := callText(t, session, "revive_session", map[string]any{"session_id": "a1b2c3d4", "resume": "conv-new"})
+	if isError || !strings.Contains(text, "on conversation conv-new") {
+		t.Fatalf("revive_session with resume = %q (error %v)", text, isError)
+	}
+	if fake.revivedID != "a1b2c3d4" || fake.revivedResume != "conv-new" {
+		t.Fatalf("revive got id %q resume %q", fake.revivedID, fake.revivedResume)
+	}
+	fake.revivedResume = "unset"
+	if _, isError := callText(t, session, "revive_session", map[string]any{"session_id": "a1b2c3d4"}); isError {
+		t.Fatal("revive_session returned an error")
+	}
+	if fake.revivedResume != "" {
+		t.Fatalf("plain revive passed resume %q", fake.revivedResume)
+	}
+}
+
+func TestRemoteReviveSessionForwardsTheResumeConversation(t *testing.T) {
+	remoteSession := sessioncmd.Session{ID: "r1", Name: "remote-worker", Tool: "claude", Status: "idle", AgentSessionID: "conv-new"}
+	f := newRemoteFixture(t, "cafe", func(destination string, words []string) ([]byte, []byte, error) {
+		return mustJSON(t, remoteSession), nil, nil
+	})
+	text, isError := callText(t, f.session, "revive_session", map[string]any{"session_id": "gpu::r1", "resume": "conv-new"})
+	if isError || !strings.Contains(text, "revived remote-worker (id gpu::r1)") {
+		t.Fatalf("remote revive_session = %q (error %v)", text, isError)
+	}
+	calls := f.hosts.recorded()
+	want := []string{"revive", "--json", "--resume=conv-new", "--", "r1"}
+	if len(calls) != 1 || !reflect.DeepEqual(calls[0].words, want) {
+		t.Fatalf("remote calls = %+v, want one running %q", calls, want)
+	}
+	if f.local.revivedID != "" {
+		t.Fatalf("a routed revive also ran locally on %q", f.local.revivedID)
 	}
 }

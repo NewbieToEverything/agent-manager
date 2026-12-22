@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -90,6 +91,52 @@ func (s *Store) UpdateConnection(name string, next Connection) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// SwapConnectionOrder exchanges two connections' places in the list. Every
+// position is rewritten, since an import can leave two rows on the same one.
+func (s *Store) SwapConnectionOrder(name, target string) ([]Connection, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.Query(`SELECT name, destination, binary FROM connections ORDER BY position, name`)
+	if err != nil {
+		return nil, err
+	}
+	var connections []Connection
+	for rows.Next() {
+		var conn Connection
+		if err := rows.Scan(&conn.Name, &conn.Destination, &conn.Binary); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		connections = append(connections, conn)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	from := slices.IndexFunc(connections, func(conn Connection) bool { return conn.Name == name })
+	to := slices.IndexFunc(connections, func(conn Connection) bool { return conn.Name == target })
+	if from < 0 {
+		return nil, fmt.Errorf("connection %q: %w", name, ErrConnectionNotFound)
+	}
+	if to < 0 {
+		return nil, fmt.Errorf("connection %q: %w", target, ErrConnectionNotFound)
+	}
+	connections[from], connections[to] = connections[to], connections[from]
+	for position, conn := range connections {
+		if _, err := tx.Exec(`UPDATE connections SET position = ? WHERE name = ?`, position, conn.Name); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return connections, nil
 }
 
 // DeleteConnection drops the connection and who opened its terminals, so a

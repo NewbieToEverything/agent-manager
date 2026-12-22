@@ -214,17 +214,24 @@ func (p *process) stop() {
 		close(p.quit)
 		_ = p.stdin.Close()
 		p.tree.term()
-		select {
-		case <-p.exited:
-		case <-time.After(2 * time.Second):
-		}
+		p.awaitExit()
 		// Whether or not the server went, a child it left can still be
 		// running, so the whole tree ends here.
 		p.tree.close()
+		// The kill returns before the process is gone.
+		p.awaitExit()
 		running.Lock()
 		delete(running.procs, p)
 		running.Unlock()
 	})
+}
+
+// awaitExit is bounded, since a child that left the tree can hold stdout open.
+func (p *process) awaitExit() {
+	select {
+	case <-p.exited:
+	case <-time.After(2 * time.Second):
+	}
 }
 
 // secret keeps other local processes off a server this package starts.

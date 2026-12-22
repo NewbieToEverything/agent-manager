@@ -54,13 +54,47 @@ The mouse works across the whole manager. The wheel moves the cursor, a click on
 
 ![Mouse demo with the geometric marks used by Advanced mode: the wheel moves the cursor, clicks focus and leave sessions, the ⠿ handle drags rows, and […] opens row actions](docs/demo-mouse.gif)
 
-The tools you use alongside agents live in the same list: `T` opens a shell under the selected agent, or in the selected group, for builds, Git, and one-off commands. An agent can spawn another, send it a message, and wait until it is done: every MCP-capable session carries those tools on launch.
+The tools you use alongside agents live in the same list: `T` opens a shell under the selected agent, or in the selected group, for builds, Git, and one-off commands.
 
 Save named instructions in Settings and reuse them from the New Session form, the quick prompt, a focused session, `spawn --saved`, `send --saved`, or `create_session`. See [Saved prompts](docs/usage.md#saved-prompts).
 
 Not here yet: cost tracking.
 
 **Jump to:** [Install](#install) · [Usage](#usage) · [Keys](docs/usage.md#keys) · [Diff review](docs/usage.md#diff-review) · [Configuration](docs/configuration.md) · [Docs site](https://agent-manager.dev/docs/)
+
+## Agents working together
+
+Agents can hand off work to each other, across CLIs. Ask in plain words, such as "start a Codex agent in its own worktree to fix the login bug, wait for it, then review its diff". Every MCP-capable CLI gets the tools for it on launch, and the same commands work in a terminal you open with `T`, from inside your project's Git repository:
+
+```bash
+agent-manager spawn --tool codex --name api-login-fix --worktree --prompt "Fix the token expiry check in the login API"
+agent-manager send <session-id> "Add a test for the expired token too"
+agent-manager wait <session-id> --timeout 5m
+```
+
+- **Hand off work.** `spawn` starts another agent on its own task. `send` queues a message and types it in once that agent is at rest, so it never lands on an approval prompt.
+- **Wait for the result.** `wait` returns when the other agent stops working or needs an answer, or when its timeout runs out.
+- **Share a task list.** Agents create, claim and finish tasks with `agent-manager task`. A task can depend on others, and only one agent can claim it.
+- **Share a checkout.** `agent-manager reserve` lists the files an agent is about to edit and reports conflicts with other agents' reservations. It is advisory and blocks nothing. See [File reservations](docs/usage.md#file-reservations).
+
+Agents coordinate only when you ask. The **coordination** row in Settings lets them do it on their own. See [Spawning and steering other agents](docs/usage.md#spawning-and-steering-other-agents).
+
+## Multiple accounts and subscriptions
+
+Every session runs on the login its CLI already has, so your Claude, ChatGPT and other subscriptions work side by side. To run two accounts of the same CLI, such as work and personal, give the second one its own config folder in an environment profile:
+
+```bash
+mkdir -p ~/.claude-work ~/.codex-work
+agent-manager env set claude-work CLAUDE_CONFIG_DIR="$HOME/.claude-work"
+agent-manager env set codex-work CODEX_HOME="$HOME/.codex-work"
+agent-manager spawn --tool claude --env claude-work
+```
+
+Sign in once in that session, and every session on the profile uses that account. Pick a profile on the `n` form, or set it as a group's default so new sessions in the group start on it. See [Environment profiles](docs/usage.md#environment-profiles).
+
+Use accounts that are yours, and check each vendor's terms first, since some allow one account per person.
+
+Coming soon: adding and switching accounts from the UI ([#1324](https://github.com/wainmann/agent-manager/issues/1324)).
 
 ## Supported tools
 

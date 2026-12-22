@@ -81,6 +81,31 @@ func TestCapturePanesReadsEveryPaneInOneInvocation(t *testing.T) {
 	}
 }
 
+func TestPaneDirectoryKeepsNonASCIIWithoutALocale(t *testing.T) {
+	driver := requireTmux(t)
+	for _, name := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+		t.Setenv(name, "")
+	}
+	dir := filepath.Join(t.TempDir(), "Über·dir")
+	testenv.Must(t, os.Mkdir(dir, 0o755))
+	dir, err := filepath.EvalSymlinks(dir)
+	testenv.Must(t, err)
+	id := "utf" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
+	testenv.Must(t, driver.Create(id, dir, "exec sleep 30", nil, 0, 0))
+	t.Cleanup(func() { driver.Kill(id) })
+
+	panes, err := driver.Panes()
+	if err != nil {
+		t.Fatalf("Panes: %v", err)
+	}
+	if got := panes[id].Path; got != dir {
+		t.Errorf("Panes path = %q, want %q", got, dir)
+	}
+	if got, err := driver.PaneCurrentPath(id); err != nil || got != dir {
+		t.Errorf("PaneCurrentPath = %q, %v, want %q", got, err, dir)
+	}
+}
+
 // A history capture its caller gave up on returns at once, instead of
 // holding a quote pass or a reply copy until the tmux child gives up.
 func TestCapturePaneHistoryContextStopsWithItsContext(t *testing.T) {
