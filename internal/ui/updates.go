@@ -1,6 +1,7 @@
 package ui
 
 import (
+	uifocus "github.com/YoanWai/agent-manager/internal/ui/focus"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -8,6 +9,12 @@ import (
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if key, ok := msg.(tea.KeyMsg); ok && m.routeQuit(key) == quitNow {
 		return m.requestQuit()
+	}
+	if m.env.colorStartup.active {
+		switch msg.(type) {
+		case tea.KeyMsg, tea.MouseMsg, uifocus.ExtendedKeyMsg:
+			return m, nil
+		}
 	}
 	if m.effects.Quitting {
 		switch msg.(type) {
@@ -32,6 +39,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 var messageRoutes = []func(*Model, tea.Msg) (tea.Model, tea.Cmd, bool){
+	(*Model).routeColorMsg,
 	(*Model).routeEffectMsg,
 	(*Model).routeSpawnMsg,
 	(*Model).routeSetupMsg,

@@ -154,7 +154,9 @@ func (m *Model) routeResizeMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	m.layout.height = size.Height
 	// Re-assert the terminal backdrop: a reattach or a fresh outer terminal
 	// delivers a size message and may carry stale colors.
-	SyncTerminalColors()
+	if !m.env.colorStartup.active {
+		m.syncTerminalColors()
+	}
 	m.publishPaneSize()
 	m.resizeSessions()
 	if m.fullFocus() {

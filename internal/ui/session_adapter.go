@@ -537,7 +537,7 @@ func (m *Model) attachDone(msg attachDoneMsg) tea.Cmd {
 	// An agent that repainted the terminal background for itself leaves it on
 	// ours; the resume's WindowSizeMsg skips its own sync when the size is
 	// unchanged, so the detach restores the theme's here.
-	SyncTerminalColors()
+	m.syncTerminalColors()
 	// The attach client sized the window to the full terminal and tmux keeps
 	// that size on detach; pin it back to the current layout's box so the
 	// capture is not clipped on the right.
@@ -665,7 +665,7 @@ func (m *Model) routeEditorMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			// The terminal comes back from an editor the way it comes back
 			// from an attach: painted in the editor's background, and
 			// without the mouse reporting focus mode armed on the way in.
-			SyncTerminalColors()
+			m.syncTerminalColors()
 			if m.focused() {
 				resume = tea.EnableMouseAllMotion
 			}

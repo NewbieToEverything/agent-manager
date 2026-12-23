@@ -74,3 +74,17 @@ func ResolveStartup(st Setting) string {
 	}
 	return Auto(stored, systheme.Detect())
 }
+
+// ResolveStartupNoTTY uses only the desktop or environment preference.
+func ResolveStartupNoTTY(st Setting) (string, systheme.Scheme) {
+	stored := StoredName(st)
+	if !AutoEnabled(st) {
+		return stored, systheme.SchemeUnknown
+	}
+	osScheme := systheme.DetectOS()
+	scheme := osScheme
+	if scheme == systheme.SchemeUnknown {
+		scheme = systheme.DetectEnv()
+	}
+	return Auto(stored, scheme), osScheme
+}

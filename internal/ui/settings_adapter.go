@@ -5,7 +5,6 @@ import (
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/store"
-	"github.com/YoanWai/agent-manager/internal/systheme"
 	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	uiframe "github.com/YoanWai/agent-manager/internal/ui/frame"
 	uinotices "github.com/YoanWai/agent-manager/internal/ui/notices"
@@ -112,10 +111,10 @@ func (m *Model) runSettingsResult(d *uisettings.State, result uisettings.Result)
 	switch {
 	case result.Palette:
 		if result.DetectTheme {
-			d.ShowTheme(uitheme.Auto(d.ManualTheme, m.liveScheme(systheme.Detect)))
+			d.ShowTheme(uitheme.Auto(d.ManualTheme, m.resolveAutoScheme()))
 		}
 		applyTheme(uitheme.Palettes[d.ThemeIndex])
-		SyncTerminalColors()
+		m.syncTerminalColors()
 		return m.syncPaneTheme()
 	case result.Glyphs:
 		m.prefs.glyphMode = d.GlyphMode
@@ -579,7 +578,7 @@ func (h settingsLoadHost) RebuildSettings(result uipersist.LoadResult, generatio
 	if d := card.State(); !d.ThemeAuto && uitheme.Current().Name != d.ManualTheme {
 		d.ShowTheme(d.ManualTheme)
 		applyTheme(uitheme.Palettes[d.ThemeIndex])
-		SyncTerminalColors()
+		m.syncTerminalColors()
 		follow = m.syncPaneTheme()
 	}
 	card.State().MarkBaseline()

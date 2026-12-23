@@ -17,7 +17,7 @@ import (
 // An open row menu asks for every motion, pressed or not, so hovering an
 // entry can light it up, and so does focus, so hovering a link shows the hand.
 func (m *Model) syncMouseCapture() tea.Cmd {
-	release := m.prefs.mouseDisabled && !m.focused()
+	release := m.env.colorStartup.active || (m.prefs.mouseDisabled && !m.focused())
 	hover := !release && (m.focused() || m.base == baseList && m.rail.MenuOpen())
 	if release == m.mouse.released && hover == m.mouse.hover {
 		return nil

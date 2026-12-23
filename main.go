@@ -27,7 +27,6 @@ import (
 	"github.com/YoanWai/agent-manager/internal/notify"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/stderrlog"
-	"github.com/YoanWai/agent-manager/internal/systheme"
 	"github.com/YoanWai/agent-manager/internal/termseq"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/YoanWai/agent-manager/internal/ui"
@@ -406,22 +405,20 @@ func run(reporter *crashreport.Reporter) (resultErr error) {
 		return err
 	}
 
-	// Mouse reporting claims the wheel for the app, so a notch neither
-	// scrolls the host's scrollback out from under the manager nor arrives
-	// as an arrow key that walks the session cursor. Alternate scroll is
-	// cleared too: a crashed earlier run can leave it set.
+	// The model claims mouse reporting after startup sampling. Clear
+	// alternate scroll as well: a crashed earlier run can leave it set.
+	model.PrepareTerminal()
+	input, relay := inputOption(model)
 	program := tea.NewProgram(crashModel{Model: model, reporter: reporter},
 		tea.WithAltScreen(),
 		tea.WithFPS(120),
-		tea.WithMouseCellMotion(),
 		tea.WithOutput(model.CursorOutput(os.Stdout)),
 		tea.WithFilter(programFilter),
-		inputOption(),
+		input,
 	)
 	if err := ui.DisableAlternateScroll(); err != nil {
 		return err
 	}
-	ui.SetHostPalette(systheme.QueryPalette())
 	if err := ui.EnableColorSchemeReports(); err != nil {
 		return err
 	}
@@ -429,8 +426,12 @@ func run(reporter *crashreport.Reporter) (resultErr error) {
 	// the manager runs, so window padding outside the cell grid matches the
 	// frame. Under a hosting tmux they stay the session's own.
 	ui.EnableTerminalPassthrough()
-	ui.SyncTerminalColors()
 	ctx, cancel := context.WithCancel(context.Background())
+	if relay != nil {
+		go relay(ctx, program.Send)
+	} else {
+		model.SyncInitialTerminalColors()
+	}
 	done := model.StartPoller(ctx, program.Send)
 	var stopOnce sync.Once
 	stopRuntime := func() {
@@ -455,7 +456,7 @@ func run(reporter *crashreport.Reporter) (resultErr error) {
 		final = wrapped.Model
 	}
 	catalog.StopAll()
-	ui.ResetTerminalColors()
+	model.RestoreTerminalColors()
 	ui.ResetPointer()
 	runErr = errors.Join(runErr, ui.DisableColorSchemeReports())
 	stopRuntime()

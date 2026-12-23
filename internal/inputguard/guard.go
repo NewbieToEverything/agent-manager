@@ -1,10 +1,10 @@
 //go:build unix
 
-// Package inputguard frames terminal input for Bubble Tea. It hands over
-// complete messages and keeps only a trailing incomplete CSI sequence or a
-// partial UTF-8 character for the next read. A lone Escape is delivered at
-// once: a sequence whose second byte has not arrived is indistinguishable from
-// the Escape key, and that ambiguity is left to the caller as a known limit.
+// Package inputguard frames terminal input for Bubble Tea and consumes
+// confirmed OSC 4/11 replies. Startup sampling keeps an ambiguous color
+// introducer until more input arrives. During normal interaction an
+// introducer without immediately readable continuation is delivered as
+// ordinary input, preserving Escape and Alt-key behavior without a timer.
 package inputguard
 
 import "unicode/utf8"

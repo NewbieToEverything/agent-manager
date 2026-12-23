@@ -2,6 +2,7 @@ package ui
 
 import (
 	"os"
+	"slices"
 	"strconv"
 
 	"github.com/YoanWai/agent-manager/internal/status"
@@ -14,13 +15,12 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// hostPalette is the host terminal's 16 standard colors, read once at
-// startup before the TUI owns the terminal.
+// hostPalette is the latest immutable snapshot of the host terminal colors.
 var hostPalette []string
 
 // SetHostPalette records the host terminal's 16 standard colors for every
 // pane theme published after it.
-func SetHostPalette(palette []string) { hostPalette = palette }
+func SetHostPalette(palette []string) { hostPalette = slices.Clone(palette) }
 
 // paneTheme is the backdrop and text color an agent pane sits on: the
 // theme's own, the same colors the terminal is set to and the capture is

@@ -2,8 +2,13 @@
 
 package main
 
-import tea "github.com/charmbracelet/bubbletea"
+import (
+	"context"
 
-// inputOption keeps Bubble Tea's native reader on platforms whose console
-// input has no terminal file this package can wrap.
-func inputOption() tea.ProgramOption { return func(*tea.Program) {} }
+	"github.com/YoanWai/agent-manager/internal/ui"
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+func inputOption(*ui.Model) (tea.ProgramOption, func(context.Context, func(tea.Msg))) {
+	return func(*tea.Program) {}, nil
+}

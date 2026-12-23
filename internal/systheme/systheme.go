@@ -1,8 +1,5 @@
-// Package systheme resolves the color scheme the user's environment wants:
-// the OS-level light/dark preference where a desktop exposes one, and the
-// terminal's own background color as the fallback that still answers over
-// SSH or on a bare server. Detection runs once, before the TUI takes the
-// terminal over.
+// Package systheme reads the desktop or environment color preference and
+// classifies sampled terminal colors for the application's theme.
 package systheme
 
 import (
@@ -41,11 +38,17 @@ func timedRun(name string, args ...string) ([]byte, error) {
 // authoritative, the terminal background answers where no desktop setting
 // is reachable, and SchemeUnknown means the caller keeps its own default.
 func Detect() Scheme {
-	if scheme := osScheme(runtime.GOOS, timedRun); scheme != SchemeUnknown {
+	if scheme := DetectOS(); scheme != SchemeUnknown {
 		return scheme
 	}
 	return terminalScheme(queryTerminalBg, os.Getenv)
 }
+
+// DetectOS reads the desktop preference without accessing terminal input.
+func DetectOS() Scheme { return osScheme(runtime.GOOS, timedRun) }
+
+// DetectEnv reads the terminal's exported color preference.
+func DetectEnv() Scheme { return colorFgBgScheme(os.Getenv("COLORFGBG")) }
 
 func osScheme(goos string, run runner) Scheme {
 	switch goos {
@@ -134,12 +137,12 @@ func gsettingsScheme(run runner) Scheme {
 // client's terminal), then the COLORFGBG convention some terminals export.
 func terminalScheme(queryBg func() (r, g, b int, ok bool), getenv func(string) string) Scheme {
 	if r, g, b, ok := queryBg(); ok {
-		return luminanceScheme(r, g, b)
+		return LuminanceScheme(r, g, b)
 	}
 	return colorFgBgScheme(getenv("COLORFGBG"))
 }
 
-func luminanceScheme(r, g, b int) Scheme {
+func LuminanceScheme(r, g, b int) Scheme {
 	if 0.2126*float64(r)+0.7152*float64(g)+0.0722*float64(b) > 128 {
 		return SchemeLight
 	}
@@ -176,7 +179,7 @@ func parseOSC11(response string) (r, g, b int, ok bool) {
 		return 0, 0, 0, false
 	}
 	spec := response[start+len("]11;"):]
-	return parseRGB(strings.TrimSuffix(strings.TrimSuffix(spec, "\a"), "\x1b\\"))
+	return ParseRGB(strings.TrimSuffix(strings.TrimSuffix(spec, "\a"), "\x1b\\"))
 }
 
 // paletteSize is the 16 standard colors, the ones a pane's own palette
@@ -207,15 +210,15 @@ func parseOSC4(response string, palette []string) {
 		if err != nil || index < 0 || index >= len(palette) {
 			continue
 		}
-		if r, g, b, ok := parseRGB(fields[1]); ok {
+		if r, g, b, ok := ParseRGB(fields[1]); ok {
 			palette[index] = fmt.Sprintf("#%02x%02x%02x", r, g, b)
 		}
 	}
 }
 
-// parseRGB reads an "rgb:RRRR/GGGG/BBBB" color, scaling each channel down
+// ParseRGB reads an "rgb:RRRR/GGGG/BBBB" color, scaling each channel down
 // from however many hex digits the terminal chose to answer with.
-func parseRGB(spec string) (r, g, b int, ok bool) {
+func ParseRGB(spec string) (r, g, b int, ok bool) {
 	spec = strings.TrimPrefix(strings.TrimSpace(spec), "rgb:")
 	channels := strings.Split(spec, "/")
 	if len(channels) != 3 {

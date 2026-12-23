@@ -427,9 +427,9 @@ func TestStartupDisablesAlternateScroll(t *testing.T) {
 	}
 }
 
-// Without mouse reporting the terminal keeps the wheel and scrolls the
-// manager out of view, which is what alternate scroll used to prevent.
-func TestStartupClaimsMouse(t *testing.T) {
+// Startup sampling must not claim the mouse before the model is ready.
+// The model enables mouse reporting after sampling, as exercised by the UI tests.
+func TestStartupDefersMouseClaim(t *testing.T) {
 	file, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
 	if err != nil {
 		t.Fatalf("parse main.go: %v", err)
@@ -456,8 +456,8 @@ func TestStartupClaimsMouse(t *testing.T) {
 		}
 		return true
 	})
-	if !found {
-		t.Fatal("the program starts without mouse reporting")
+	if found {
+		t.Fatal("the program claims mouse reporting before color sampling")
 	}
 }
 

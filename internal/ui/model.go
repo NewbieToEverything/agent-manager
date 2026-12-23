@@ -126,7 +126,11 @@ type environment struct {
 	homeDir string
 	// scheme is the light or dark side the terminal last reported, unknown
 	// until a report arrives.
-	scheme systheme.Scheme
+	scheme               systheme.Scheme
+	hostScheme           systheme.Scheme
+	startupOSScheme      systheme.Scheme
+	terminalColorsSynced bool
+	colorStartup         colorStartup
 }
 
 type Dependencies struct {
@@ -195,7 +199,8 @@ func newView(deps Dependencies, version string) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	applyTheme(uitheme.Palettes[uitheme.Index(uitheme.ResolveStartup(st))])
+	name, osScheme := uitheme.ResolveStartupNoTTY(st)
+	applyTheme(uitheme.Palettes[uitheme.Index(name)])
 	if err := sessioncmd.ApplyBindingSettings(st, driver); err != nil {
 		return nil, err
 	}
@@ -204,8 +209,9 @@ func newView(deps Dependencies, version string) (*Model, error) {
 		poller:  &poller{runner: deps.Execution},
 		layout:  layoutState{split: uigeometry.Gesture{Ratio: uigeometrypanes.Load(st)}},
 		env: environment{
-			workDir: uilaunch.InitialWorkingDir(),
-			homeDir: uilaunch.InitialHomeDir(),
+			startupOSScheme: osScheme,
+			workDir:         uilaunch.InitialWorkingDir(),
+			homeDir:         uilaunch.InitialHomeDir(),
 		},
 		release: uirelease.New(st, version),
 		services: services{
@@ -257,5 +263,11 @@ func newView(deps Dependencies, version string) (*Model, error) {
 
 func (m *Model) Init() tea.Cmd {
 	m.syncPollInput()
-	return tea.Batch(m.syncPaneTheme(), m.setupOnLaunch(), m.refreshExistingSessionUX, m.release.Check(), m.release.CheckStartupFeed(), uirelease.Tick(), m.bannerTick(), m.workspace.capture.Tick(previewCaptures{m}), m.startStartupTick(), uicomposer.SweepCmd, uicomposer.SweepTick(), uistartup.CheckPaneShell)
+	var colors []tea.Cmd
+	if m.env.colorStartup.active {
+		colors = []tea.Cmd{m.startColorSampling()}
+	} else {
+		colors = []tea.Cmd{m.syncPaneTheme(), m.setupOnLaunch()}
+	}
+	return tea.Batch(append(colors, m.refreshExistingSessionUX, m.release.Check(), m.release.CheckStartupFeed(), uirelease.Tick(), m.bannerTick(), m.workspace.capture.Tick(previewCaptures{m}), m.startStartupTick(), uicomposer.SweepCmd, uicomposer.SweepTick(), uistartup.CheckPaneShell)...)
 }

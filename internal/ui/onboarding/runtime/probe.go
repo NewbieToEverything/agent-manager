@@ -25,5 +25,5 @@ func (r ProbeRequest) Run(Services) (effects.Result, error) {
 	for name, command := range r.Commands {
 		installed[name] = config.CheckInstalled(command) == nil
 	}
-	return ProbeResult{Installed: installed, Scheme: systheme.Detect()}, nil
+	return ProbeResult{Installed: installed, Scheme: systheme.DetectOS()}, nil
 }
