@@ -55,7 +55,8 @@ type Composer struct {
 	// submitted is the ID of the last Submission the box accepted.
 	submitted uint64
 	// pendingProbes counts clipboard image probes started without reserving
-	// an attachment token, so Pasting covers their text-fallback window.
+	// an attachment token, kept until any text fallback settles so Pasting
+	// covers the whole unreserved paste.
 	pendingProbes int
 }
 
@@ -278,6 +279,12 @@ func (c *Composer) Pasting() bool {
 		}
 	}
 	return false
+}
+
+func (c *Composer) clearPendingProbe() {
+	if c.pendingProbes > 0 {
+		c.pendingProbes--
+	}
 }
 
 // drop forgets an attachment and deletes the temp file it wrote, so a chip
@@ -811,20 +818,22 @@ func (c *Composer) AcceptImage(h Host, msg PasteImageMsg, open bool) tea.Cmd {
 			}
 			return nil
 		}
-		c.pendingProbes--
 		if msg.Path != "" {
 			_ = os.Remove(msg.Path)
 		}
 		if !open {
+			c.clearPendingProbe()
 			return nil
 		}
 		if msg.Err != nil {
+			c.clearPendingProbe()
 			h.ReportErr(msg.Err.Error())
 			return nil
 		}
 		if msg.NoImage {
 			return PasteTextCmd(msg.Target, c.Gen)
 		}
+		c.clearPendingProbe()
 		h.ReportErr("prompt is full - shorten it before pasting an image")
 		return nil
 	}
@@ -860,22 +869,30 @@ func (c *Composer) AcceptText(msg PasteTextMsg, open bool) tea.Cmd {
 
 // AcceptTextOn is AcceptText with a Host for reporting prompt limit feedback.
 func (c *Composer) AcceptTextOn(h Host, msg PasteTextMsg, open bool) tea.Cmd {
-	if c.Gen != msg.Gen || !open {
+	if c.Gen != msg.Gen {
+		return nil
+	}
+	if !open {
+		c.clearPendingProbe()
 		return nil
 	}
 	inner := msg.Inner
 	if err, ok := inner.(error); ok {
+		c.clearPendingProbe()
 		c.reportErr(h, err.Error())
 		return nil
 	}
 	if key, ok := inner.(tea.KeyMsg); ok {
+		c.clearErr(h)
 		limited, allow := c.applyLimit(h, key)
 		if !allow {
+			c.clearPendingProbe()
 			return nil
 		}
 		inner = limited
 	}
 	cmd := c.updateInput(inner)
+	c.clearPendingProbe()
 	c.prune()
 	c.snapCursorOutOfToken(snapNearest)
 	return cmd

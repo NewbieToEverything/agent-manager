@@ -1833,14 +1833,21 @@ func TestQuickEnterWaitsForNearFullProbe(t *testing.T) {
 	if textCmd == nil {
 		t.Fatal("NoImage probe should fall back to a text paste")
 	}
-	if m.quick().Pasting() {
-		t.Fatal("the probe reply should clear Pasting")
+	if !m.quick().Pasting() {
+		t.Fatal("Pasting should stay true while the text fallback is in flight")
+	}
+	_, submitCmd = m.handleQuickKey(tea.KeyMsg{Type: tea.KeyEnter})
+	if submitCmd != nil || m.errBar.text != "still reading the pasted image - try again in a moment" {
+		t.Fatalf("Enter must still wait for the text fallback: cmd=%v err=%q", submitCmd, m.errBar.text)
 	}
 	text, ok := textCmd().(composer.PasteTextMsg)
 	if !ok {
 		t.Fatalf("fallback cmd returned %T, want composer.PasteTextMsg", textCmd())
 	}
 	m = applyMsg(t, m, text)
+	if m.quick().Pasting() {
+		t.Fatal("delivered text fallback should clear Pasting")
+	}
 	if got := m.quick().Input.Value(); got != nearFull+"hello" {
 		t.Fatalf("value = %q, want the pasted text after the probe resolved", got)
 	}
@@ -1904,8 +1911,63 @@ func TestQuickAcceptFencesPendingProbeWithNewGen(t *testing.T) {
 
 	updated, resolveCmd := m.Update(composer.PasteImageMsg{Target: composer.Quick, Gen: newGen, ID: 0, NoImage: true})
 	m = updated.(*Model)
-	if resolveCmd == nil || m.quick().Pasting() {
-		t.Fatal("matching NoImage reply should resolve the new probe")
+	if resolveCmd == nil || !m.quick().Pasting() {
+		t.Fatal("matching NoImage reply should keep Pasting until its text fallback delivers")
+	}
+	m = applyMsg(t, m, composer.PasteTextMsg{
+		Target: composer.Quick,
+		Gen:    newGen,
+		Inner:  tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x"), Paste: true},
+	})
+	if m.quick().Pasting() {
+		t.Fatal("text fallback delivery should clear Pasting")
+	}
+	if got := m.quick().Input.Value(); got != nearFull+"x" {
+		t.Fatalf("value = %q, want text fallback applied to new draft", got)
+	}
+}
+
+func TestQuickClipboardTextClearsStaleLimitErrorBeforeKeepingNewError(t *testing.T) {
+	m := buildModel(t)
+	m.openQuickMode()
+	q := m.quick()
+	q.CharLimit = 10
+	q.Input.SetValue("0123456789")
+	q.Input.CursorEnd()
+	_, _ = m.handleQuickKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	if !strings.Contains(m.errBar.text, "limit reached") {
+		t.Fatalf("setup: errBar = %q, want limit reached", m.errBar.text)
+	}
+	for range 1 {
+		_, _ = m.handleQuickKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	}
+	if !strings.Contains(m.errBar.text, "limit reached") {
+		t.Fatalf("deleting text should leave the stale error for this test: %q", m.errBar.text)
+	}
+	m = applyMsg(t, m, composer.PasteTextMsg{
+		Target: composer.Quick,
+		Gen:    q.Gen,
+		Inner:  tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y"), Paste: true},
+	})
+	if m.errBar.text != "" {
+		t.Fatalf("successful clipboard text paste kept stale error %q", m.errBar.text)
+	}
+	if got := q.Input.Value(); got != "012345678y" {
+		t.Fatalf("value = %q, want the pasted rune after deleting one", got)
+	}
+
+	q.Input.SetValue("01234567")
+	q.Input.CursorEnd()
+	m = applyMsg(t, m, composer.PasteTextMsg{
+		Target: composer.Quick,
+		Gen:    q.Gen,
+		Inner:  tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("zzzz"), Paste: true},
+	})
+	if !strings.Contains(m.errBar.text, "truncated") {
+		t.Fatalf("errBar = %q, want the truncation warning after clearing before applyLimit", m.errBar.text)
+	}
+	if got := q.Input.Value(); got != "01234567zz" {
+		t.Fatalf("value = %q, want truncated clipboard text", got)
 	}
 }
 
