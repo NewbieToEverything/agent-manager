@@ -31,7 +31,8 @@ func shortColorHead(b []byte) bool {
 }
 
 // consume returns whether c belonged to the reply. On invalid input the
-// caller reprocesses c as normal input, including the byte after a bad ST.
+// caller reprocesses c as normal input. A failed ST also restores its ESC
+// unless c is Ctrl+C.
 func (s *colorState) consume(c byte, emit func(ColorReply)) bool {
 	if s.sawESC {
 		if c == '\\' {
@@ -133,8 +134,13 @@ func (g *Guard) scan(out []byte, keepShort bool) []byte {
 			}
 		}
 		if g.color.kind != 0 {
+			restoreESC := g.color.sawESC && b[0] != 3
 			if g.color.consume(b[0], g.emitColor) {
 				g.pending = b[1:]
+			} else if restoreESC {
+				// The ESC was a possible ST, but now belongs to ordinary
+				// input (or the introducer of another color reply).
+				g.pending = append([]byte{esc}, b...)
 			}
 			continue
 		}

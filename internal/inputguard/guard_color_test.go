@@ -216,3 +216,73 @@ func TestBubbleTeaColorBurstDeliversKeysWithoutMoreInput(t *testing.T) {
 		}
 	}
 }
+
+func TestColorFailedSTRecovery(t *testing.T) {
+	cases := []struct {
+		name, head, tail, want string
+		reply                  *ColorReply
+	}{
+		{"arrow", "\x1b]11;rgb:1/2/", "\x1b[A", "\x1b[A", nil},
+		{"next palette", "\x1b]11;rgb:1/2/", "\x1b]4;1;rgb:1111/2222/3333\x1b\\", "",
+			&ColorReply{Kind: ColorPalette, Index: 1, Hex: "#112233", R: 17, G: 34, B: 51}},
+		{"cancel", "\x1b]11;rgb:1/2/", "\x1b\x03", "\x03", nil},
+		{"valid ST", "\x1b]11;rgb:1/2/3", "\x1b\\", "",
+			&ColorReply{Kind: ColorBackground, Hex: "#112233", R: 17, G: 34, B: 51}},
+	}
+	for _, tc := range cases {
+		for _, split := range []bool{false, true} {
+			for _, sampling := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/split=%t/sampling=%t", tc.name, split, sampling), func(t *testing.T) {
+					g, w := guardFor(t)
+					g.SetSamplingMode(sampling)
+					g.readable = func() bool { return false }
+					var got string
+					if split {
+						if first := colorRead(t, g, w, tc.head+tc.tail[:1]); first != "" {
+							t.Fatalf("first read = %q, want no ordinary bytes", first)
+						}
+						got = colorRead(t, g, w, tc.tail[1:])
+					} else {
+						got = colorRead(t, g, w, tc.head+tc.tail)
+					}
+					if got != tc.want {
+						t.Fatalf("ordinary input = %q, want %q", got, tc.want)
+					}
+					if tc.reply != nil {
+						if got := oneReply(t, g); got != *tc.reply {
+							t.Fatalf("reply = %+v, want %+v", got, *tc.reply)
+						}
+					}
+					select {
+					case extra := <-g.Replies():
+						t.Fatalf("unexpected reply %+v", extra)
+					default:
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestColorFailedSTRespectsReadBudget(t *testing.T) {
+	g, w := guardFor(t)
+	reads := &recordedColorReads{Reader: g.reader}
+	g.reader = reads
+	head := "\x1b]11;rgb:1/2/\x1b"
+	if got := colorRead(t, g, w, head); got != "" {
+		t.Fatalf("first read = %q", got)
+	}
+	tail := "[A" + strings.Repeat("x", 254)
+	first := colorRead(t, g, w, tail)
+	if first != "\x1b[A"+strings.Repeat("x", 253) || len(g.pending) != 0 {
+		t.Fatalf("first ready read = %q, pending = %q", first, g.pending)
+	}
+	p := make([]byte, 256)
+	n, err := g.Read(p)
+	if err != nil || string(p[:n]) != "x" || len(g.pending) != 0 {
+		t.Fatalf("remaining read = %q, error = %v, pending = %q", p[:n], err, g.pending)
+	}
+	if !slices.Equal(reads.sizes, []int{len(head), 255, 1}) {
+		t.Fatalf("underlying reads = %v, want [%d 255 1]", reads.sizes, len(head))
+	}
+}

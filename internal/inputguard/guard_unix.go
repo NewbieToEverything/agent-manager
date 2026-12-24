@@ -85,6 +85,11 @@ func (g *Guard) Read(p []byte) (int, error) {
 		}
 		out = g.scan(out, true)
 		room := len(p) - len(out) - len(g.pending)
+		// An ESC held as a potential ST can return to ordinary input.
+		// Leave room for it if the caller can accommodate both bytes.
+		if g.color.sawESC && len(p) > 1 {
+			room--
+		}
 		if g.err != nil {
 			out = g.scan(out, false)
 			if len(out) > 0 {
