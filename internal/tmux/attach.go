@@ -77,7 +77,7 @@ func (d *Driver) geometry(id string) (panes, windowWidth, windowHeight, paneWidt
 // client the same way. The rejection is the server's own verdict, so this
 // stays correct when client binary and running server versions diverge.
 func (d *Driver) PrepareAttach(id string) error {
-	if err := d.SyncEnvironment(); err != nil {
+	if err := d.syncEnvironmentForSession(id); err != nil {
 		return err
 	}
 	if d.attachSizeLargest.Load() {

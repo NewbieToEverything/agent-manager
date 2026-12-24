@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -328,4 +329,64 @@ func TestSyncEnvironmentWithoutServer(t *testing.T) {
 	if err := driver.SyncEnvironment(); err != nil {
 		t.Fatalf("SyncEnvironment without a server: %v", err)
 	}
+}
+
+func TestClientEnvironmentCommandsUseExpectedFlags(t *testing.T) {
+	setClientEnvironment(t, map[string]string{"DISPLAY": ":42"})
+	global := clientEnvironmentCommands("")
+	for _, name := range clientSSHVariables {
+		if !hasEnvironmentCommand(global, "set-environment", "-gr", name) {
+			t.Fatalf("local global commands = %v, want set-environment -gr %s", global, name)
+		}
+	}
+	session := clientEnvironmentCommands("am_target")
+	for _, name := range clientSSHVariables {
+		if !hasEnvironmentCommand(session, "set-environment", "-t", "am_target", "-r", name) {
+			t.Fatalf("local session commands = %v, want set-environment -t am_target -r %s", session, name)
+		}
+	}
+
+	setClientEnvironment(t, map[string]string{
+		"SSH_CONNECTION": "203.0.113.7 51022 198.51.100.2 22",
+		"SSH_CLIENT":     "203.0.113.7 51022 22",
+		"SSH_TTY":        "/dev/pts/11",
+	})
+	remoteGlobal := clientEnvironmentCommands("")
+	if !hasEnvironmentCommand(remoteGlobal, "set-environment", "-g", "SSH_CONNECTION", "203.0.113.7 51022 198.51.100.2 22") {
+		t.Fatalf("SSH global commands = %v, want the SSH_CONNECTION value", remoteGlobal)
+	}
+	for _, command := range remoteGlobal {
+		if slices.Contains(command, "-gr") || slices.Contains(command, "-r") {
+			t.Fatalf("SSH global command marked SSH variable removed: %v", command)
+		}
+	}
+}
+
+func hasEnvironmentCommand(commands [][]string, want ...string) bool {
+	for _, command := range commands {
+		if slices.Equal(command, want) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestSyncEnvironmentForSessionOnlyTouchesTargetSession(t *testing.T) {
+	server := startIsolatedTmuxServer(t, nil)
+	setEnvironmentValue(t, server.driver, "am_anchor", "DISPLAY", ":1")
+	if _, err := server.driver.run("new-session", "-d", "-s", "am_target", "sleep 60"); err != nil {
+		t.Fatalf("new target session: %v", err)
+	}
+	t.Cleanup(func() { _, _ = server.driver.run("kill-session", "-t", "am_target") })
+	setEnvironmentValue(t, server.driver, "am_target", "DISPLAY", ":1")
+	setEnvironmentValue(t, server.driver, "am_anchor", "SSH_CONNECTION", "old-ssh")
+	setEnvironmentValue(t, server.driver, "am_target", "SSH_CONNECTION", "old-ssh")
+	setClientEnvironment(t, map[string]string{"DISPLAY": ":42"})
+	testenv.Must(t, server.driver.syncEnvironmentForSession("target"))
+
+	assertEnvironmentValue(t, server.driver, "", "DISPLAY", "DISPLAY=:42")
+	assertEnvironmentValue(t, server.driver, "am_target", "DISPLAY", "DISPLAY=:42")
+	assertEnvironmentValue(t, server.driver, "am_target", "SSH_CONNECTION", "-SSH_CONNECTION")
+	assertEnvironmentValue(t, server.driver, "am_anchor", "DISPLAY", "DISPLAY=:1")
+	assertEnvironmentValue(t, server.driver, "am_anchor", "SSH_CONNECTION", "SSH_CONNECTION=old-ssh")
 }

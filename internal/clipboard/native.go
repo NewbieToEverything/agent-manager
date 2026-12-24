@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
+	"sync"
 
 	designclip "golang.design/x/clipboard"
 )
@@ -15,6 +17,7 @@ import (
 // Overridable seams so the native retry behavior can be tested without a
 // display server. Production always uses golang.design/x/clipboard directly.
 var (
+	nativeClipboardMu   sync.Mutex
 	nativeClipboardInit = designclip.Init
 	nativeClipboardRead = func() ([]byte, error) {
 		return designclip.Read(context.Background(), designclip.FmtImage)
@@ -30,19 +33,42 @@ func init() {
 	readNativeImage = readNativeClipboard
 }
 
+// waylandDisplayAvailable reports whether WAYLAND_DISPLAY names a socket
+// this process can likely reach. Calling the library's Init before that
+// cacheable probe has a socket would permanently cache a failed init.
+func waylandDisplayAvailable() bool {
+	display := os.Getenv("WAYLAND_DISPLAY")
+	if display == "" {
+		return false
+	}
+	if !filepath.IsAbs(display) {
+		runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
+		if runtimeDir == "" {
+			return false
+		}
+		display = filepath.Join(runtimeDir, display)
+	}
+	info, err := os.Stat(display)
+	return err == nil && info.Mode()&os.ModeSocket != 0
+}
+
 func readNativeClipboard() ([]byte, error) {
+	// golang.design/x/clipboard writes its Wayland-selection flag in Init and
+	// reads it in Read without a shared lock, so serialize our calls around
+	// both; its own Read lock still covers concurrent readers in the library.
+	nativeClipboardMu.Lock()
+	defer nativeClipboardMu.Unlock()
 	if runtime.GOOS == "linux" {
-		// golang.design/x/clipboard.Init uses sync.Once and caches a failed
-		// probe forever. Do not call it before the environment names a
-		// display: a headless first paste would otherwise disable native
-		// reading for the rest of the process even after DISPLAY appears.
-		if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
-			return nil, fmt.Errorf("clipboard: no display environment: DISPLAY and WAYLAND_DISPLAY are unset: %w", designclip.ErrUnavailable)
+		wayland := waylandDisplayAvailable()
+		if !wayland && os.Getenv("DISPLAY") == "" {
+			return nil, fmt.Errorf("clipboard: no display environment: DISPLAY is unset and WAYLAND_DISPLAY is unavailable: %w", designclip.ErrUnavailable)
 		}
 		// The pure-Go X11 backend connects afresh on every Read, so an X11
 		// failure never needs Init's cached result. Init is only needed to
-		// select the Wayland data-control backend when WAYLAND_DISPLAY is set.
-		if os.Getenv("WAYLAND_DISPLAY") != "" {
+		// select the Wayland data-control backend when its socket exists;
+		// waiting until the socket exists also keeps an early incomplete
+		// environment from poisoning the library's sync.Once.
+		if wayland {
 			if err := nativeClipboardInit(); err != nil {
 				data, readErr := nativeClipboardRead()
 				if errors.Is(readErr, designclip.ErrNoData) {

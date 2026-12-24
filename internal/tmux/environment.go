@@ -26,9 +26,10 @@ var clientSSHVariables = []string{"SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"}
 //
 // A local client has no SSH_CONNECTION. SSH_* variables still in tmux belong
 // to an earlier SSH connection, so those variables are marked removed with
-// -r. The marker (-SSH_CONNECTION) is what new panes read, and it prevents
-// them falling back to the server's startup environment; -u only drops the
-// table entry. A real SSH client instead keeps its non-empty SSH_* values.
+// -gr on the server-global environment and -r on each session. The marker
+// (-SSH_CONNECTION) is what new panes read, and it prevents them falling
+// back to the server's startup environment; unsetting the entry only drops
+// it from the table. A real SSH client instead keeps its non-empty SSH_*.
 func (d *Driver) SyncEnvironment() error {
 	return d.eachServer(func(id string) error {
 		if err := d.syncEnvironmentIn(id); err != nil {
@@ -39,6 +40,19 @@ func (d *Driver) SyncEnvironment() error {
 		}
 		return nil
 	})
+}
+
+// syncEnvironmentForSession syncs the global environment and one managed
+// session, so attach and in-pane relaunch touch only the target session
+// rather than every managed session on the server.
+func (d *Driver) syncEnvironmentForSession(id string) error {
+	if err := d.syncEnvironmentIn(id); err != nil {
+		if noServer(commandOutput(err)) {
+			return nil
+		}
+		return fmt.Errorf("tmux sync environment: %w", err)
+	}
+	return nil
 }
 
 func (d *Driver) syncEnvironmentIn(id string) error {
@@ -124,15 +138,19 @@ func clientEnvironmentCommands(target string) [][]string {
 			return
 		}
 		command := []string{"set-environment"}
-		if target == "" {
-			command = append(command, "-g")
+		if remove && target == "" {
+			command = append(command, "-gr", name)
 		} else {
-			command = append(command, "-t", target)
-		}
-		if remove {
-			command = append(command, "-r", name)
-		} else {
-			command = append(command, name, value)
+			if target == "" {
+				command = append(command, "-g")
+			} else {
+				command = append(command, "-t", target)
+			}
+			if remove {
+				command = append(command, "-r", name)
+			} else {
+				command = append(command, name, value)
+			}
 		}
 		commands = append(commands, command)
 	}

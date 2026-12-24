@@ -329,7 +329,7 @@ func relaunchTools() (rm, sh string, err error) {
 // other user can claim first in a shared temp dir, and removes itself once
 // sh has opened it, so no value is typed into the pane or left on disk.
 func (d *Driver) RunInPane(id string, env map[string]string, command string) error {
-	if err := d.SyncEnvironment(); err != nil {
+	if err := d.syncEnvironmentForSession(id); err != nil {
 		return err
 	}
 	rm, sh, err := relaunchTools()
