@@ -73,33 +73,67 @@ func (d *Driver) syncEnvironmentIn(id string) error {
 	// Keep each command list well under tmux's ~8 KB invocation ceiling even
 	// when many managed sessions are open.
 	const batchLimit = 4096
-	var batch [][]string
-	size := 0
+	type environmentBatch struct {
+		sessions []string
+		commands [][]string
+		size     int
+	}
+	var batch environmentBatch
 	flush := func() error {
-		if len(batch) == 0 {
+		if len(batch.commands) == 0 {
 			return nil
 		}
-		_, err := d.runIn(id, commandList(batch...)...)
-		batch, size = nil, 0
-		return err
+		sessions, commands := batch.sessions, batch.commands
+		batch = environmentBatch{}
+		if _, err := d.runIn(id, commandList(commands...)...); err != nil {
+			if !missingSession(err) {
+				return err
+			}
+			// One vanished session must not leave later sessions in this
+			// batch unsynced; retry each target individually and skip only
+			// targets that disappeared.
+			if len(sessions) == 1 {
+				return nil
+			}
+			for _, session := range sessions {
+				sessionCommands := clientEnvironmentCommands(session)
+				if len(sessionCommands) == 0 {
+					continue
+				}
+				if _, sessionErr := d.runIn(id, commandList(sessionCommands...)...); sessionErr != nil && !missingSession(sessionErr) {
+					return sessionErr
+				}
+			}
+		}
+		return nil
 	}
 	for _, name := range sessions {
 		commands := clientEnvironmentCommands(name)
+		if len(commands) == 0 {
+			continue
+		}
 		commandSize := 0
 		for _, command := range commands {
 			for _, arg := range command {
 				commandSize += len(arg) + 1
 			}
 		}
-		if len(batch) > 0 && size+commandSize > batchLimit {
+		if len(batch.commands) > 0 && batch.size+commandSize > batchLimit {
 			if err := flush(); err != nil {
 				return err
 			}
 		}
-		batch = append(batch, commands...)
-		size += commandSize
+		batch.sessions = append(batch.sessions, name)
+		batch.commands = append(batch.commands, commands...)
+		batch.size += commandSize
 	}
 	return flush()
+}
+
+// missingSession reports whether err is tmux/psmux saying the targeted
+// session no longer exists.
+func missingSession(err error) bool {
+	return strings.HasPrefix(diagnostic(commandOutput(err)), "can't find session:")
 }
 
 // environmentSessions lists the managed sessions on the server id names.
@@ -149,7 +183,7 @@ func clientEnvironmentCommands(target string) [][]string {
 			if remove {
 				command = append(command, "-r", name)
 			} else {
-				command = append(command, name, value)
+				command = append(command, name, escapeCommandListValue(value))
 			}
 		}
 		commands = append(commands, command)
@@ -167,4 +201,14 @@ func clientEnvironmentCommands(target string) [][]string {
 		}
 	}
 	return commands
+}
+
+// escapeCommandListValue keeps a literal trailing semicolon in an argument
+// from being read as a command-list separator. Unix tmux unescapes it, while
+// Windows listArgs converts the same encoding back for psmux.
+func escapeCommandListValue(value string) string {
+	if strings.HasSuffix(value, ";") {
+		return strings.TrimSuffix(value, ";") + `\;`
+	}
+	return value
 }

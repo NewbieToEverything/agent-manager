@@ -390,3 +390,93 @@ func TestSyncEnvironmentForSessionOnlyTouchesTargetSession(t *testing.T) {
 	assertEnvironmentValue(t, server.driver, "am_anchor", "DISPLAY", "DISPLAY=:1")
 	assertEnvironmentValue(t, server.driver, "am_anchor", "SSH_CONNECTION", "SSH_CONNECTION=old-ssh")
 }
+
+func stubEnvironmentDriver(t *testing.T, server *isolatedTmuxServer, body string) *Driver {
+	t.Helper()
+	real, err := exec.LookPath(Binary)
+	testenv.Must(t, err)
+	stub := filepath.Join(server.dir, "tmux-env-stub")
+	script := "#!/bin/sh\nREAL=" + ShellQuote(real) + "\n" + body
+	testenv.Must(t, os.WriteFile(stub, []byte(script), 0o700))
+	return &Driver{bin: stub, socket: server.socket}
+}
+
+func TestSyncEnvironmentSkipsSessionVanishedAfterEnumeration(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	server := startIsolatedTmuxServer(t, nil)
+	if _, err := server.driver.run("new-session", "-d", "-s", "am_target", "sleep 60"); err != nil {
+		t.Fatalf("new target session: %v", err)
+	}
+	driver := stubEnvironmentDriver(t, server, `case "$*" in
+*list-sessions*)
+  "$REAL" "$@"
+  status=$?
+  printf 'am_vanished\n'
+  exit $status
+  ;;
+esac
+for arg in "$@"; do
+  if [ "$arg" = "am_vanished" ]; then
+    echo "can't find session: am_vanished" >&2
+    exit 1
+  fi
+done
+exec "$REAL" "$@"
+`)
+	setClientEnvironment(t, map[string]string{"DISPLAY": ":43"})
+	if err := driver.SyncEnvironment(); err != nil {
+		t.Fatalf("SyncEnvironment with a session vanished after enumeration: %v", err)
+	}
+	for _, target := range []string{"", "am_anchor", "am_target"} {
+		assertEnvironmentValue(t, driver, target, "DISPLAY", "DISPLAY=:43")
+		assertEnvironmentValue(t, driver, target, "SSH_CONNECTION", "-SSH_CONNECTION")
+	}
+}
+
+func TestSyncEnvironmentPropagatesNonSessionError(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	server := startIsolatedTmuxServer(t, nil)
+	driver := stubEnvironmentDriver(t, server, `for arg in "$@"; do
+  if [ "$arg" = "set-environment" ]; then
+    for target in "$@"; do
+      if [ "$target" = "am_anchor" ]; then
+        echo "permission denied" >&2
+        exit 1
+      fi
+    done
+  fi
+done
+exec "$REAL" "$@"
+`)
+	setClientEnvironment(t, map[string]string{"DISPLAY": ":43"})
+	err := driver.SyncEnvironment()
+	if err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("SyncEnvironment error = %v, want the real synchronization failure", err)
+	}
+}
+
+func TestClientEnvironmentCommandsEscapeTrailingSemicolon(t *testing.T) {
+	setClientEnvironment(t, map[string]string{"XAUTHORITY": "/tmp/auth;"})
+	global := clientEnvironmentCommands("")
+	if !hasEnvironmentCommand(global, "set-environment", "-g", "XAUTHORITY", `/tmp/auth\;`) {
+		t.Fatalf("global commands = %v, want escaped XAUTHORITY value", global)
+	}
+	session := clientEnvironmentCommands("am_target")
+	if !hasEnvironmentCommand(session, "set-environment", "-t", "am_target", "XAUTHORITY", `/tmp/auth\;`) {
+		t.Fatalf("session commands = %v, want escaped XAUTHORITY value", session)
+	}
+}
+
+func TestSyncEnvironmentPreservesTrailingSemicolon(t *testing.T) {
+	server := startIsolatedTmuxServer(t, nil)
+	setClientEnvironment(t, map[string]string{
+		"DISPLAY":    ":42",
+		"XAUTHORITY": "/tmp/auth;",
+	})
+	testenv.Must(t, server.driver.SyncEnvironment())
+	for _, target := range []string{"", "am_anchor"} {
+		assertEnvironmentValue(t, server.driver, target, "XAUTHORITY", "XAUTHORITY=/tmp/auth;")
+		assertEnvironmentValue(t, server.driver, target, "DISPLAY", "DISPLAY=:42")
+		assertEnvironmentValue(t, server.driver, target, "SSH_CONNECTION", "-SSH_CONNECTION")
+	}
+}
