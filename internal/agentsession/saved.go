@@ -192,8 +192,13 @@ func opencodeSessionGetUnsupported(err error, out []byte) bool {
 		`no directory or command named "api"`,
 		`no directory or command named 'api'`,
 		`unknown command "api"`,
+		`unknown command 'api'`,
 		`unknown command: api`,
+		`unknown command api`,
 		`unknown api command`,
+		`unknown argument: api`,
+		`unknown argument "api"`,
+		`unknown argument 'api'`,
 	} {
 		if strings.Contains(output, marker) {
 			return true

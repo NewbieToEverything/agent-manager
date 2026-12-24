@@ -230,6 +230,11 @@ func TestSavedOpencodeSessionGetFailures(t *testing.T) {
 			wantError: []string{"exit status 2", "missing proxy environment HTTPS_PROXY is required"},
 		},
 		{
+			name:      "404 without structured tag",
+			get:       opencodeReply{stderr: "HTTP 404 Not Found\n", exit: 1},
+			wantError: []string{"exit status 1", "HTTP 404 Not Found"},
+		},
+		{
 			name:      "redacted stderr",
 			get:       opencodeReply{stderr: "missing proxy token=token-secret password: password-secret https://user:pass@host/", exit: 2},
 			wantError: []string{"exit status 2", "missing proxy", "[REDACTED]"},
@@ -349,6 +354,18 @@ func TestSavedOpencodeSessionGetUnsupportedFallsBackToList(t *testing.T) {
 		{
 			name:      "api command missing",
 			get:       opencodeReply{stdout: `No directory or command named "api"`, exit: 1},
+			list:      opencodeReply{stdout: listHit},
+			wantSaved: true,
+		},
+		{
+			name:      "legacy unknown command",
+			get:       opencodeReply{stderr: "Error: unknown command 'api'\n", exit: 1},
+			list:      opencodeReply{stdout: listHit},
+			wantSaved: true,
+		},
+		{
+			name:      "legacy unknown argument",
+			get:       opencodeReply{stderr: "Unknown argument: api\n", exit: 1},
 			list:      opencodeReply{stdout: listHit},
 			wantSaved: true,
 		},
