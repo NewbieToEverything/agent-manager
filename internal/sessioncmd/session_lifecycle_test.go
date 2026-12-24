@@ -83,6 +83,44 @@ func TestSessionsArchiveHidesAndRestores(t *testing.T) {
 	}
 }
 
+func TestArchiveScopedChecksConfirmedIDsAndArchivesDirectTerminalsWithoutStoppingPanes(t *testing.T) {
+	h := newSessionHarness(t)
+	root, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "root"})
+	testenv.Must(t, err)
+	terminal, err := h.terminals.Create(root.ID, CreateTerminalOptions{})
+	testenv.Must(t, err)
+	if terminal.ParentID != root.ID {
+		t.Fatalf("terminal = %+v, want it nested under %s", terminal, root.ID)
+	}
+	if _, err := h.sessions.ArchiveScoped("", root.ID, true, false, []string{root.ID, h.caller.ID}); err == nil || !strings.Contains(err.Error(), "sessions changed since confirmation") {
+		t.Fatalf("same-count replacement error = %v", err)
+	}
+	late, err := h.terminals.Create(root.ID, CreateTerminalOptions{})
+	testenv.Must(t, err)
+	if _, err := h.sessions.ArchiveScoped("", root.ID, true, false, []string{root.ID, terminal.ID}); err == nil || !strings.Contains(err.Error(), "sessions changed since confirmation") {
+		t.Fatalf("drifted set error = %v", err)
+	}
+	for _, id := range []string{root.ID, terminal.ID, late.ID} {
+		row, err := h.store.Get(id)
+		testenv.Must(t, err)
+		if row.Archived || !h.driver.Exists(id) {
+			t.Fatalf("refused archive changed %s: archived=%v running=%v", id, row.Archived, h.driver.Exists(id))
+		}
+	}
+	archived, err := h.sessions.ArchiveScoped("", root.ID, true, false, []string{root.ID, terminal.ID, late.ID})
+	testenv.Must(t, err)
+	if !archived.Archived || !archived.Running {
+		t.Fatalf("archive result = %+v", archived)
+	}
+	for _, id := range []string{root.ID, terminal.ID, late.ID} {
+		row, err := h.store.Get(id)
+		testenv.Must(t, err)
+		if !row.Archived || row.Status == status.Dead || !h.driver.Exists(id) {
+			t.Fatalf("archive of %s: archived=%v status=%q running=%v", id, row.Archived, row.Status, h.driver.Exists(id))
+		}
+	}
+}
+
 // An agent that exits leaves its window open on the shell it was launched
 // from. Revive puts the tool back inside that pane instead of refusing the
 // row as still running, which is what the manager's own revive key does.

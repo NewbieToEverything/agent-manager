@@ -31,7 +31,7 @@ const (
 	usageKill          = "kill <session-id> [--json]"
 	usageDelete        = "delete <session-id> [--json]"
 	usageRevive        = "revive <session-id> [--json]"
-	usageArchive       = "archive <session-id> [--restore] [--json]"
+	usageArchive       = "archive <session-id> [--restore|--subtree|--with-sessions=<id,...>] [--json]"
 	usageMove          = "move <session-id> <group> [--json]"
 	usageRenameSession = `rename-session <session-id> "<name>" [--json]`
 	usageArchiveSelf   = "archive-self [--cancel] [--json]"
@@ -413,12 +413,30 @@ func runRevive(out io.Writer, sessions sessionCommands, args []string, sessionID
 func runArchive(out io.Writer, sessions sessionCommands, args []string, sessionID string) error {
 	set := newFlagSet(usageArchive)
 	restore := set.Bool("restore", false, "put an archived session back on the active list")
+	subtree := set.Bool("subtree", false, "archive nested agents too, without stopping their panes")
+	confirmed := set.String("with-sessions", "", "exact IDs of the session and descendants confirmed for archive")
 	asJSON := jsonFlag(set)
 	operands, err := parseCommand(out, set, args, 1, 1)
 	if err != nil {
 		return err
 	}
-	updated, err := sessions.Archive(sessionID, operands[0], !*restore)
+	if *restore && (*subtree || *confirmed != "") || *subtree && *confirmed != "" {
+		return fmt.Errorf("choose only one of --restore, --subtree and --with-sessions")
+	}
+	var updated sessioncmd.Session
+	if scoped, ok := sessions.(interface {
+		ArchiveScoped(string, string, bool, bool, []string) (sessioncmd.Session, error)
+	}); ok {
+		var ids []string
+		if *confirmed != "" {
+			ids = strings.Split(*confirmed, ",")
+		}
+		updated, err = scoped.ArchiveScoped(sessionID, operands[0], !*restore, *subtree, ids)
+	} else if *subtree || *confirmed != "" {
+		return fmt.Errorf("scoped archive is unavailable")
+	} else {
+		updated, err = sessions.Archive(sessionID, operands[0], !*restore)
+	}
 	if err != nil {
 		return err
 	}

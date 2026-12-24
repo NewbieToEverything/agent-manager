@@ -136,20 +136,7 @@ func (s *Sessions) Revive(sessionID, targetID string) (Session, error) {
 // pane keeps running; archiving only changes where the row is filed, and
 // the last screen is captured first so an archived row still shows one.
 func (s *Sessions) Archive(sessionID, targetID string, archived bool) (Session, error) {
-	request := ArchiveRequest{CallerID: sessionID, TargetID: targetID, Archived: archived, Words: s.words}
-	if s.archiveOwner != nil {
-		return s.archiveOwner.Archive(request)
-	}
-	runtime, err := s.open()
-	if err != nil {
-		return Session{}, err
-	}
-	defer runtime.Close()
-	lifecycle, err := s.lifecycle(runtime, nil)
-	if err != nil {
-		return Session{}, err
-	}
-	return lifecycle.SetArchivedForSession(request.CallerID, request.TargetID, request.Archived, request.Words)
+	return s.archive(ArchiveRequest{CallerID: sessionID, TargetID: targetID, Archived: archived})
 }
 
 // AfterTurn is what the calling session left for the manager to do to it
@@ -225,4 +212,33 @@ func (r *runtime) agentCaller(sessionID string) (store.Session, error) {
 		return store.Session{}, errors.New("this session is a terminal, which has no turns to end")
 	}
 	return caller, nil
+}
+
+func (s *Sessions) ArchiveScoped(sessionID, targetID string, archived, subtree bool, confirmed []string) (Session, error) {
+	return s.archive(ArchiveRequest{CallerID: sessionID, TargetID: targetID, Archived: archived, RequireScope: true, Subtree: subtree, Confirmed: confirmed})
+}
+
+func (s *Sessions) archive(request ArchiveRequest) (Session, error) {
+	request.Words = s.words
+	if s.archiveOwner != nil {
+		return s.archiveOwner.Archive(request)
+	}
+	runtime, err := s.open()
+	if err != nil {
+		return Session{}, err
+	}
+	defer runtime.Close()
+	lifecycle, err := s.lifecycle(runtime, nil)
+	if err != nil {
+		return Session{}, err
+	}
+	return lifecycle.archiveSession(request)
+}
+
+func confirmedSessionIDs(selection []store.Session, ids []string) bool {
+	expected := make([]store.Session, len(ids))
+	for i, id := range ids {
+		expected[i].ID = id
+	}
+	return SameSessionIDs(selection, expected)
 }

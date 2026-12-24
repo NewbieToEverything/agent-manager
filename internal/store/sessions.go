@@ -181,49 +181,7 @@ func (s *Store) createSession(sess Session, anchorID string, requireActive bool)
 }
 
 func (s *Store) ListSessions(includeArchived bool) ([]Session, error) {
-	query := `SELECT id, name, tool, cwd, group_name, status, archived, acked, created_at, last_status_at, agent_session_id, worktree_repo, worktree_branch, agent_launched_at, retired_agent_session_id, relaunch_snapshot, pending_inputs, pending_claimed, parent_id, launch_prompt, last_prompt, tmux_socket, model_provider, model, effort, profile, after_turn, after_turn_at, opened_without_session, environment, spawned_by
-	          FROM sessions`
-	if !includeArchived {
-		query += ` WHERE archived = 0`
-	}
-	query += ` ORDER BY group_name, sort_order, created_at`
-	rows, err := s.db.Query(query)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var sessions []Session
-	for rows.Next() {
-		var sess Session
-		var archived, acked, pendingClaimed, openedWithoutSession int
-		var created, lastStatus, agentLaunched, afterTurnAt int64
-		var pendingInputs, relaunchSnapshot string
-		if err := rows.Scan(&sess.ID, &sess.Name, &sess.Tool, &sess.Cwd,
-			&sess.Group, &sess.Status, &archived, &acked, &created, &lastStatus,
-			&sess.AgentSessionID, &sess.WorktreeRepo, &sess.WorktreeBranch,
-			&agentLaunched, &sess.RetiredAgentSessionID, &relaunchSnapshot, &pendingInputs, &pendingClaimed,
-			&sess.ParentID, &sess.LaunchPrompt, &sess.LastPrompt, &sess.TmuxSocket,
-			&sess.Choice.Provider, &sess.Choice.Model, &sess.Choice.Effort, &sess.Choice.Profile, &sess.AfterTurn, &afterTurnAt, &openedWithoutSession, &sess.Environment, &sess.SpawnedBy); err != nil {
-			return nil, err
-		}
-		if err := decodeRelaunchSnapshot(relaunchSnapshot, &sess); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(pendingInputs), &sess.PendingInputs); err != nil {
-			return nil, fmt.Errorf("decode pending inputs for session %s: %w", sess.ID, err)
-		}
-		sess.Archived = archived != 0
-		sess.Acked = acked != 0
-		sess.PendingInputClaimed = pendingClaimed != 0
-		sess.CreatedAt = decodeTime(created)
-		sess.LastStatusAt = decodeTime(lastStatus)
-		sess.AgentLaunchedAt = decodeTime(agentLaunched)
-		sess.AfterTurnAt = decodeTime(afterTurnAt)
-		sess.OpenedWithoutSession = openedWithoutSession != 0
-		sessions = append(sessions, sess)
-	}
-	return sessions, rows.Err()
+	return listSessions(s.db, includeArchived)
 }
 
 func (s *Store) Get(id string) (Session, error) {
@@ -921,4 +879,59 @@ func (s *Store) UpdateTool(id, tool string) error {
 		return err
 	}
 	return s.requireRowOrNoop(res, id)
+}
+
+func listSessions(db rowsQuerier, includeArchived bool) ([]Session, error) {
+	query := `SELECT id, name, tool, cwd, group_name, status, archived, acked, created_at, last_status_at, agent_session_id, worktree_repo, worktree_branch, agent_launched_at, retired_agent_session_id, relaunch_snapshot, pending_inputs, pending_claimed, parent_id, launch_prompt, last_prompt, tmux_socket, model_provider, model, effort, profile, after_turn, after_turn_at, opened_without_session, environment, spawned_by
+	          FROM sessions`
+	if !includeArchived {
+		query += ` WHERE archived = 0`
+	}
+	query += ` ORDER BY group_name, sort_order, created_at`
+	rows, err := db.Query(query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var sessions []Session
+	for rows.Next() {
+		var sess Session
+		var archived, acked, pendingClaimed, openedWithoutSession int
+		var created, lastStatus, agentLaunched, afterTurnAt int64
+		var pendingInputs, relaunchSnapshot string
+		if err := rows.Scan(&sess.ID, &sess.Name, &sess.Tool, &sess.Cwd,
+			&sess.Group, &sess.Status, &archived, &acked, &created, &lastStatus,
+			&sess.AgentSessionID, &sess.WorktreeRepo, &sess.WorktreeBranch,
+			&agentLaunched, &sess.RetiredAgentSessionID, &relaunchSnapshot, &pendingInputs, &pendingClaimed,
+			&sess.ParentID, &sess.LaunchPrompt, &sess.LastPrompt, &sess.TmuxSocket,
+			&sess.Choice.Provider, &sess.Choice.Model, &sess.Choice.Effort, &sess.Choice.Profile, &sess.AfterTurn, &afterTurnAt, &openedWithoutSession, &sess.Environment, &sess.SpawnedBy); err != nil {
+			return nil, err
+		}
+		if err := decodeRelaunchSnapshot(relaunchSnapshot, &sess); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(pendingInputs), &sess.PendingInputs); err != nil {
+			return nil, fmt.Errorf("decode pending inputs for session %s: %w", sess.ID, err)
+		}
+		sess.Archived = archived != 0
+		sess.Acked = acked != 0
+		sess.PendingInputClaimed = pendingClaimed != 0
+		sess.CreatedAt = decodeTime(created)
+		sess.LastStatusAt = decodeTime(lastStatus)
+		sess.AgentLaunchedAt = decodeTime(agentLaunched)
+		sess.AfterTurnAt = decodeTime(afterTurnAt)
+		sess.OpenedWithoutSession = openedWithoutSession != 0
+		sessions = append(sessions, sess)
+	}
+	return sessions, rows.Err()
+}
+
+func (s *Store) ClearAfterTurnRequest(id, action string, at time.Time) (bool, error) {
+	result, err := s.db.Exec(`UPDATE sessions SET after_turn = '', after_turn_at = 0 WHERE id = ? AND after_turn = ? AND after_turn_at = ?`, id, action, encodeTime(at))
+	if err != nil {
+		return false, err
+	}
+	changed, err := result.RowsAffected()
+	return changed == 1, err
 }

@@ -85,8 +85,10 @@ func Changes(request Request, result Result, err error) Change {
 		}
 		change.Edit = archiveEdit(target.Action == Archive, durable, group)
 		if target.Action == Archive {
-			for _, sess := range durable {
-				change.Forget = append(change.Forget, sess.ID)
+			for _, sess := range result.Archive.Sessions {
+				if sess.Archived || sess.Status == status.Dead {
+					change.Forget = append(change.Forget, sess.ID)
+				}
 			}
 		}
 	case Remove:

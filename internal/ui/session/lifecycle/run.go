@@ -100,13 +100,15 @@ type Services struct {
 // Run carries out a confirmed session action off the event loop.
 func Run(services Services, request Request) (Result, error) {
 	result := Result{}
-	target, err := validateSelection(services.Store, request.Target)
+	target, err := validateSelection(services, request.Target)
 	if err != nil {
 		return result, err
 	}
 	ids := make([]string, 0, len(target.Sessions))
 	for _, sess := range target.Sessions {
-		ids = append(ids, sess.ID)
+		if target.Action != Archive || target.Selection.RootID == "" || sess.ID == target.Selection.RootID || !sess.Archived {
+			ids = append(ids, sess.ID)
+		}
 	}
 	var operationErr error
 	holdErr := hold(services, ids, func() {
@@ -117,7 +119,7 @@ func Run(services Services, request Request) (Result, error) {
 		}
 		switch target.Action {
 		case Archive:
-			result.Archive, operationErr = services.Lifecycle.ArchiveForHuman(sessioncmd.ArchiveSelection{Sessions: target.Sessions, GroupPath: target.Path, Reason: lifecyclehook.ReasonUser})
+			result.Archive, operationErr = services.Lifecycle.ArchiveForHuman(sessioncmd.ArchiveSelection{RootID: target.Selection.RootID, Sessions: target.Sessions, GroupPath: target.Path, Reason: lifecyclehook.ReasonUser})
 		case Restore:
 			wasDead := map[string]bool{}
 			for _, sess := range target.Sessions {
@@ -210,7 +212,8 @@ func Run(services Services, request Request) (Result, error) {
 
 // validateSelection re-reads the rows a confirmation held, so an action never
 // runs on a selection that changed under the card.
-func validateSelection(st *store.Store, target Target) (Target, error) {
+func validateSelection(services Services, target Target) (Target, error) {
+	st := services.Store
 	selection := target.Selection
 	if selection.Kind == SelectNone {
 		return target, nil
@@ -221,6 +224,14 @@ func validateSelection(st *store.Store, target Target) (Target, error) {
 	)
 	switch selection.Kind {
 	case SelectSession:
+		if target.Action == Archive {
+			rows, err := st.ListSessions(true)
+			if err != nil {
+				return target, err
+			}
+			target.Sessions, err = store.CheckSessionSelection(rows, selection.RootID, "", target.Sessions, false)
+			return target, err
+		}
 		root, getErr := st.Get(selection.RootID)
 		if getErr != nil {
 			return target, getErr
@@ -231,6 +242,14 @@ func validateSelection(st *store.Store, target Target) (Target, error) {
 		}
 		current = append([]store.Session{root}, children...)
 	case SelectGroup:
+		if target.Action == Archive {
+			rows, err := st.ListSessions(true)
+			if err != nil {
+				return target, err
+			}
+			target.Sessions, err = store.CheckSessionSelection(rows, "", target.Path, target.Sessions, target.ArchivedOnly)
+			return target, err
+		}
 		current, err = st.SessionsInSubtree(target.Path)
 		if err != nil {
 			return target, err
@@ -334,13 +353,15 @@ func RunAfterTurn(services Services, request AfterTurnRequest) (AfterTurnResult,
 		result.Cleared = err == nil
 		return result, err
 	}
-	children, err := services.Store.Children(request.ID)
-	if err != nil {
+	sessions, err := services.Lifecycle.PrepareAfterTurn(request.ID)
+	if err != nil || len(sessions) == 0 {
 		return result, err
 	}
-	ids := []string{request.ID}
-	for _, child := range children {
-		ids = append(ids, child.ID)
+	ids := make([]string, 0, len(sessions))
+	for _, sess := range sessions {
+		if sess.ID == request.ID || !sess.Archived || sessions[0].AfterTurn == store.AfterTurnKill {
+			ids = append(ids, sess.ID)
+		}
 	}
 	var ended sessioncmd.EndAfterTurnResult
 	var endErr error
@@ -352,7 +373,7 @@ func RunAfterTurn(services Services, request AfterTurnRequest) (AfterTurnResult,
 				services.Watch.Unwatch(id)
 			}
 		}
-		ended, endErr = services.Lifecycle.EndAfterTurn(request.ID)
+		ended, endErr = services.Lifecycle.EndPreparedAfterTurn(sessions)
 		if request.Watched != "" {
 			result.Lifecycle.Survivor = services.Driver.Exists(request.Watched)
 		}
@@ -364,11 +385,12 @@ func RunAfterTurn(services Services, request AfterTurnRequest) (AfterTurnResult,
 	case store.AfterTurnArchive:
 		result.Target = Target{Action: Archive, Sessions: ended.Sessions}
 		result.Lifecycle.Archive.Sessions = ended.Sessions
+		result.Lifecycle.Archive.Archived = ended.Archived
 	case store.AfterTurnKill:
 		result.Target = Target{Action: Kill, Sessions: ended.Sessions}
 		result.Lifecycle.Changed = ended.Sessions
 	}
-	result.Cleared = ended.Action != ""
+	result.Cleared = ended.Cleared
 	return result, endErr
 }
 

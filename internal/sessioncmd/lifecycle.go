@@ -1,7 +1,6 @@
 package sessioncmd
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -76,6 +75,7 @@ type RelaunchResult struct {
 }
 
 type ArchiveSelection struct {
+	RootID    string
 	Sessions  []store.Session
 	GroupPath string
 	// Reason is session_archive or session_restore's reason. Empty is
@@ -295,29 +295,7 @@ func (l *Lifecycle) Kill(sess store.Session) (store.Session, error) {
 }
 
 func (l *Lifecycle) kill(sess store.Session, reason string) (store.Session, error) {
-	if err := l.requireHooks(); err != nil {
-		return store.Session{}, err
-	}
-	if l.runtime.Driver.Exists(sess.ID) {
-		if pane, err := l.runtime.Driver.CapturePane(sess.ID); err == nil && pane != "" {
-			if err := l.runtime.Snapshot(sess.ID, pane); err != nil {
-				return store.Session{}, err
-			}
-		}
-		if err := l.runtime.Driver.Kill(sess.ID); err != nil {
-			return store.Session{}, err
-		}
-	}
-	if err := l.runtime.Hooks.Remove(sess.ID); err != nil {
-		return store.Session{}, err
-	}
-	previous, err := l.runtime.Store.SwapStatus(sess.ID, status.Dead)
-	if err != nil {
-		return store.Session{}, err
-	}
-	sess.Status = status.Dead
-	l.emitKilled(sess, reason, previous)
-	return sess, nil
+	return l.stop(sess, reason, true)
 }
 
 // Revive relaunches a dead session or an agent that quit to its shell. The
@@ -473,34 +451,9 @@ func (l *Lifecycle) launchExisting(sess store.Session, tool config.Tool, baseCom
 	return RelaunchResult{Session: sess, LaunchedAt: launchedAt, Degraded: degraded, LabelError: labelErr, Warning: warning}, nil
 }
 
-// SetArchivedForSession implements agent-command archive policy: one target,
-// no self-archive, and no pane termination.
+// SetArchivedForSession archives without stopping panes. Restoration remains single-session.
 func (l *Lifecycle) SetArchivedForSession(callerID, targetID string, archived bool, words Vocabulary) (Session, error) {
-	runtime := runtime{cfg: l.runtime.Config, words: words, store: l.runtime.Store, driver: l.runtime.Driver}
-	if _, err := runtime.optionalCaller(callerID); err != nil {
-		return Session{}, err
-	}
-	target, err := runtime.agent(targetID)
-	if err != nil {
-		return Session{}, err
-	}
-	if target.ID == callerID && archived {
-		return Session{}, fmt.Errorf("a session archives itself with %s, which waits for this turn to end", words.ArchiveSelf)
-	}
-	running := l.runtime.Driver.Exists(target.ID)
-	if archived && running {
-		if pane, err := l.runtime.Driver.CapturePane(target.ID); err == nil && pane != "" {
-			if err := l.runtime.Snapshot(target.ID, pane); err != nil {
-				return Session{}, err
-			}
-		}
-	}
-	if err := l.runtime.Store.SetArchived(target.ID, archived); err != nil {
-		return Session{}, err
-	}
-	target.Archived = archived
-	l.emitArchived(target, lifecyclehook.ReasonAgent, archived)
-	return runtime.sessionInfo(target, running, false), nil
+	return l.archiveSession(ArchiveRequest{CallerID: callerID, TargetID: targetID, Archived: archived, Words: words})
 }
 
 // ArchiveForHuman preserves the interactive action: capture every live pane
@@ -509,7 +462,33 @@ func (l *Lifecycle) ArchiveForHuman(selection ArchiveSelection) (ArchiveResult, 
 	partial := func(sessions []store.Session, archived bool) ArchiveResult {
 		return ArchiveResult{Sessions: sessions, GroupPath: selection.GroupPath, Archived: archived, GroupChanged: archived && selection.GroupPath != ""}
 	}
+	check := func() error {
+		if selection.RootID == "" && selection.GroupPath == "" {
+			return nil
+		}
+		rows, err := l.runtime.Store.ListSessions(true)
+		if err != nil {
+			return err
+		}
+		current, err := store.CheckSessionSelection(rows, selection.RootID, selection.GroupPath, selection.Sessions, false)
+		if err == nil && selection.Reason == lifecyclehook.ReasonAfterTurn {
+			root, expected := current[0], selection.Sessions[0]
+			if root.AfterTurn != expected.AfterTurn || !root.AfterTurnAt.Equal(expected.AfterTurnAt) || !slices.Contains(status.Resting, root.Status) {
+				return fmt.Errorf("archive request changed after the turn ended")
+			}
+		}
+		return err
+	}
+	if err := check(); err != nil {
+		return partial(nil, false), err
+	}
+	var toStop []store.Session
+	preserved := map[string]bool{}
 	for _, sess := range selection.Sessions {
+		if selection.RootID != "" && sess.ID != selection.RootID && sess.Archived {
+			preserved[sess.ID] = true
+			continue
+		}
 		if !l.runtime.Driver.Exists(sess.ID) {
 			continue
 		}
@@ -522,42 +501,49 @@ func (l *Lifecycle) ArchiveForHuman(selection ArchiveSelection) (ArchiveResult, 
 				return partial(nil, false), err
 			}
 		}
+		toStop = append(toStop, sess)
 	}
 	killReason := lifecyclehook.ReasonArchive
 	if selection.Reason == lifecyclehook.ReasonAfterTurn {
 		killReason = lifecyclehook.ReasonAfterTurn
 	}
-	archived := make([]store.Session, 0, len(selection.Sessions))
-	for _, sess := range selection.Sessions {
-		killed := sess
-		if l.runtime.Driver.Exists(sess.ID) {
-			var err error
-			killed, err = l.kill(sess, killReason)
-			if err != nil {
-				return partial(archived, false), err
-			}
+	var stopped []store.Session
+	for _, sess := range toStop {
+		if err := check(); err != nil {
+			return partial(stopped, false), err
 		}
-		archived = append(archived, killed)
+		killed, err := l.stop(sess, killReason, false)
+		if err != nil {
+			return partial(stopped, false), err
+		}
+		stopped = append(stopped, killed)
 	}
-	if selection.GroupPath != "" {
-		before, beforeErr := l.runtime.Store.ListSessions(true)
-		if err := l.runtime.Store.SetGroupArchived(selection.GroupPath, true); err != nil {
-			return partial(archived, false), err
+	if selection.RootID == "" && selection.GroupPath == "" {
+		// Explicit batches keep their historical per-row archive commits.
+		stoppedByID := make(map[string]store.Session, len(stopped))
+		for _, row := range stopped {
+			stoppedByID[row.ID] = row
 		}
-		for i := range archived {
-			archived[i].Archived = true
-		}
-		l.emitGroupChange(selection.GroupPath, before, beforeErr, true, selection.Reason, archived)
-	} else {
-		for i, sess := range archived {
-			if err := l.runtime.Store.SetArchived(sess.ID, true); err != nil {
-				return partial(archived, false), err
+		rows := append([]store.Session(nil), selection.Sessions...)
+		for i, row := range rows {
+			if current, ok := stoppedByID[row.ID]; ok {
+				row = current
+				rows[i] = current
 			}
-			archived[i].Archived = true
-			l.emitArchived(archived[i], selection.Reason, true)
+			if err := l.runtime.Store.SetArchived(row.ID, true); err != nil {
+				return partial(rows, false), err
+			}
+			rows[i].Archived = true
+			l.emitArchived(rows[i], selection.Reason, true)
 		}
+		return partial(rows, true), nil
 	}
-	return partial(archived, true), nil
+	archived, changed, err := l.runtime.Store.ArchivePreparedSelection(selection.RootID, selection.GroupPath, selection.Sessions)
+	if err != nil {
+		return partial(stopped, false), err
+	}
+	l.emitArchiveSelection(changed, true, selection.Reason)
+	return partial(slices.DeleteFunc(archived, func(row store.Session) bool { return preserved[row.ID] }), true), nil
 }
 
 func (l *Lifecycle) RestoreForHuman(selection ArchiveSelection, pane PaneSize) (result ArchiveResult, operationErr error) {
@@ -735,6 +721,8 @@ func (l *Lifecycle) cleanupDeletedWorktree(sess store.Session, result *DeleteRes
 // EndAfterTurnResult names what EndAfterTurn did, so the manager can mirror
 // it in memory without reading the rows back.
 type EndAfterTurnResult struct {
+	Archived bool
+	Cleared  bool
 	Action   string
 	Sessions []store.Session
 }
@@ -744,49 +732,11 @@ type EndAfterTurnResult struct {
 // the row no longer carries, or a session that started a new turn since the
 // pass that reported it, is left alone and returns an empty Action.
 func (l *Lifecycle) EndAfterTurn(id string) (EndAfterTurnResult, error) {
-	if err := l.requireHooks(); err != nil {
+	sessions, err := l.PrepareAfterTurn(id)
+	if err != nil || len(sessions) == 0 {
 		return EndAfterTurnResult{}, err
 	}
-	sess, err := l.runtime.Store.Get(id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return EndAfterTurnResult{}, nil
-	}
-	if err != nil {
-		return EndAfterTurnResult{}, err
-	}
-	if sess.AfterTurn == "" || !slices.Contains(status.Resting, sess.Status) {
-		return EndAfterTurnResult{}, nil
-	}
-	children, err := l.runtime.Store.Children(sess.ID)
-	if err != nil {
-		return EndAfterTurnResult{}, err
-	}
-	sessions := append([]store.Session{sess}, children...)
-	result := EndAfterTurnResult{Action: sess.AfterTurn}
-	if sess.AfterTurn == store.AfterTurnArchive {
-		archived, err := l.ArchiveForHuman(ArchiveSelection{Sessions: sessions, Reason: lifecyclehook.ReasonAfterTurn})
-		if err != nil {
-			return EndAfterTurnResult{}, err
-		}
-		result.Sessions = archived.Sessions
-	} else {
-		for _, each := range sessions {
-			killed, err := l.kill(each, lifecyclehook.ReasonAfterTurn)
-			if err != nil {
-				return EndAfterTurnResult{}, err
-			}
-			result.Sessions = append(result.Sessions, killed)
-		}
-	}
-	if err := l.runtime.Store.ClearAfterTurn(id); err != nil {
-		return EndAfterTurnResult{}, err
-	}
-	for i := range result.Sessions {
-		if result.Sessions[i].ID == id {
-			result.Sessions[i].AfterTurn, result.Sessions[i].AfterTurnAt = "", time.Time{}
-		}
-	}
-	return result, nil
+	return l.EndPreparedAfterTurn(sessions)
 }
 
 // Capture borrows the same bound resources and operation policies with an
@@ -816,4 +766,157 @@ func (l *Lifecycle) stopFailedLaunch(sess store.Session, announced bool) (store.
 		}
 	}
 	return sess, errors.Join(hookErr, statusErr)
+}
+
+func (l *Lifecycle) stop(sess store.Session, reason string, capture bool) (store.Session, error) {
+	if err := l.requireHooks(); err != nil {
+		return store.Session{}, err
+	}
+	if l.runtime.Driver.Exists(sess.ID) {
+		if capture {
+			if pane, err := l.runtime.Driver.CapturePane(sess.ID); err == nil && pane != "" {
+				if err := l.runtime.Snapshot(sess.ID, pane); err != nil {
+					return store.Session{}, err
+				}
+			}
+		}
+		if err := l.runtime.Driver.Kill(sess.ID); err != nil {
+			return store.Session{}, err
+		}
+	}
+	if err := l.runtime.Hooks.Remove(sess.ID); err != nil {
+		return store.Session{}, err
+	}
+	previous, err := l.runtime.Store.SwapStatus(sess.ID, status.Dead)
+	if err != nil {
+		return store.Session{}, err
+	}
+	sess.Status = status.Dead
+	l.emitKilled(sess, reason, previous)
+	return sess, nil
+}
+
+func (l *Lifecycle) archiveSession(request ArchiveRequest) (Session, error) {
+	callerID, targetID, archived, words := request.CallerID, request.TargetID, request.Archived, request.Words
+	runtime := runtime{cfg: l.runtime.Config, words: words, store: l.runtime.Store, driver: l.runtime.Driver}
+	if _, err := runtime.optionalCaller(callerID); err != nil {
+		return Session{}, err
+	}
+	target, err := runtime.agent(targetID)
+	if err != nil {
+		return Session{}, err
+	}
+	if !archived {
+		if err := runtime.store.SetArchived(target.ID, false); err != nil {
+			return Session{}, err
+		}
+		target.Archived = false
+		l.emitArchived(target, lifecyclehook.ReasonAgent, false)
+		return runtime.sessionInfo(target, runtime.driver.Exists(target.ID), false), nil
+	}
+	rows, err := runtime.store.ListSessions(true)
+	if err != nil {
+		return Session{}, err
+	}
+	tree := store.SessionTree(rows, target.ID)
+	if len(tree) == 0 {
+		return Session{}, store.ErrSessionGone
+	}
+	if request.Confirmed != nil && !confirmedSessionIDs(tree, request.Confirmed) {
+		return Session{}, fmt.Errorf("sessions changed since confirmation; review the selection and try again")
+	}
+	if request.RequireScope && callerID == "" && request.Confirmed == nil && !request.Subtree {
+		for _, row := range tree[1:] {
+			if !l.IsShellTool(row.Tool) {
+				return Session{}, fmt.Errorf("archive includes nested agents; pass --subtree to archive them")
+			}
+		}
+	}
+	for _, row := range tree {
+		if row.ID == callerID {
+			return Session{}, fmt.Errorf("a session archives itself with %s, which waits for this turn to end", words.ArchiveSelf)
+		}
+	}
+	for _, row := range tree {
+		if row.Archived || !runtime.driver.Exists(row.ID) {
+			continue
+		}
+		if pane, err := runtime.driver.CapturePane(row.ID); err == nil && pane != "" {
+			if err := l.runtime.Snapshot(row.ID, pane); err != nil {
+				return Session{}, err
+			}
+		}
+	}
+	root, changed, err := runtime.store.ArchivePreparedTree(target.ID, callerID, tree)
+	if err != nil {
+		return Session{}, err
+	}
+	l.emitArchiveSelection(changed, true, lifecyclehook.ReasonAgent)
+	return runtime.sessionInfo(root, runtime.driver.Exists(root.ID), false), nil
+}
+
+func (l *Lifecycle) PrepareAfterTurn(id string) ([]store.Session, error) {
+	rows, err := l.runtime.Store.ListSessions(true)
+	if err != nil {
+		return nil, err
+	}
+	tree := store.SessionTree(rows, id)
+	if len(tree) == 0 || tree[0].AfterTurn == "" || !slices.Contains(status.Resting, tree[0].Status) {
+		return nil, nil
+	}
+	if tree[0].AfterTurn == store.AfterTurnArchive {
+		return tree, nil
+	}
+	return DirectTerminalSelection(tree[0], rows, l.IsShellTool), nil
+}
+
+func (l *Lifecycle) EndPreparedAfterTurn(sessions []store.Session) (EndAfterTurnResult, error) {
+	if len(sessions) == 0 {
+		return EndAfterTurnResult{}, nil
+	}
+	if err := l.requireHooks(); err != nil {
+		return EndAfterTurnResult{}, err
+	}
+	request := sessions[0]
+	id := request.ID
+	current, err := l.PrepareAfterTurn(id)
+	if err != nil || len(current) == 0 {
+		return EndAfterTurnResult{}, err
+	}
+	sess := current[0]
+	if sess.AfterTurn != request.AfterTurn || !sess.AfterTurnAt.Equal(request.AfterTurnAt) {
+		return EndAfterTurnResult{}, nil
+	}
+	result := EndAfterTurnResult{Action: sess.AfterTurn}
+	var operationErr error
+	if sess.AfterTurn == store.AfterTurnArchive {
+		// A later poll must not re-prepare this request against a larger
+		// tree, including when the first attempt stopped only some panes.
+		var archived ArchiveResult
+		archived, operationErr = l.ArchiveForHuman(ArchiveSelection{RootID: id, Sessions: sessions, Reason: lifecyclehook.ReasonAfterTurn})
+		result.Sessions = archived.Sessions
+		result.Archived = archived.Archived
+	} else {
+		if !SameSessionIDs(current, sessions) {
+			return EndAfterTurnResult{}, fmt.Errorf("sessions changed after the turn ended")
+		}
+		for _, each := range current {
+			killed, err := l.kill(each, lifecyclehook.ReasonAfterTurn)
+			if err != nil {
+				return result, err
+			}
+			result.Sessions = append(result.Sessions, killed)
+		}
+	}
+	cleared, err := l.runtime.Store.ClearAfterTurnRequest(id, request.AfterTurn, request.AfterTurnAt)
+	if err != nil || !cleared {
+		return result, errors.Join(operationErr, err)
+	}
+	result.Cleared = true
+	for i := range result.Sessions {
+		if result.Sessions[i].ID == id {
+			result.Sessions[i].AfterTurn, result.Sessions[i].AfterTurnAt = "", time.Time{}
+		}
+	}
+	return result, operationErr
 }

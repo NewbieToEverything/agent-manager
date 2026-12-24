@@ -319,6 +319,45 @@ func TestLifecycleEndAfterTurnArchivesTheSessionAndItsShells(t *testing.T) {
 	}
 }
 
+func TestLifecycleEndPreparedAfterTurnRejectsChildAddedAfterPreparation(t *testing.T) {
+	h := newSessionHarness(t)
+	root, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "alpha"})
+	testenv.Must(t, err)
+	testenv.Must(t, h.store.RequestAfterTurn(root.ID, store.AfterTurnArchive, time.Now()))
+	testenv.Must(t, h.store.UpdateStatus(root.ID, status.Idle))
+	lifecycle, err := NewLifecycle(harnessRuntime(t, h))
+	testenv.Must(t, err)
+	held, err := lifecycle.PrepareAfterTurn(root.ID)
+	testenv.Must(t, err)
+	if len(held) != 1 || held[0].ID != root.ID {
+		t.Fatalf("prepared = %+v, want only %s", held, root.ID)
+	}
+	late, err := h.terminals.Create(root.ID, CreateTerminalOptions{})
+	testenv.Must(t, err)
+	if late.ParentID != root.ID {
+		t.Fatalf("late terminal = %+v, want it nested under %s", late, root.ID)
+	}
+	result, err := lifecycle.EndPreparedAfterTurn(held)
+	if err == nil || !strings.Contains(err.Error(), "sessions changed since confirmation") {
+		t.Fatalf("EndPreparedAfterTurn error = %v", err)
+	}
+	if !result.Cleared {
+		t.Fatalf("EndPreparedAfterTurn result = %+v, want the request cleared", result)
+	}
+	after, err := lifecycle.EndAfterTurn(root.ID)
+	testenv.Must(t, err)
+	if after.Action != "" {
+		t.Fatalf("EndAfterTurn acted after refusal: %+v", after)
+	}
+	for _, id := range []string{root.ID, late.ID} {
+		row, err := h.store.Get(id)
+		testenv.Must(t, err)
+		if row.Archived || !h.driver.Exists(id) {
+			t.Fatalf("row %s changed after refusal: archived=%v running=%v", id, row.Archived, h.driver.Exists(id))
+		}
+	}
+}
+
 func TestLifecycleEndAfterTurnKillsAndKeepsTheRow(t *testing.T) {
 	h := newSessionHarness(t)
 	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "resting", Name: "alpha"})
