@@ -17,6 +17,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/clipboard"
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
 	osclipboard "github.com/atotto/clipboard"
+	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/runeutil"
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
@@ -53,6 +54,9 @@ type Composer struct {
 	Gen int
 	// submitted is the ID of the last Submission the box accepted.
 	submitted uint64
+	// pendingProbes counts clipboard image probes started without reserving
+	// an attachment token, so Pasting covers their text-fallback window.
+	pendingProbes int
 }
 
 // Attachment is one pasted image: the id its token carries, and the temp
@@ -265,6 +269,9 @@ func (c *Composer) attachment(id int) *Attachment {
 
 // Pasting is true while a clipboard read is still in flight.
 func (c *Composer) Pasting() bool {
+	if c.pendingProbes > 0 {
+		return true
+	}
 	for _, att := range c.Attachments {
 		if att.Path == "" {
 			return true
@@ -322,6 +329,7 @@ func (c *Composer) Release() {
 		c.drop(att.ID)
 	}
 	c.Saved = nil
+	c.pendingProbes = 0
 }
 
 func (c *Composer) CursorOffset() int {
@@ -623,9 +631,40 @@ func (c *Composer) TypeKeyOn(h Host, msg tea.KeyMsg) tea.Cmd {
 	return cmd
 }
 
+// editKey reports whether msg is one of the textarea's non-inserting
+// editing or navigation bindings. Those keys must reach the textarea even
+// when the prompt is full; only actual text insertion spends the limit.
+func (c *Composer) editKey(msg tea.KeyMsg) bool {
+	return key.Matches(msg,
+		c.Input.KeyMap.CharacterBackward,
+		c.Input.KeyMap.CharacterForward,
+		c.Input.KeyMap.DeleteAfterCursor,
+		c.Input.KeyMap.DeleteBeforeCursor,
+		c.Input.KeyMap.DeleteCharacterBackward,
+		c.Input.KeyMap.DeleteCharacterForward,
+		c.Input.KeyMap.DeleteWordBackward,
+		c.Input.KeyMap.DeleteWordForward,
+		c.Input.KeyMap.LineEnd,
+		c.Input.KeyMap.LineNext,
+		c.Input.KeyMap.LinePrevious,
+		c.Input.KeyMap.LineStart,
+		c.Input.KeyMap.WordBackward,
+		c.Input.KeyMap.WordForward,
+		c.Input.KeyMap.InputBegin,
+		c.Input.KeyMap.InputEnd,
+		c.Input.KeyMap.UppercaseWordForward,
+		c.Input.KeyMap.LowercaseWordForward,
+		c.Input.KeyMap.CapitalizeWordForward,
+		c.Input.KeyMap.TransposeCharacterBackward,
+	)
+}
+
 // applyLimit enforces c.limit() using UTF-8 rune count after sanitizing
 // CRLF/CR/Tab, and surfaces explicit feedback on truncation or refusal.
 func (c *Composer) applyLimit(h Host, msg tea.KeyMsg) (tea.KeyMsg, bool) {
+	if c.editKey(msg) {
+		return msg, true
+	}
 	limit := c.limit()
 	switch msg.Type {
 	case tea.KeyRunes:
@@ -720,6 +759,7 @@ func (c *Composer) ChipKey(h Host, target ID, msg tea.KeyMsg) (tea.Cmd, bool) {
 		}
 		cmd, ok := c.paste(target)
 		if !ok {
+			c.pendingProbes++
 			return captureImageCmd(target, c.Gen, 0), true
 		}
 		h.ClearErr()
@@ -765,6 +805,13 @@ func (c *Composer) AcceptImage(h Host, msg PasteImageMsg, open bool) tea.Cmd {
 		return nil
 	}
 	if msg.ID == 0 {
+		if c.pendingProbes == 0 {
+			if msg.Path != "" {
+				_ = os.Remove(msg.Path)
+			}
+			return nil
+		}
+		c.pendingProbes--
 		if msg.Path != "" {
 			_ = os.Remove(msg.Path)
 		}

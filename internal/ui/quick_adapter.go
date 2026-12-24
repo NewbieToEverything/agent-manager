@@ -261,7 +261,9 @@ func (m *Model) dispatchQuickSend(request uiquicksend.SendRequest) {
 
 func (m *Model) acceptQuick(submission spawn.Submission) {
 	q := m.quick()
-	q.Accept(submission)
+	if q.Accept(submission) {
+		q.Gen = m.nextComposerGen()
+	}
 	q.ResetEnterDebounce()
 }
 

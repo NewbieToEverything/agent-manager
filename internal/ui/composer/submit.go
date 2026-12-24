@@ -12,12 +12,22 @@ func (c *Composer) Submission() spawn.Submission {
 	return spawn.Submission{ID: c.submitted + 1, Draft: c.Input.Value(), Saved: slices.Clone(c.Saved)}
 }
 
-// Accepted images belong to the delivery request.
-func (c *Composer) Accept(submission spawn.Submission) {
-	c.submitted = submission.ID
+// Reset clears the draft after it is accepted or dropped and forgets any
+// clipboard probe still in flight. It reports whether a probe was pending
+// so the root can advance Gen and fence its late reply.
+func (c *Composer) Reset() bool {
+	pending := c.pendingProbes > 0
+	c.pendingProbes = 0
 	c.Input.SetValue("")
 	c.Saved = nil
 	c.Attachments = nil
+	return pending
+}
+
+// Accepted images belong to the delivery request.
+func (c *Composer) Accept(submission spawn.Submission) bool {
+	c.submitted = submission.ID
+	return c.Reset()
 }
 
 func (c *Composer) Untouched(id uint64) bool {

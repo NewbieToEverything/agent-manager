@@ -1094,3 +1094,61 @@ func TestFormUpDownMoveTheCaretBetweenPromptRows(t *testing.T) {
 		t.Fatal("down from the last row should leave the prompt field")
 	}
 }
+
+func TestFormSubmitWaitsForNearFullProbe(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.openForm()
+	focusFormPrompt(t, m)
+	m.form().SetName("half-pasted")
+	m.form().SetDir(t.TempDir())
+	q := m.formPromptFor()
+	nearFull := strings.Repeat("c", composer.DefaultCharLimit-11)
+	q.Input.SetValue(nearFull)
+	q.Input.CursorEnd()
+
+	_, cmd := m.handleFormKey(tea.KeyMsg{Type: tea.KeyCtrlV})
+	if cmd == nil || !q.Pasting() {
+		t.Fatal("near-full ctrl+v should start a tracked probe")
+	}
+	_, _ = m.handleFormKey(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.errBar.text != "still reading the pasted image - try again in a moment" {
+		t.Fatalf("errBar = %q, want the pending-paste refusal", m.errBar.text)
+	}
+	if !formOpen(m) || len(m.sessionRows()) != 0 {
+		t.Fatalf("pending probe let the form submit: open=%v sessions=%d", formOpen(m), len(m.sessionRows()))
+	}
+
+	updated, textCmd := m.Update(composer.PasteImageMsg{Target: composer.Form, Gen: q.Gen, ID: 0, NoImage: true})
+	m = updated.(*Model)
+	if textCmd == nil || m.formPromptFor().Pasting() {
+		t.Fatal("NoImage reply should resolve the probe and start the text fallback")
+	}
+}
+
+func TestFormFullPromptEditingShortcutsStayUsable(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.openForm()
+	focusFormPrompt(t, m)
+	q := m.formPromptFor()
+	full := strings.Repeat("word ", 399) + "abcde"
+	q.Input.SetValue(full)
+	q.Input.CursorEnd()
+	end := len([]rune(full))
+
+	_, _ = m.handleFormKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'b'}, Alt: true})
+	if m.errBar.text != "" {
+		t.Fatalf("alt+b at the limit reported %q", m.errBar.text)
+	}
+	if q.CursorOffset() >= end || q.Input.Value() != full {
+		t.Fatalf("alt+b caret=%d changed=%v", q.CursorOffset(), q.Input.Value() != full)
+	}
+	_, _ = m.handleFormKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'<'}, Alt: true})
+	if m.errBar.text != "" {
+		t.Fatalf("alt+< at the limit reported %q", m.errBar.text)
+	}
+	if q.CursorOffset() != 0 {
+		t.Fatalf("alt+< caret=%d, want 0", q.CursorOffset())
+	}
+}
