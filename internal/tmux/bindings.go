@@ -172,6 +172,9 @@ const ownedBindingTest = "#{m:" + prefix + "*,#{session_name}}"
 // psmux keeps options and bindings per session server, so there the setup
 // goes to every managed session's server in turn.
 func (d *Driver) EnsureBindings() error {
+	if err := d.SyncEnvironment(); err != nil {
+		return err
+	}
 	return d.eachServer(d.ensureBindingsIn)
 }
 

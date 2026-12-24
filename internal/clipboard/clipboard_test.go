@@ -219,6 +219,93 @@ func TestSaveImageLinuxPrefersNative(t *testing.T) {
 	}
 }
 
+func TestSaveImageLinuxPropagatesNativeErrorWithoutTools(t *testing.T) {
+	defer restore()()
+	isolateTempDir(t)
+	goos = "linux"
+	wslProbe = func() bool { return false }
+	displayErr := errors.New("native clipboard: X11 display :0 is unavailable")
+	readNativeImage = func() ([]byte, error) { return nil, displayErr }
+	lookPath = func(string) (string, error) { return "", errors.New("not found") }
+
+	_, err := SaveImage()
+	if err == nil || errors.Is(err, ErrNoImage) {
+		t.Fatalf("SaveImage error = %v, want the native display failure", err)
+	}
+	if !errors.Is(err, displayErr) {
+		t.Fatalf("SaveImage error = %v, want it to wrap the native error", err)
+	}
+	if !strings.Contains(err.Error(), "display") || strings.Contains(err.Error(), "wl-clipboard") {
+		t.Fatalf("SaveImage error = %v, want the native display reason without install guidance", err)
+	}
+}
+
+func TestSaveImageLinuxNativeNoImageWithoutTools(t *testing.T) {
+	defer restore()()
+	isolateTempDir(t)
+	goos = "linux"
+	wslProbe = func() bool { return false }
+	readNativeImage = func() ([]byte, error) { return nil, ErrNoImage }
+	lookPath = func(string) (string, error) { return "", errors.New("not found") }
+
+	_, err := SaveImage()
+	if !errors.Is(err, ErrNoImage) {
+		t.Fatalf("SaveImage error = %v, want ErrNoImage", err)
+	}
+	if strings.Contains(err.Error(), "wl-clipboard") {
+		t.Fatalf("SaveImage error = %v, want no install guidance", err)
+	}
+}
+
+func TestSaveImageLinuxNativeErrorFallsBackToTool(t *testing.T) {
+	defer restore()()
+	isolateTempDir(t)
+	goos = "linux"
+	wslProbe = func() bool { return false }
+	readNativeImage = func() ([]byte, error) { return nil, errors.New("native display failed") }
+	lookPath = func(name string) (string, error) {
+		if name == "wl-paste" {
+			return "/usr/bin/wl-paste", nil
+		}
+		return "", errors.New("not found")
+	}
+	runCmdToFile = func(outPath, name string, _ ...string) error {
+		if name != "wl-paste" {
+			t.Fatalf("expected wl-paste fallback, got %q", name)
+		}
+		return os.WriteFile(outPath, []byte("tool-png"), 0o644)
+	}
+
+	path, err := SaveImage()
+	testenv.Must(t, err)
+	defer os.Remove(path)
+	data, err := os.ReadFile(path)
+	testenv.Must(t, err)
+	if string(data) != "tool-png" {
+		t.Fatalf("image = %q, want %q", data, "tool-png")
+	}
+}
+
+func TestSaveImageLinuxNativeErrorWithToolFailureIsNoImage(t *testing.T) {
+	defer restore()()
+	isolateTempDir(t)
+	goos = "linux"
+	wslProbe = func() bool { return false }
+	readNativeImage = func() ([]byte, error) { return nil, errors.New("native display failed") }
+	lookPath = func(name string) (string, error) {
+		if name == "wl-paste" {
+			return "/usr/bin/wl-paste", nil
+		}
+		return "", errors.New("not found")
+	}
+	runCmdToFile = func(string, string, ...string) error { return errors.New("empty clipboard") }
+
+	if _, err := SaveImage(); !errors.Is(err, ErrNoImage) {
+		t.Fatalf("SaveImage error = %v, want ErrNoImage", err)
+	}
+	requirePastesDirEmpty(t)
+}
+
 func TestSaveImageLinuxReportsNoImageAfterToolsFail(t *testing.T) {
 	defer restore()()
 	isolateTempDir(t)

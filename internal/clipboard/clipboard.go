@@ -201,10 +201,16 @@ func saveDarwinImage() (string, error) {
 //  3. xclip (X11 CLI)
 //  4. On WSL: Windows clipboard via powershell.exe
 func saveLinuxImage() (string, error) {
+	var nativeErr error
 	if readNativeImage != nil {
 		data, err := readNativeImage()
 		if err == nil && len(data) > 0 {
 			return SaveToTemp(data, "png")
+		}
+		if err != nil {
+			nativeErr = err
+		} else {
+			nativeErr = ErrNoImage
 		}
 	}
 
@@ -237,6 +243,9 @@ func saveLinuxImage() (string, error) {
 		return "", ErrNoImage
 	}
 	if !triedTool {
+		if nativeErr != nil {
+			return "", nativeErr
+		}
 		return "", errors.New("install wl-clipboard or xclip to paste images")
 	}
 	return "", ErrNoImage

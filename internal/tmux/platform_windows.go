@@ -412,6 +412,9 @@ func writeEnvFile(id string, env map[string]string) (string, error) {
 // script, as Create's does, since send-keys stops around 1024 bytes. The
 // script gets a fresh name and removes itself once PowerShell has read it.
 func (d *Driver) RunInPane(id string, env map[string]string, command string) error {
+	if err := d.SyncEnvironment(); err != nil {
+		return err
+	}
 	script, err := os.CreateTemp("", "am-relaunch-"+id+"-*.ps1")
 	if err != nil {
 		return fmt.Errorf("relaunch script: %w", err)

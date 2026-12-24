@@ -11,6 +11,9 @@ import (
 var afterCreateThemeLoad func()
 
 func (d *Driver) Create(id, cwd, command string, env map[string]string, width, height int) error {
+	if err := d.SyncEnvironment(); err != nil {
+		return err
+	}
 	name := sessionName(id)
 	// Hold the push lock across loading the theme and the command that
 	// writes it, so a concurrent PushPaneTheme cannot land a newer theme

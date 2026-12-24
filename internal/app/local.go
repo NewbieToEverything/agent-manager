@@ -34,6 +34,9 @@ func OpenLocal(profileDir, version string, driver *tmux.Driver) (*Local, error) 
 	if driver == nil {
 		return nil, errors.New("local application requires an explicit tmux driver")
 	}
+	if err := driver.SyncEnvironment(); err != nil {
+		return nil, err
+	}
 	cfg, err := config.Default()
 	if err != nil {
 		return nil, err
