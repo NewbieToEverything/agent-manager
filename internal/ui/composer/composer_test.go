@@ -466,6 +466,116 @@ func TestComposerWideCharBoundary(t *testing.T) {
 	}
 }
 
+type currentErrHost struct {
+	*fakeHost
+	current string
+}
+
+func (h *currentErrHost) ReportErr(text string) {
+	h.current = text
+	h.fakeHost.ReportErr(text)
+}
+
+func (h *currentErrHost) ClearErr() {
+	h.current = ""
+	h.fakeHost.ClearErr()
+}
+
+func TestComposerTextPasteClearsStaleLimitError(t *testing.T) {
+	h := &currentErrHost{fakeHost: &fakeHost{}}
+	c := newComposer("0123456789")
+	c.CharLimit = 10
+	c.Input.CursorEnd()
+	c.TypeKeyOn(h, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	if !strings.Contains(h.current, "limit reached") {
+		t.Fatalf("setup error = %q, want limit reached", h.current)
+	}
+	for range 2 {
+		c.TypeKeyOn(h, tea.KeyMsg{Type: tea.KeyBackspace})
+	}
+	if got := c.Input.Value(); got != "01234567" {
+		t.Fatalf("setup value = %q, want two runes deleted", got)
+	}
+	if h.current == "" {
+		t.Fatal("setup lost the stale host error")
+	}
+
+	c.AcceptTextOn(h, PasteTextMsg{
+		Target: Quick,
+		Gen:    c.Gen,
+		Inner:  tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("ab"), Paste: true},
+	}, true)
+	if got := c.Input.Value(); got != "01234567ab" {
+		t.Fatalf("value = %q, want the pasted text inserted", got)
+	}
+	if h.cleared != 1 || h.current != "" {
+		t.Fatalf("cleared = %d current = %q, want the stale error cleared", h.cleared, h.current)
+	}
+	if len(h.errs) != 1 {
+		t.Fatalf("errors = %v, want no error from the successful paste", h.errs)
+	}
+}
+
+func TestComposerTextPasteKeepsItsTruncationError(t *testing.T) {
+	h := &currentErrHost{fakeHost: &fakeHost{}}
+	c := newComposer("0123456789")
+	c.CharLimit = 10
+	c.Input.CursorEnd()
+	c.TypeKeyOn(h, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	if !strings.Contains(h.current, "limit reached") {
+		t.Fatalf("setup error = %q, want limit reached", h.current)
+	}
+	c.TypeKeyOn(h, tea.KeyMsg{Type: tea.KeyBackspace})
+	if got := c.Input.Value(); got != "012345678" {
+		t.Fatalf("setup value = %q, want one rune deleted", got)
+	}
+
+	c.AcceptTextOn(h, PasteTextMsg{
+		Target: Quick,
+		Gen:    c.Gen,
+		Inner:  tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("ABCD"), Paste: true},
+	}, true)
+	if got := c.Input.Value(); got != "012345678A" {
+		t.Fatalf("value = %q, want the paste truncated to the rune limit", got)
+	}
+	if h.cleared != 1 {
+		t.Fatalf("cleared = %d, want stale error cleared before applyLimit", h.cleared)
+	}
+	if !strings.Contains(h.current, "truncated") || strings.Contains(h.current, "limit reached") {
+		t.Fatalf("current error = %q, want only this paste's truncation warning", h.current)
+	}
+	if len(h.errs) != 2 || !strings.Contains(h.errs[1], "truncated") {
+		t.Fatalf("errors = %v, want the truncation warning kept", h.errs)
+	}
+}
+
+func TestComposerEmptyTextPasteDoesNotClearUnrelatedError(t *testing.T) {
+	h := &currentErrHost{fakeHost: &fakeHost{}}
+	c := newComposer("0123456789")
+	c.CharLimit = 10
+	c.Input.CursorEnd()
+	c.TypeKeyOn(h, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	if !strings.Contains(h.current, "limit reached") {
+		t.Fatalf("setup error = %q, want limit reached", h.current)
+	}
+
+	for _, runes := range [][]rune{nil, []rune("\x07")} {
+		if cmd := c.AcceptTextOn(h, PasteTextMsg{
+			Target: Quick,
+			Gen:    c.Gen,
+			Inner:  tea.KeyMsg{Type: tea.KeyRunes, Runes: runes, Paste: true},
+		}, true); cmd != nil {
+			t.Fatal("empty clipboard text should be a no-op")
+		}
+	}
+	if h.cleared != 0 || !strings.Contains(h.current, "limit reached") {
+		t.Fatalf("cleared = %d current = %q, empty paste must not clear unrelated error", h.cleared, h.current)
+	}
+	if got := c.Input.Value(); got != "0123456789" {
+		t.Fatalf("value = %q, empty paste changed the draft", got)
+	}
+}
+
 func TestComposerFullImageProbeReportsErrorAndCleansUp(t *testing.T) {
 	orig := CaptureImage
 	t.Cleanup(func() { CaptureImage = orig })

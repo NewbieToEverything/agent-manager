@@ -869,6 +869,10 @@ func (c *Composer) AcceptTextOn(h Host, msg PasteTextMsg, open bool) tea.Cmd {
 		return nil
 	}
 	if key, ok := inner.(tea.KeyMsg); ok {
+		if key.Type == tea.KeyRunes && len(sanitizeInput(string(key.Runes))) == 0 {
+			return nil
+		}
+		c.clearErr(h)
 		limited, allow := c.applyLimit(h, key)
 		if !allow {
 			return nil
