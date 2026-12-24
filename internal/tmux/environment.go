@@ -56,12 +56,36 @@ func (d *Driver) syncEnvironmentIn(id string) error {
 	if len(sessions) == 0 {
 		return nil
 	}
-	var commands [][]string
-	for _, name := range sessions {
-		commands = append(commands, clientEnvironmentCommands(name)...)
+	// Keep each command list well under tmux's ~8 KB invocation ceiling even
+	// when many managed sessions are open.
+	const batchLimit = 4096
+	var batch [][]string
+	size := 0
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		_, err := d.runIn(id, commandList(batch...)...)
+		batch, size = nil, 0
+		return err
 	}
-	_, err = d.run(commandList(commands...)...)
-	return err
+	for _, name := range sessions {
+		commands := clientEnvironmentCommands(name)
+		commandSize := 0
+		for _, command := range commands {
+			for _, arg := range command {
+				commandSize += len(arg) + 1
+			}
+		}
+		if len(batch) > 0 && size+commandSize > batchLimit {
+			if err := flush(); err != nil {
+				return err
+			}
+		}
+		batch = append(batch, commands...)
+		size += commandSize
+	}
+	return flush()
 }
 
 // environmentSessions lists the managed sessions on the server id names.
