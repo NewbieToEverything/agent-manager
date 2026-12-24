@@ -20,6 +20,7 @@ import (
 	uiquicksend "github.com/YoanWai/agent-manager/internal/ui/quick/send"
 	uisession "github.com/YoanWai/agent-manager/internal/ui/session"
 	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
+	"github.com/YoanWai/agent-manager/internal/ui/spawn"
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
@@ -472,24 +473,68 @@ func TestQuickChipRemovalKeepsAMultiLinePrompt(t *testing.T) {
 }
 
 func TestQuickPasteRefusedWhenThePromptIsFull(t *testing.T) {
-	t.Parallel()
+	origImg := composer.CaptureImage
+	t.Cleanup(func() { composer.CaptureImage = origImg })
+	shot := tempImage(t, "full-quick.png")
+	composer.CaptureImage = func() (string, error) { return shot, nil }
+
 	m := buildModel(t)
 	m.openQuickMode()
-	m.quick().Input.SetValue(strings.Repeat("x", m.quick().Input.CharLimit))
+	m.quick().Input.SetValue(strings.Repeat("x", m.quick().CharLimit))
 	m.quick().Input.CursorEnd()
 
 	_, cmd := m.handleQuickKey(tea.KeyMsg{Type: tea.KeyCtrlV})
-	if cmd != nil {
-		t.Fatal("a full prompt should not start a clipboard read")
+	if cmd == nil {
+		t.Fatal("full prompt ctrl+v should probe image clipboard")
 	}
-	if m.errBar.text == "" {
-		t.Fatal("a refused paste should say why")
+	img, ok := cmd().(composer.PasteImageMsg)
+	if !ok {
+		t.Fatalf("paste cmd returned %T", cmd())
+	}
+	m = applyMsg(t, m, img)
+	if !strings.Contains(m.errBar.text, "prompt is full") {
+		t.Fatalf("a refused image paste should say why, got %q", m.errBar.text)
 	}
 	if len(m.quick().Attachments) != 0 {
 		t.Fatalf("no chip should be reserved: %+v", m.quick().Attachments)
 	}
 	if strings.Contains(m.quick().Input.Value(), "[Image") {
 		t.Fatal("a truncated token must never reach the prompt")
+	}
+	if _, err := os.Stat(shot); !os.IsNotExist(err) {
+		t.Fatalf("probe image temp file should be cleaned up, stat err=%v", err)
+	}
+}
+
+func TestQuickSavedPromptOverflowReportsError(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.openQuickMode()
+	m.quick().Input.SetValue(strings.Repeat("x", m.quick().CharLimit))
+	m.quick().Input.CursorEnd()
+
+	_ = m.runQuickRequest(uiquick.Request{
+		InsertSaved: &spawn.Saved{Name: "deploy", Text: "run deploy"},
+	})
+	if !strings.Contains(m.errBar.text, "prompt is full") {
+		t.Fatalf("saved prompt overflow should report error, got %q", m.errBar.text)
+	}
+	if len(m.quick().Saved) != 0 {
+		t.Fatalf("no saved chip should be inserted: %+v", m.quick().Saved)
+	}
+}
+
+func TestQuickLongPasteReportsLimitAndNeverSilentlyTruncates(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.openQuickMode()
+	long := strings.Repeat("a", composer.DefaultCharLimit+500)
+	_, _ = m.handleQuickKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(long), Paste: true})
+	if got := utf8.RuneCountInString(m.quick().Input.Value()); got != composer.DefaultCharLimit {
+		t.Fatalf("value rune count = %d, want %d", got, composer.DefaultCharLimit)
+	}
+	if !strings.Contains(m.errBar.text, "truncated") {
+		t.Fatalf("errBar = %q, want truncation warning", m.errBar.text)
 	}
 }
 

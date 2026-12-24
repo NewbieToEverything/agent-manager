@@ -45,7 +45,7 @@ func Execute(h Effects, q *Surface, request Request, cmd tea.Cmd) tea.Cmd {
 	case request.LoadSaved:
 		follow = h.LoadSaved()
 	case request.InsertSaved != nil:
-		q.InsertSaved(*request.InsertSaved)
+		q.InsertSavedOn(h, *request.InsertSaved)
 	}
 	if request.Keep && q.Restore(kept) {
 		follow = tea.Batch(follow, q.KeepImages(h, images))

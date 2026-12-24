@@ -110,7 +110,7 @@ func (p promptBox) ChipKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	return p.c.ChipKey(p.host, p.target, msg)
 }
 
-func (p promptBox) Type(msg tea.KeyMsg) tea.Cmd { return p.c.TypeKey(msg) }
+func (p promptBox) Type(msg tea.KeyMsg) tea.Cmd { return p.c.TypeKeyOn(p.host, msg) }
 
 func (p promptBox) Release() { p.c.Release() }
 
@@ -140,7 +140,7 @@ const formPromptMaxRows = 4
 // the form on the stack.
 func promptField() composer.Composer {
 	in := textarea.New()
-	in.CharLimit = 2000
+	in.CharLimit = 0
 	in.Placeholder = "first task (optional)"
 	in.ShowLineNumbers = false
 	in.SetPromptFunc(2, func(lineIndex int) string {
@@ -151,7 +151,7 @@ func promptField() composer.Composer {
 	})
 	in.FocusedStyle.CursorLine = lipgloss.NewStyle()
 	composer.HoldOpen(&in)
-	return composer.Composer{Input: in, MaxRows: formPromptMaxRows}
+	return composer.Composer{Input: in, CharLimit: composer.DefaultCharLimit, MaxRows: formPromptMaxRows}
 }
 
 // spawnDefaults are the root's launch inputs for a spawn into a group, read

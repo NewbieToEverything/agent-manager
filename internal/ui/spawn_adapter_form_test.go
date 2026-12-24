@@ -583,6 +583,21 @@ func TestFormLongPromptWrapsAcrossRows(t *testing.T) {
 	}
 }
 
+func TestFormLongPasteReportsLimitAndNeverSilentlyTruncates(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.openForm()
+	focusFormPrompt(t, m)
+	long := strings.Repeat("b", composer.DefaultCharLimit+250)
+	_, _ = m.handleFormKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(long), Paste: true})
+	if got := len([]rune(m.formPromptFor().Input.Value())); got != composer.DefaultCharLimit {
+		t.Fatalf("form prompt rune count = %d, want %d", got, composer.DefaultCharLimit)
+	}
+	if !strings.Contains(m.errBar.text, "truncated") {
+		t.Fatalf("errBar = %q, want truncation warning", m.errBar.text)
+	}
+}
+
 func TestFormTypesWordsNamedLikeKeys(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)

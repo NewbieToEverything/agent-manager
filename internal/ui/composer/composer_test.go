@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/YoanWai/agent-manager/internal/testenv"
+	"github.com/YoanWai/agent-manager/internal/ui/spawn"
 )
 
 // newComposer is a composer detached from any screen, so the chip logic can
@@ -18,13 +19,13 @@ import (
 // blurred textarea drops the key setValue steers the caret with.
 func newComposer(value string) *Composer {
 	in := textarea.New()
-	in.CharLimit = 2000
+	in.CharLimit = 0
 	in.ShowLineNumbers = false
 	in.SetWidth(60)
 	in.SetHeight(5)
 	in.Focus()
 	in.SetValue(value)
-	return &Composer{Input: in, MaxRows: 5}
+	return &Composer{Input: in, CharLimit: DefaultCharLimit, MaxRows: 5}
 }
 
 func setCursorAt(t *testing.T, c *Composer, offset int) {
@@ -125,7 +126,7 @@ func TestComposerPasteAndRemoveRoundTripsTheText(t *testing.T) {
 func TestComposerRoomForTokenGuardsTheCharLimit(t *testing.T) {
 	c := newComposer("")
 	// Two runes past the token are the spacing insertToken may add.
-	c.Input.CharLimit = len(Token(1)) + 2
+	c.CharLimit = len(Token(1)) + 2
 	if !c.roomForToken(1) {
 		t.Fatal("a token that exactly fits should be allowed")
 	}
@@ -134,10 +135,70 @@ func TestComposerRoomForTokenGuardsTheCharLimit(t *testing.T) {
 		t.Fatal("a token that would be truncated must be refused")
 	}
 
-	// No limit is no guard: textarea only truncates when it has one.
+	// No limit is no guard.
+	c.CharLimit = 0
 	c.Input.CharLimit = 0
 	if !c.roomForToken(1) {
 		t.Fatal("an unlimited prompt always has room")
+	}
+}
+
+func TestComposerRuneLimitHandlesCJKAndSanitizesCRLFAndTabs(t *testing.T) {
+	h := &fakeHost{}
+	c := newComposer("")
+	c.CharLimit = 10
+
+	// 10 CJK runes fit exactly even though display width is 20.
+	c.TypeKeyOn(h, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("一二三四五六七八九十"), Paste: true})
+	if got := c.Input.Value(); got != "一二三四五六七八九十" {
+		t.Fatalf("value = %q, want 10 CJK runes", got)
+	}
+	if len(h.errs) != 0 {
+		t.Fatalf("unexpected err: %v", h.errs)
+	}
+
+	// One more rune at the limit is refused with an explicit error.
+	c.TypeKeyOn(h, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	if len(h.errs) != 1 || !strings.Contains(h.errs[0], "prompt limit reached") {
+		t.Fatalf("errs = %v, want prompt limit reached", h.errs)
+	}
+
+	// CRLF normalizes to a single LF and tab expands to 4 spaces consistently.
+	h = &fakeHost{}
+	c = newComposer("")
+	c.CharLimit = 10
+	c.TypeKeyOn(h, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a\r\nb\tc"), Paste: true})
+	if got := c.Input.Value(); got != "a\nb    c" {
+		t.Fatalf("sanitized value = %q, want %q", got, "a\nb    c")
+	}
+	if len(h.errs) != 0 {
+		t.Fatalf("unexpected err: %v", h.errs)
+	}
+}
+
+func TestComposerInsertSavedOnRefusesWhenFull(t *testing.T) {
+	h := &fakeHost{}
+	c := newComposer(strings.Repeat("x", DefaultCharLimit))
+	c.Input.CursorEnd()
+	if c.InsertSavedOn(h, spawn.Saved{Name: "sig", Text: strings.Repeat("y", 3000)}) {
+		t.Fatal("InsertSavedOn must refuse when prompt is full")
+	}
+	if len(c.Saved) != 0 {
+		t.Fatalf("refused saved chip must not be recorded: %+v", c.Saved)
+	}
+	if len(h.errs) == 0 || !strings.Contains(h.errs[0], "prompt is full") {
+		t.Fatalf("errs = %v, want prompt is full error", h.errs)
+	}
+}
+
+func TestComposerMessageExpandsSavedPromptPastCharLimit(t *testing.T) {
+	c := newComposer("")
+	big := strings.Repeat("z", DefaultCharLimit+500)
+	if !c.InsertSavedOn(&fakeHost{}, spawn.Saved{Name: "big", Text: big}) {
+		t.Fatal("InsertSavedOn should accept a chip that fits the draft limit")
+	}
+	if got := c.Message(); got != big {
+		t.Fatalf("expanded message length = %d, want %d", len(got), len(big))
 	}
 }
 
@@ -340,5 +401,140 @@ func TestComposerAcceptsImagesThroughAFakeHost(t *testing.T) {
 	c.AcceptImage(h, PasteImageMsg{Target: Quick, Gen: 3, ID: second, Err: os.ErrPermission}, true)
 	if len(c.Attachments) != 1 || len(h.errs) != 1 {
 		t.Fatalf("a failed read should drop its chip and report: %+v %v", c.Attachments, h.errs)
+	}
+}
+
+func TestComposerLimitIgnoresInputCharLimit(t *testing.T) {
+	c := newComposer("")
+	c.CharLimit = 0
+	c.Input.CharLimit = 5
+	if got := c.limit(); got != 0 {
+		t.Fatalf("limit() = %d, want 0 (Composer.CharLimit controls limit)", got)
+	}
+	c.CharLimit = 10
+	if got := c.limit(); got != 10 {
+		t.Fatalf("limit() = %d, want 10", got)
+	}
+}
+
+func TestComposerSanitizeMatchesTextareaRuneutil(t *testing.T) {
+	got := sanitizeInput("a\r\nb\tc\x07\ufffdd")
+	want := "a\nb    cd"
+	if got != want {
+		t.Fatalf("sanitizeInput = %q, want %q", got, want)
+	}
+
+	h := &fakeHost{}
+	c := newComposer("")
+	c.CharLimit = 10
+	c.TypeKeyOn(h, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a\r\nb\tc\x07\ufffdd"), Paste: true})
+	if c.Input.Value() != want {
+		t.Fatalf("value = %q, want %q", c.Input.Value(), want)
+	}
+	if len(h.errs) != 0 {
+		t.Fatalf("unexpected errors for sanitized length %d <= 10: %v", len([]rune(want)), h.errs)
+	}
+}
+
+func TestComposerWideCharBoundary(t *testing.T) {
+	h := &fakeHost{}
+	c := newComposer("")
+	c.CharLimit = DefaultCharLimit
+	exact := strings.Repeat("中", DefaultCharLimit)
+	c.TypeKeyOn(h, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(exact), Paste: true})
+	if got := len([]rune(c.Input.Value())); got != DefaultCharLimit {
+		t.Fatalf("exact CJK rune count = %d, want %d", got, DefaultCharLimit)
+	}
+	if len(h.errs) != 0 {
+		t.Fatalf("exact 2000 CJK runes should succeed without error, got %v", h.errs)
+	}
+
+	c2 := newComposer("")
+	c2.CharLimit = DefaultCharLimit
+	h2 := &fakeHost{}
+	over := strings.Repeat("中", DefaultCharLimit+1)
+	c2.AcceptTextOn(h2, PasteTextMsg{
+		Target: Quick,
+		Gen:    c2.Gen,
+		Inner:  tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(over), Paste: true},
+	}, true)
+	if got := len([]rune(c2.Input.Value())); got != DefaultCharLimit {
+		t.Fatalf("overflow CJK rune count = %d, want %d", got, DefaultCharLimit)
+	}
+	if len(h2.errs) != 1 || !strings.Contains(h2.errs[0], "truncated") {
+		t.Fatalf("overflow CJK paste errs = %v, want truncation warning", h2.errs)
+	}
+}
+
+func TestComposerFullImageProbeReportsErrorAndCleansUp(t *testing.T) {
+	orig := CaptureImage
+	t.Cleanup(func() { CaptureImage = orig })
+	shot := tempImage(t, "full-probe.png")
+	CaptureImage = func() (string, error) { return shot, nil }
+
+	h := &fakeHost{}
+	c := newComposer(strings.Repeat("x", DefaultCharLimit))
+	c.CharLimit = DefaultCharLimit
+	c.Input.CursorEnd()
+
+	cmd, handled := c.ChipKey(h, Quick, tea.KeyMsg{Type: tea.KeyCtrlV})
+	if !handled || cmd == nil {
+		t.Fatalf("full prompt ctrl+v should probe image clipboard: handled=%v cmd=%v", handled, cmd)
+	}
+	msg, ok := cmd().(PasteImageMsg)
+	if !ok || msg.ID != 0 {
+		t.Fatalf("expected probe PasteImageMsg{ID: 0}, got %#v", msg)
+	}
+	c.AcceptImage(h, msg, true)
+	if len(c.Attachments) != 0 {
+		t.Fatalf("no attachment should be reserved: %+v", c.Attachments)
+	}
+	if strings.Contains(c.Input.Value(), "[Image") {
+		t.Fatal("no image token should be inserted")
+	}
+	if !fileGone(shot) {
+		t.Fatal("probe temp image file should be deleted")
+	}
+	if len(h.errs) != 1 || !strings.Contains(h.errs[0], "prompt is full") {
+		t.Fatalf("errs = %v, want prompt is full", h.errs)
+	}
+}
+
+func TestComposerFullTextPasteReportsLimitAndNearFullSucceeds(t *testing.T) {
+	h := &fakeHost{}
+	c := newComposer("")
+	c.CharLimit = DefaultCharLimit
+	nearFull := strings.Repeat("a", 1989)
+	c.AcceptTextOn(h, PasteTextMsg{
+		Target: Quick,
+		Gen:    c.Gen,
+		Inner:  tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(nearFull), Paste: true},
+	}, true)
+	if got := len([]rune(c.Input.Value())); got != 1989 {
+		t.Fatalf("near-full paste rune count = %d, want 1989", got)
+	}
+	if len(h.errs) != 0 {
+		t.Fatalf("near-full paste should not error, got %v", h.errs)
+	}
+
+	c.AcceptTextOn(h, PasteTextMsg{
+		Target: Quick,
+		Gen:    c.Gen,
+		Inner:  tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(strings.Repeat("b", 20)), Paste: true},
+	}, true)
+	if got := len([]rune(c.Input.Value())); got != DefaultCharLimit {
+		t.Fatalf("overflow paste rune count = %d, want %d", got, DefaultCharLimit)
+	}
+	if len(h.errs) != 1 || !strings.Contains(h.errs[0], "truncated") {
+		t.Fatalf("overflow paste errs = %v, want truncation warning", h.errs)
+	}
+
+	c.AcceptTextOn(h, PasteTextMsg{
+		Target: Quick,
+		Gen:    c.Gen,
+		Inner:  tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("z"), Paste: true},
+	}, true)
+	if len(h.errs) != 2 || !strings.Contains(h.errs[1], "limit reached") {
+		t.Fatalf("full paste errs = %v, want limit reached", h.errs)
 	}
 }

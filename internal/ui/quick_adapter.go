@@ -36,7 +36,7 @@ func (m *Model) openQuickModeWithReader(reader uipersist.Reader) tea.Cmd {
 		return nil
 	}
 	input := textarea.New()
-	input.CharLimit = 2000
+	input.CharLimit = 0
 	input.Placeholder = "type and press enter"
 	input.ShowLineNumbers = false
 	input.SetPromptFunc(2, func(lineIndex int) string {
@@ -52,7 +52,7 @@ func (m *Model) openQuickModeWithReader(reader uipersist.Reader) tea.Cmd {
 	m.forgetWorktreeCapability()
 	aim, _ := m.rail.Selected()
 	q := newQuickSurface(m)
-	q.Composer = composer.Composer{Input: input, MaxRows: uiquick.BarMaxRows, Gen: m.nextComposerGen()}
+	q.Composer = composer.Composer{Input: input, CharLimit: composer.DefaultCharLimit, MaxRows: uiquick.BarMaxRows, Gen: m.nextComposerGen()}
 	q.Aim = quickAim(aim)
 	// The bar is on the stack before its choice starts, so a bar aimed at
 	// a connection starts on the host's defaults.
