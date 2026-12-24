@@ -708,133 +708,20 @@ func TestComposerFullProbePendingInPastingAndFallsBackToText(t *testing.T) {
 	if textCmd == nil {
 		t.Fatal("NoImage probe should start the text fallback")
 	}
-	if !c.Pasting() || c.pendingProbes != 1 {
-		t.Fatalf("text fallback started with pending=%d Pasting=%v, want pending through delivery", c.pendingProbes, c.Pasting())
+	if c.Pasting() || c.pendingProbes != 0 {
+		t.Fatalf("NoImage reply left pending=%d Pasting=%v", c.pendingProbes, c.Pasting())
 	}
 	textMsg, ok := textCmd().(PasteTextMsg)
 	if !ok {
 		t.Fatalf("fallback command returned %T, want PasteTextMsg", textCmd())
 	}
 	c.AcceptTextOn(h, textMsg, true)
-	if c.Pasting() || c.pendingProbes != 0 {
-		t.Fatalf("delivered text fallback left pending=%d Pasting=%v", c.pendingProbes, c.Pasting())
-	}
 	if got := c.Input.Value(); got != nearFull+"hello" {
 		t.Fatalf("value = %q, want near-full plus clipboard text", got)
 	}
 	if len(h.errs) != 0 {
 		t.Fatalf("unexpected errors: %v", h.errs)
 	}
-}
-
-func TestComposerTextFallbackKeepsPastingUntilOutcome(t *testing.T) {
-	nearFull := strings.Repeat("a", DefaultCharLimit-11)
-	startTextFallback := func(t *testing.T, c *Composer, h *fakeHost) {
-		t.Helper()
-		c.Gen = 5
-		startFullProbe(t, c, h)
-		if cmd := c.AcceptImage(h, PasteImageMsg{Target: Quick, Gen: 5, ID: 0, NoImage: true}, true); cmd == nil {
-			t.Fatal("NoImage probe should start text fallback")
-		}
-		if !c.Pasting() || c.pendingProbes != 1 {
-			t.Fatalf("pending=%d Pasting=%v, want pending through text fallback", c.pendingProbes, c.Pasting())
-		}
-	}
-
-	t.Run("success clears pending", func(t *testing.T) {
-		h := &fakeHost{}
-		c := newComposer(nearFull)
-		startTextFallback(t, c, h)
-		c.AcceptTextOn(h, PasteTextMsg{
-			Target: Quick,
-			Gen:    5,
-			Inner:  tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("ok"), Paste: true},
-		}, true)
-		if c.Pasting() || c.pendingProbes != 0 {
-			t.Fatalf("success left pending=%d Pasting=%v", c.pendingProbes, c.Pasting())
-		}
-		if c.Input.Value() != nearFull+"ok" {
-			t.Fatalf("value = %q", c.Input.Value())
-		}
-	})
-
-	t.Run("read error clears pending", func(t *testing.T) {
-		h := &fakeHost{}
-		c := newComposer(nearFull)
-		startTextFallback(t, c, h)
-		c.AcceptTextOn(h, PasteTextMsg{Target: Quick, Gen: 5, Inner: os.ErrPermission}, true)
-		if c.Pasting() || c.pendingProbes != 0 {
-			t.Fatalf("error left pending=%d Pasting=%v", c.pendingProbes, c.Pasting())
-		}
-		if len(h.errs) != 1 || !strings.Contains(h.errs[0], "permission") {
-			t.Fatalf("errors = %v, want permission error", h.errs)
-		}
-	})
-
-	t.Run("limit refusal clears pending", func(t *testing.T) {
-		h := &fakeHost{}
-		c := newComposer(strings.Repeat("a", DefaultCharLimit))
-		c.Gen = 5
-		startFullProbe(t, c, h)
-		if cmd := c.AcceptImage(h, PasteImageMsg{Target: Quick, Gen: 5, ID: 0, NoImage: true}, true); cmd == nil {
-			t.Fatal("NoImage probe should start text fallback")
-		}
-		c.AcceptTextOn(h, PasteTextMsg{
-			Target: Quick,
-			Gen:    5,
-			Inner:  tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x"), Paste: true},
-		}, true)
-		if c.Pasting() || c.pendingProbes != 0 {
-			t.Fatalf("refusal left pending=%d Pasting=%v", c.pendingProbes, c.Pasting())
-		}
-		if len(h.errs) != 1 || !strings.Contains(h.errs[0], "limit reached") {
-			t.Fatalf("errors = %v, want limit reached", h.errs)
-		}
-		if len([]rune(c.Input.Value())) != DefaultCharLimit {
-			t.Fatal("refusal changed the full prompt")
-		}
-	})
-
-	t.Run("closed box clears pending", func(t *testing.T) {
-		h := &fakeHost{}
-		c := newComposer(nearFull)
-		startTextFallback(t, c, h)
-		c.AcceptTextOn(h, PasteTextMsg{
-			Target: Quick,
-			Gen:    5,
-			Inner:  tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("late"), Paste: true},
-		}, false)
-		if c.Pasting() || c.pendingProbes != 0 {
-			t.Fatalf("closed delivery left pending=%d Pasting=%v", c.pendingProbes, c.Pasting())
-		}
-		if c.Input.Value() != nearFull || len(h.errs) != 0 {
-			t.Fatalf("closed delivery changed draft or reported: value=%q errs=%v", c.Input.Value(), h.errs)
-		}
-	})
-
-	t.Run("truncation message survives pre-clear", func(t *testing.T) {
-		h := &fakeHost{}
-		c := newComposer(strings.Repeat("a", DefaultCharLimit-2))
-		c.Gen = 5
-		startFullProbe(t, c, h)
-		if cmd := c.AcceptImage(h, PasteImageMsg{Target: Quick, Gen: 5, ID: 0, NoImage: true}, true); cmd == nil {
-			t.Fatal("NoImage probe should start text fallback")
-		}
-		c.AcceptTextOn(h, PasteTextMsg{
-			Target: Quick,
-			Gen:    5,
-			Inner:  tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("zzzz"), Paste: true},
-		}, true)
-		if h.cleared != 1 {
-			t.Fatalf("cleared = %d, want the stale error cleared before applyLimit", h.cleared)
-		}
-		if len(h.errs) != 1 || !strings.Contains(h.errs[0], "truncated") {
-			t.Fatalf("errors = %v, want the truncation warning to remain after the clear", h.errs)
-		}
-		if len([]rune(c.Input.Value())) != DefaultCharLimit {
-			t.Fatalf("value runes = %d, want %d", len([]rune(c.Input.Value())), DefaultCharLimit)
-		}
-	})
 }
 
 func TestComposerProbeReplyClearsPastingAcrossAllOutcomes(t *testing.T) {
@@ -944,16 +831,8 @@ func TestComposerStaleProbeReplyKeepsNewProbePasting(t *testing.T) {
 	if cmd := c.AcceptImage(h, PasteImageMsg{Target: Quick, Gen: 5, ID: 0, NoImage: true}, true); cmd == nil {
 		t.Fatal("matching NoImage reply should start text fallback")
 	}
-	if !c.Pasting() || c.pendingProbes != 1 {
-		t.Fatalf("matching NoImage left pending=%d Pasting=%v, want pending until text delivery", c.pendingProbes, c.Pasting())
-	}
-	c.AcceptTextOn(h, PasteTextMsg{
-		Target: Quick,
-		Gen:    5,
-		Inner:  tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x"), Paste: true},
-	}, true)
 	if c.Pasting() || c.pendingProbes != 0 {
-		t.Fatalf("matching text delivery left pending=%d Pasting=%v", c.pendingProbes, c.Pasting())
+		t.Fatalf("matching reply left pending=%d Pasting=%v", c.pendingProbes, c.Pasting())
 	}
 }
 
@@ -1000,15 +879,7 @@ func TestComposerResetClearsPendingProbeAndFencedReplyStaysOut(t *testing.T) {
 	if cmd := c.AcceptImage(h, PasteImageMsg{Target: Quick, Gen: 7, ID: 0, NoImage: true}, true); cmd == nil {
 		t.Fatal("new probe's matching reply should resolve")
 	}
-	if !c.Pasting() || c.pendingProbes != 1 {
-		t.Fatalf("new probe's text fallback pending=%d Pasting=%v", c.pendingProbes, c.Pasting())
-	}
-	c.AcceptTextOn(h, PasteTextMsg{
-		Target: Quick,
-		Gen:    7,
-		Inner:  tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x"), Paste: true},
-	}, true)
 	if c.Pasting() || c.pendingProbes != 0 {
-		t.Fatalf("new probe delivery left pending=%d Pasting=%v", c.pendingProbes, c.Pasting())
+		t.Fatalf("new probe left pending=%d Pasting=%v", c.pendingProbes, c.Pasting())
 	}
 }

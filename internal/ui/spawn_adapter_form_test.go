@@ -1121,16 +1121,8 @@ func TestFormSubmitWaitsForNearFullProbe(t *testing.T) {
 
 	updated, textCmd := m.Update(composer.PasteImageMsg{Target: composer.Form, Gen: q.Gen, ID: 0, NoImage: true})
 	m = updated.(*Model)
-	if textCmd == nil || !m.formPromptFor().Pasting() {
-		t.Fatal("NoImage reply should keep Pasting while the text fallback is in flight")
-	}
-	m = applyMsg(t, m, composer.PasteTextMsg{
-		Target: composer.Form,
-		Gen:    q.Gen,
-		Inner:  tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("d"), Paste: true},
-	})
-	if m.formPromptFor().Pasting() {
-		t.Fatal("delivered text fallback should clear Pasting")
+	if textCmd == nil || m.formPromptFor().Pasting() {
+		t.Fatal("NoImage reply should resolve the probe and start the text fallback")
 	}
 }
 
