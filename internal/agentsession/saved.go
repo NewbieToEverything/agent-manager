@@ -85,14 +85,6 @@ func Saved(sessionStore, sessionReport, id string, launch Launch) (bool, error) 
 	// failure the user needs to read.
 	if sessionStore == "opencode" {
 		saved, err := savedOpencode(id, launch.Cwd, launch.Env)
-		if errors.Is(err, errOpencodeSessionGetUnsupported) {
-			snapshot, err := snapshotListed(sessionStore, launch.Cwd, launch.Env)
-			if err != nil {
-				return false, fmt.Errorf("cannot read the conversations %s saved: %w", sessionStore, err)
-			}
-			_, saved = snapshot[id]
-			return saved, nil
-		}
 		if err != nil {
 			return false, fmt.Errorf("cannot read the conversations %s saved: %w", sessionStore, err)
 		}
@@ -135,8 +127,6 @@ func Saved(sessionStore, sessionReport, id string, launch Launch) (bool, error) 
 	return err == nil, err
 }
 
-var errOpencodeSessionGetUnsupported = errors.New("opencode does not support the session.get operation")
-
 // A package variable so tests can substitute timeout and process failures.
 var opencodeSessionGet = func(cwd string, env Env, id string) ([]byte, error) {
 	return runOpencode(cwd, env, "api", "--standalone", "session.get", "--param", "sessionID="+id)
@@ -147,9 +137,6 @@ func savedOpencode(id, cwd string, env Env) (bool, error) {
 	if err != nil {
 		if opencodeSessionNotFound(err, out) {
 			return false, nil
-		}
-		if opencodeSessionGetUnsupported(err, out) {
-			return false, errOpencodeSessionGetUnsupported
 		}
 		return false, opencodeListError(err, out)
 	}
@@ -179,32 +166,6 @@ func opencodeSessionNotFound(err error, out []byte) bool {
 		Tag string `json:"_tag"`
 	}
 	return json.Unmarshal(out, &answer) == nil && answer.Tag == "SessionNotFoundError"
-}
-
-func opencodeSessionGetUnsupported(err error, out []byte) bool {
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) {
-		return false
-	}
-	output := strings.ToLower(string(out) + "\n" + string(exitErr.Stderr))
-	for _, marker := range []string{
-		`operation not found: session.get`,
-		`no directory or command named "api"`,
-		`no directory or command named 'api'`,
-		`unknown command "api"`,
-		`unknown command 'api'`,
-		`unknown command: api`,
-		`unknown command api`,
-		`unknown api command`,
-		`unknown argument: api`,
-		`unknown argument "api"`,
-		`unknown argument 'api'`,
-	} {
-		if strings.Contains(output, marker) {
-			return true
-		}
-	}
-	return false
 }
 
 func grokHome(env Env) string {

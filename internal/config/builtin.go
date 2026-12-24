@@ -130,6 +130,9 @@ rules = [
 # private server
 command = "opencode --standalone"
 icon = "\U000F0A14"
+# 2.0.4 is the first release whose API names session.get and session.fork
+# without the earlier v2. prefix
+minimum_version = "2.0.4"
 session_report = "opencode"
 # opencode mints its own session id; capture it after launch and resume it
 session_store = "opencode"
