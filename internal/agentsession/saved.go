@@ -81,9 +81,24 @@ type Launch struct {
 
 // Saved reports whether a tool started as launch saved conversation id there.
 func Saved(sessionStore, sessionReport, id string, launch Launch) (bool, error) {
-	// These tools list their conversations through their own CLI, whose
+	// These tools read their conversations through their own CLI, whose
 	// failure the user needs to read.
-	if sessionStore == "opencode" || sessionStore == "kiro" {
+	if sessionStore == "opencode" {
+		saved, err := savedOpencode(id, launch.Cwd, launch.Env)
+		if errors.Is(err, errOpencodeSessionGetUnsupported) {
+			snapshot, err := snapshotListed(sessionStore, launch.Cwd, launch.Env)
+			if err != nil {
+				return false, fmt.Errorf("cannot read the conversations %s saved: %w", sessionStore, err)
+			}
+			_, saved = snapshot[id]
+			return saved, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("cannot read the conversations %s saved: %w", sessionStore, err)
+		}
+		return saved, nil
+	}
+	if sessionStore == "kiro" {
 		snapshot, err := snapshotListed(sessionStore, launch.Cwd, launch.Env)
 		if err != nil {
 			return false, fmt.Errorf("cannot read the conversations %s saved: %w", sessionStore, err)
@@ -118,6 +133,73 @@ func Saved(sessionStore, sessionReport, id string, launch Launch) (bool, error) 
 		return false, nil
 	}
 	return err == nil, err
+}
+
+var errOpencodeSessionGetUnsupported = errors.New("opencode does not support the session.get operation")
+
+// A package variable so tests can substitute timeout and process failures.
+var opencodeSessionGet = func(cwd string, env Env, id string) ([]byte, error) {
+	return runOpencode(cwd, env, "api", "--standalone", "session.get", "--param", "sessionID="+id)
+}
+
+func savedOpencode(id, cwd string, env Env) (bool, error) {
+	out, err := opencodeSessionGet(cwd, env, id)
+	if err != nil {
+		if opencodeSessionNotFound(err, out) {
+			return false, nil
+		}
+		if opencodeSessionGetUnsupported(err, out) {
+			return false, errOpencodeSessionGetUnsupported
+		}
+		return false, opencodeListError(err, out)
+	}
+	var answer struct {
+		Data *struct {
+			ID       string `json:"id"`
+			Location *struct {
+				Directory string `json:"directory"`
+			} `json:"location"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out, &answer); err != nil {
+		return false, opencodeListError(err, out)
+	}
+	if answer.Data == nil || answer.Data.ID == "" || answer.Data.Location == nil || answer.Data.Location.Directory == "" {
+		return false, opencodeListError(errors.New("session.get returned an unexpected response"), nil)
+	}
+	return answer.Data.ID == id && resolvePath(answer.Data.Location.Directory) == resolvePath(cwd), nil
+}
+
+func opencodeSessionNotFound(err error, out []byte) bool {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return false
+	}
+	var answer struct {
+		Tag string `json:"_tag"`
+	}
+	return json.Unmarshal(out, &answer) == nil && answer.Tag == "SessionNotFoundError"
+}
+
+func opencodeSessionGetUnsupported(err error, out []byte) bool {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return false
+	}
+	output := strings.ToLower(string(out) + "\n" + string(exitErr.Stderr))
+	for _, marker := range []string{
+		`operation not found: session.get`,
+		`no directory or command named "api"`,
+		`no directory or command named 'api'`,
+		`unknown command "api"`,
+		`unknown command: api`,
+		`unknown api command`,
+	} {
+		if strings.Contains(output, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func grokHome(env Env) string {

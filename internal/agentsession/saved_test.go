@@ -107,60 +107,274 @@ func TestEnvCommandRunsTheExecutableOnTheLaunchPath(t *testing.T) {
 	}
 }
 
-func TestSavedOpencodeSessionList(t *testing.T) {
+type opencodeReply struct {
+	stdout, stderr string
+	exit           int
+}
+
+func opencodeSessionGetJSON(id, dir string) string {
+	return `{"data":{"id":` + jsonString(id) + `,"projectID":"global","location":{"directory":` + jsonString(dir) + `}}}`
+}
+
+func opencodeListJSON(id, dir string) string {
+	return `[{"id":` + jsonString(id) + `,"directory":` + jsonString(dir) + `,"updated":123}]`
+}
+
+func opencodeScriptEnv(t *testing.T, get, list opencodeReply) Env {
+	t.Helper()
+	quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
+	script := fmt.Sprintf(`#!/bin/sh
+case "$*" in
+'api --standalone session.get --param sessionID=ses_saved')
+printf '%%s\n' %s
+printf '%%s\n' %s >&2
+exit %d
+;;
+'session list --format json --standalone')
+printf '%%s\n' %s
+printf '%%s\n' %s >&2
+exit %d
+;;
+*)
+printf 'unexpected args: %%s\n' "$*" >&2
+exit 99
+;;
+esac
+`, quote(get.stdout), quote(get.stderr), get.exit, quote(list.stdout), quote(list.stderr), list.exit)
+	bin := t.TempDir()
+	path := filepath.Join(bin, "opencode")
+	testenv.Must(t, os.WriteFile(path, []byte(script), 0o755))
+	return Env{"PATH": bin}
+}
+
+func TestSavedOpencodeSessionGetByID(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-in executable is a POSIX script")
 	}
 	cwd := resolvePath(t.TempDir())
+	link := filepath.Join(t.TempDir(), "cwd-link")
+	testenv.Must(t, os.Symlink(cwd, link))
+	listHit := opencodeListJSON("ses_saved", cwd)
 	for _, tc := range []struct {
-		name, stdout, stderr string
-		exit                 int
-		wantSaved            bool
-		wantError            []string
-		omit                 []string
+		name      string
+		cwd       string
+		get       opencodeReply
+		list      opencodeReply
+		wantSaved bool
 	}{
 		{
-			name: "missing proxy", exit: 2,
-			stderr:    "missing proxy environment\n  HTTPS_PROXY is required\n",
+			name: "hit with empty project list",
+			cwd:  cwd,
+			get:  opencodeReply{stdout: opencodeSessionGetJSON("ses_saved", cwd)},
+			list: opencodeReply{stdout: `[]`}, wantSaved: true,
+		},
+		{
+			name: "hit through symlinked cwd",
+			cwd:  link,
+			get:  opencodeReply{stdout: opencodeSessionGetJSON("ses_saved", cwd)},
+			list: opencodeReply{stdout: `[]`}, wantSaved: true,
+		},
+		{
+			name: "hit with stderr warning",
+			cwd:  cwd,
+			get:  opencodeReply{stdout: opencodeSessionGetJSON("ses_saved", cwd), stderr: "warning from wrapper"},
+			list: opencodeReply{stdout: `[]`}, wantSaved: true,
+		},
+		{
+			name: "id mismatch",
+			cwd:  cwd,
+			get:  opencodeReply{stdout: opencodeSessionGetJSON("ses_other", cwd)},
+			list: opencodeReply{stdout: listHit},
+		},
+		{
+			name: "directory mismatch",
+			cwd:  cwd,
+			get:  opencodeReply{stdout: opencodeSessionGetJSON("ses_saved", t.TempDir())},
+			list: opencodeReply{stdout: listHit},
+		},
+		{
+			name: "session not found",
+			cwd:  cwd,
+			get: opencodeReply{
+				stdout: `{"_tag":"SessionNotFoundError","sessionID":"ses_saved","message":"Session not found: ses_saved"}`,
+				stderr: "HTTP 404 Not Found", exit: 1,
+			},
+			list: opencodeReply{stdout: listHit},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := opencodeScriptEnv(t, tc.get, tc.list)
+			saved, err := Saved("opencode", "opencode", "ses_saved", Launch{Cwd: tc.cwd, Env: env})
+			if saved != tc.wantSaved || err != nil {
+				t.Fatalf("Saved = %v, %v, want %v, nil", saved, err, tc.wantSaved)
+			}
+		})
+	}
+}
+
+func TestSavedOpencodeSessionGetFailures(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in executable is a POSIX script")
+	}
+	cwd := resolvePath(t.TempDir())
+	listHit := opencodeListJSON("ses_saved", cwd)
+	for _, tc := range []struct {
+		name      string
+		get       opencodeReply
+		wantError []string
+		omit      []string
+	}{
+		{
+			name:      "missing proxy",
+			get:       opencodeReply{stderr: "missing proxy environment\n  HTTPS_PROXY is required\n", exit: 2},
 			wantError: []string{"exit status 2", "missing proxy environment HTTPS_PROXY is required"},
 		},
 		{
-			name: "redacted stderr", exit: 2,
-			stderr:    "missing proxy token=token-secret password: password-secret https://user:pass@host/",
+			name:      "redacted stderr",
+			get:       opencodeReply{stderr: "missing proxy token=token-secret password: password-secret https://user:pass@host/", exit: 2},
 			wantError: []string{"exit status 2", "missing proxy", "[REDACTED]"},
 			omit:      []string{"token-secret", "password-secret", "user:pass"},
 		},
 		{
-			name: "stderr tail", exit: 2,
-			stderr:    "START-OF-OUTPUT" + strings.Repeat("noise ", 200) + "END-OF-OUTPUT\n",
+			name:      "stderr tail",
+			get:       opencodeReply{stderr: "START-OF-OUTPUT" + strings.Repeat("noise ", 200) + "END-OF-OUTPUT\n", exit: 2},
 			wantError: []string{"exit status 2", "END-OF-OUTPUT"}, omit: []string{"START-OF-OUTPUT"},
 		},
 		{
-			name: "stdout fallback", exit: 2, stdout: "missing proxy on stdout",
+			name:      "stdout fallback",
+			get:       opencodeReply{stdout: "missing proxy on stdout", exit: 2},
 			wantError: []string{"exit status 2", "missing proxy on stdout"},
 		},
 		{
 			name:      "invalid JSON",
-			stdout:    "START-OF-OUTPUT" + strings.Repeat("noise ", 200) + "token=json-secret END-OF-OUTPUT",
+			get:       opencodeReply{stdout: "START-OF-OUTPUT" + strings.Repeat("noise ", 200) + "token=json-secret END-OF-OUTPUT"},
 			wantError: []string{"invalid character", "END-OF-OUTPUT", "[REDACTED]"},
 			omit:      []string{"START-OF-OUTPUT", "json-secret"},
 		},
 		{
-			name: "saved with stderr warning", stderr: "warning from wrapper",
-			stdout: `[{"id":"ses_saved","directory":` + jsonString(cwd) + `,"updated":123}]`, wantSaved: true,
+			name:      "unknown error tag",
+			get:       opencodeReply{stdout: `{"_tag":"UnknownError","message":"boom"}`, exit: 1},
+			wantError: []string{"exit status 1", "UnknownError"},
 		},
-		{name: "missing id", stdout: `[{"id":"ses_other","directory":` + jsonString(cwd) + `}]`},
-		{name: "other directory", stdout: `[{"id":"ses_saved","directory":` + jsonString(t.TempDir()) + `}]`},
-		{name: "empty list", stdout: `[]`},
-		{name: "null list", stdout: `null`},
+		{
+			name:      "missing data",
+			get:       opencodeReply{stdout: `{}`},
+			wantError: []string{"unexpected response"},
+		},
+		{
+			name:      "missing id",
+			get:       opencodeReply{stdout: `{"data":{"location":{"directory":` + jsonString(cwd) + `}}}`},
+			wantError: []string{"unexpected response"},
+		},
+		{
+			name:      "missing location",
+			get:       opencodeReply{stdout: `{"data":{"id":"ses_saved"}}`},
+			wantError: []string{"unexpected response"},
+		},
+		{
+			name:      "missing directory",
+			get:       opencodeReply{stdout: `{"data":{"id":"ses_saved","location":{}}}`},
+			wantError: []string{"unexpected response"},
+		},
+		{
+			name:      "not found tag on success",
+			get:       opencodeReply{stdout: `{"_tag":"SessionNotFoundError"}`},
+			wantError: []string{"unexpected response"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			bin := t.TempDir()
-			quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
-			script := fmt.Sprintf("#!/bin/sh\n[ \"$*\" = 'session list --format json --standalone' ] || exit 99\nprintf '%%s\\n' %s\nprintf '%%s\\n' %s >&2\nexit %d\n", quote(tc.stdout), quote(tc.stderr), tc.exit)
-			path := filepath.Join(bin, "opencode")
-			testenv.Must(t, os.WriteFile(path, []byte(script), 0o755))
-			saved, err := Saved("opencode", "opencode", "ses_saved", Launch{Cwd: cwd, Env: Env{"PATH": bin}})
+			env := opencodeScriptEnv(t, tc.get, opencodeReply{stdout: listHit})
+			saved, err := Saved("opencode", "opencode", "ses_saved", Launch{Cwd: cwd, Env: env})
+			if saved || err == nil {
+				t.Fatalf("Saved = %v, %v, want false and an error", saved, err)
+			}
+			t.Log(err)
+			if !strings.HasPrefix(err.Error(), "cannot read the conversations opencode saved:") {
+				t.Errorf("error lost its prefix: %v", err)
+			}
+			for _, want := range tc.wantError {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err, want)
+				}
+			}
+			for _, secret := range tc.omit {
+				if strings.Contains(err.Error(), secret) {
+					t.Errorf("error contains %q", secret)
+				}
+			}
+		})
+	}
+}
+
+func TestSavedOpencodeSessionGetTimeoutDoesNotFallBack(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in executable is a POSIX script")
+	}
+	cwd := resolvePath(t.TempDir())
+	previous := opencodeSessionGet
+	opencodeSessionGet = func(string, Env, string) ([]byte, error) {
+		return []byte(`No directory or command named "api"`), context.DeadlineExceeded
+	}
+	t.Cleanup(func() { opencodeSessionGet = previous })
+	env := opencodeScriptEnv(t, opencodeReply{}, opencodeReply{stdout: opencodeListJSON("ses_saved", cwd)})
+	saved, err := Saved("opencode", "opencode", "ses_saved", Launch{Cwd: cwd, Env: env})
+	if saved || err == nil {
+		t.Fatalf("Saved = %v, %v, want false and an error", saved, err)
+	}
+	if !strings.HasPrefix(err.Error(), "cannot read the conversations opencode saved:") || !strings.Contains(err.Error(), "context deadline exceeded") {
+		t.Fatalf("error = %v, want the timed-out query diagnostic with its prefix", err)
+	}
+}
+
+func TestSavedOpencodeSessionGetUnsupportedFallsBackToList(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in executable is a POSIX script")
+	}
+	cwd := resolvePath(t.TempDir())
+	listHit := opencodeListJSON("ses_saved", cwd)
+	for _, tc := range []struct {
+		name      string
+		get       opencodeReply
+		list      opencodeReply
+		wantSaved bool
+		wantError []string
+		omit      []string
+	}{
+		{
+			name:      "operation not found",
+			get:       opencodeReply{stderr: "Error: Operation not found: session.get\n", exit: 1},
+			list:      opencodeReply{stdout: listHit},
+			wantSaved: true,
+		},
+		{
+			name:      "api command missing",
+			get:       opencodeReply{stdout: `No directory or command named "api"`, exit: 1},
+			list:      opencodeReply{stdout: listHit},
+			wantSaved: true,
+		},
+		{
+			name:      "fallback list misses id",
+			get:       opencodeReply{stderr: "Operation not found: session.get", exit: 1},
+			list:      opencodeReply{stdout: `[]`},
+			wantSaved: false,
+		},
+		{
+			name:      "fallback list fails",
+			get:       opencodeReply{stderr: "Operation not found: session.get", exit: 1},
+			list:      opencodeReply{stderr: "missing proxy token=list-secret", exit: 2},
+			wantError: []string{"exit status 2", "missing proxy", "[REDACTED]"},
+			omit:      []string{"list-secret"},
+		},
+		{
+			name:      "other unknown operation does not fall back",
+			get:       opencodeReply{stderr: "Operation not found: session.delete", exit: 1},
+			list:      opencodeReply{stdout: listHit},
+			wantError: []string{"exit status 1", "session.delete"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := opencodeScriptEnv(t, tc.get, tc.list)
+			saved, err := Saved("opencode", "opencode", "ses_saved", Launch{Cwd: cwd, Env: env})
 			if len(tc.wantError) == 0 {
 				if saved != tc.wantSaved || err != nil {
 					t.Fatalf("Saved = %v, %v, want %v, nil", saved, err, tc.wantSaved)
@@ -170,7 +384,6 @@ func TestSavedOpencodeSessionList(t *testing.T) {
 			if saved || err == nil {
 				t.Fatalf("Saved = %v, %v, want false and an error", saved, err)
 			}
-			t.Log(err)
 			if !strings.HasPrefix(err.Error(), "cannot read the conversations opencode saved:") {
 				t.Errorf("error lost its prefix: %v", err)
 			}
