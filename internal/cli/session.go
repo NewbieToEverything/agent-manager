@@ -422,8 +422,15 @@ func runArchive(out io.Writer, sessions sessionCommands, args []string, sessionI
 	if err != nil {
 		return err
 	}
-	if *restore && (*subtree || *confirmed != "") || *subtree && *confirmed != "" {
+	hasConfirmed := false
+	set.Visit(func(given *flag.Flag) {
+		hasConfirmed = hasConfirmed || given.Name == "with-sessions"
+	})
+	if *restore && (*subtree || hasConfirmed) || *subtree && hasConfirmed {
 		return fmt.Errorf("choose only one of --restore, --subtree and --with-sessions")
+	}
+	if hasConfirmed && strings.TrimSpace(*confirmed) == "" {
+		return fmt.Errorf("--with-sessions requires at least one session id")
 	}
 	var updated sessioncmd.Session
 	if scoped, ok := sessions.(interface {
@@ -434,7 +441,7 @@ func runArchive(out io.Writer, sessions sessionCommands, args []string, sessionI
 			ids = strings.Split(*confirmed, ",")
 		}
 		updated, err = scoped.ArchiveScoped(sessionID, operands[0], !*restore, *subtree, ids)
-	} else if *subtree || *confirmed != "" {
+	} else if *subtree || hasConfirmed {
 		return fmt.Errorf("scoped archive is unavailable")
 	} else {
 		updated, err = sessions.Archive(sessionID, operands[0], !*restore)

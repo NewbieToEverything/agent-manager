@@ -102,6 +102,33 @@ func TestArchiveSkipsTheArchivedViewAndRootRow(t *testing.T) {
 	}
 }
 
+func TestArchiveNamesArchivedTerminalDescendantsAsStopsActivePanesOnly(t *testing.T) {
+	t.Parallel()
+	parent := store.Session{ID: "a", Name: "agent", Status: status.Working}
+	terminal := store.Session{ID: "b", Name: "shell", ParentID: "a", Tool: "terminal", Archived: true}
+	v := view{sessions: []store.Session{parent, terminal}, live: map[string]bool{"a": true}}
+	intent := Archive(v, row(parent))
+	want := "archive agent with shell (terminal) (archived)? stops active panes only."
+	if intent.Card.Label != want {
+		t.Fatalf("label = %q, want %q", intent.Card.Label, want)
+	}
+	if len(intent.Card.Sessions) != 2 || intent.Card.Sessions[0].ID != "a" || intent.Card.Sessions[1].ID != "b" {
+		t.Fatalf("confirmed sessions = %+v, want the root and its archived terminal", intent.Card.Sessions)
+	}
+}
+
+func TestArchiveKeepsShortWordingForActiveTerminalDescendants(t *testing.T) {
+	t.Parallel()
+	parent := store.Session{ID: "a", Name: "agent", Status: status.Working}
+	terminal := store.Session{ID: "b", Name: "shell", ParentID: "a", Tool: "terminal"}
+	v := view{sessions: []store.Session{parent, terminal}, live: map[string]bool{"a": true, "b": true}}
+	intent := Archive(v, row(parent))
+	want := "archive agent and 1 terminal? frees their RAM."
+	if intent.Card.Label != want {
+		t.Fatalf("label = %q, want %q", intent.Card.Label, want)
+	}
+}
+
 func TestDeleteOfAGroupCountsItsSubgroupsAndRows(t *testing.T) {
 	t.Parallel()
 	sessions := []store.Session{

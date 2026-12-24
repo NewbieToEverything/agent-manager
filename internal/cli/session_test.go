@@ -319,6 +319,49 @@ func TestSessionCommandsParseArgumentsAndPrintSentences(t *testing.T) {
 	}
 }
 
+type scopedArchiveStub struct {
+	*fakeSessions
+	scopedCalls int
+}
+
+func (f *scopedArchiveStub) ArchiveScoped(sessionID, targetID string, archived, subtree bool, ids []string) (sessioncmd.Session, error) {
+	f.scopedCalls++
+	return f.session, f.failWith
+}
+
+func TestArchiveWithSessionsRejectsEmptyConfirmation(t *testing.T) {
+	fake := &scopedArchiveStub{fakeSessions: &fakeSessions{session: sampleSession()}}
+	err := runArchive(&bytes.Buffer{}, fake, []string{"beef1234", "--with-sessions="}, "cafe0001")
+	if err == nil || !strings.Contains(err.Error(), "--with-sessions requires at least one session id") {
+		t.Fatalf("error = %v, want an empty confirmation refusal", err)
+	}
+	if fake.scopedCalls != 0 || fake.targetID != "" || fake.archived {
+		t.Fatalf("empty confirmation reached the layer: scoped=%d target=%q archived=%v", fake.scopedCalls, fake.targetID, fake.archived)
+	}
+}
+
+func TestArchiveWithSessionsRejectsMutuallyExclusiveFlags(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"restore", []string{"beef1234", "--restore", "--with-sessions="}},
+		{"subtree", []string{"beef1234", "--subtree", "--with-sessions="}},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			fake := &scopedArchiveStub{fakeSessions: &fakeSessions{session: sampleSession()}}
+			err := runArchive(&bytes.Buffer{}, fake, testCase.args, "cafe0001")
+			if err == nil || !strings.Contains(err.Error(), "choose only one of --restore, --subtree and --with-sessions") {
+				t.Fatalf("error = %v, want the mutual-exclusion refusal", err)
+			}
+			if fake.scopedCalls != 0 || fake.targetID != "" || fake.archived {
+				t.Fatalf("mutually exclusive flags reached the layer: scoped=%d target=%q archived=%v", fake.scopedCalls, fake.targetID, fake.archived)
+			}
+		})
+	}
+}
+
 // The flag itself opts in, so an empty value is a group the user confirmed
 // holding nothing, not a plain delete-group that moves sessions to the root.
 func TestDeleteGroupWithSessionsTakesTheConfirmedIDs(t *testing.T) {

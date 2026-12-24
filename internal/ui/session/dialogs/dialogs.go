@@ -163,7 +163,7 @@ func Archive(view View, row Row) Intent {
 	label := uisession.FollowConfirmLabel("archive", row.Sess.Name, len(sessions)-1,
 		"frees its RAM"+view.KeyHint(keybind.Archived, ", %s to find it")+".",
 		"frees their RAM"+view.KeyHint(keybind.Archived, ", %s to find them")+".")
-	if descendants := nestedConfirmMembers(sessions); descendants != "" {
+	if descendants := nestedConfirmMembers(sessions, true); descendants != "" {
 		label = fmt.Sprintf("archive %s with %s? stops active panes only.", row.Sess.Name, descendants)
 	}
 	return Intent{ClearsErr: true, Card: Card{
@@ -443,25 +443,28 @@ func SessionActionLabel(verb string, root store.Session, sessions []store.Sessio
 	return fmt.Sprintf("%s %d %s of %s? %s", verb, len(sessions), unit, root.Name, suffix)
 }
 
-func nestedConfirmMembers(sessions []store.Session) string {
+func nestedConfirmMembers(sessions []store.Session, includeArchived bool) string {
 	if len(sessions) == 0 {
 		return ""
 	}
 	var labels []string
-	hasAgent := false
+	hasMember := false
 	for _, sess := range sessions[1:] {
 		label := sess.Name
 		if sess.Tool == "terminal" {
 			label += " (terminal)"
 		} else {
-			hasAgent = true
+			hasMember = true
 		}
 		if sess.Archived {
 			label += " (archived)"
+			if includeArchived {
+				hasMember = true
+			}
 		}
 		labels = append(labels, label)
 	}
-	if !hasAgent {
+	if !hasMember {
 		return ""
 	}
 	return strings.Join(labels, ", ")
