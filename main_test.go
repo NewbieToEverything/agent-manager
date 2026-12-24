@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
@@ -89,6 +90,60 @@ func testCoverDir() string {
 		return coverFlag.Value.String()
 	}
 	return ""
+}
+
+func TestHelpReadsCoordinationWithoutUpdatingTheProfile(t *testing.T) {
+	if prepareMainProcess() {
+		main()
+		return
+	}
+	const proactive = `CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+		INSERT INTO settings VALUES ('coordination', 'proactive')`
+	for _, tc := range []struct {
+		name      string
+		setup     string
+		onRequest bool
+	}{
+		{name: "before settings", setup: "CREATE TABLE legacy (id INTEGER PRIMARY KEY)", onRequest: true},
+		{name: "minimal profile", setup: proactive},
+		{name: "live WAL", setup: "PRAGMA journal_mode=WAL; " + proactive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The read-only SQLite URI must preserve the literal %20 in this path.
+			dir := filepath.Join(t.TempDir(), "profile %20 #1")
+			testenv.Must(t, os.Mkdir(dir, 0o700))
+			testenv.Must(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("editor = 'vim'\n"), 0o600))
+			db, err := sql.Open("sqlite", filepath.Join(dir, "state.db"))
+			testenv.Must(t, err)
+			// Keep the writer open so the WAL case has uncheckpointed settings.
+			defer db.Close()
+			_, err = db.Exec(tc.setup)
+			testenv.Must(t, err)
+
+			cmd := mainTestCommand(t, "help")
+			cmd.Env = replaceEnv(cmd.Env, "AGENT_MANAGER_CONFIG_DIR", dir)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("help: %v\n%s", err, out)
+			}
+			onRequest := bytes.Contains(out, []byte("only when the user asks"))
+			if !bytes.Contains(out, []byte("Usage: agent-manager")) || onRequest != tc.onRequest {
+				t.Fatalf("wrong coordination instructions for this profile:\n%s", out)
+			}
+			var tables int
+			testenv.Must(t, db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type = 'table'").Scan(&tables))
+			if tables != 1 {
+				t.Errorf("help migrated the profile: got %d tables, want 1", tables)
+			}
+			if !tc.onRequest {
+				var rows int
+				testenv.Must(t, db.QueryRow("SELECT count(*) FROM settings").Scan(&rows))
+				if rows != 1 {
+					t.Errorf("help imported config.toml: got %d settings, want just coordination", rows)
+				}
+			}
+		})
+	}
 }
 
 func TestPrintHelpDoesNotRequireATerminal(t *testing.T) {

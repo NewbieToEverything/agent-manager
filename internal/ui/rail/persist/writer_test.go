@@ -2,6 +2,7 @@ package persist
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/store"
@@ -114,5 +115,29 @@ func TestLabelFailureIsAWarningAfterTheWrite(t *testing.T) {
 	rows, err := st.SessionsInSubtree("work")
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("placement did not commit: %v rows, %v", len(rows), err)
+	}
+}
+
+func TestConnectionSwapReturnsSavedOrder(t *testing.T) {
+	st := openStore(t)
+	for _, name := range []string{"box", "gpu", "lab"} {
+		if err := st.AddConnection(store.Connection{Name: name, Destination: "me@" + name, Binary: "/opt/agent-manager"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.SwapConnectionOrder("box", "lab"); err != nil {
+		t.Fatal(err)
+	}
+	result, err := NewWriter(st, &fakeLabels{}).Apply(uirail.Mutation{Kind: uirail.SwapConnection, Host: "box", TargetHost: "gpu"}, Precondition{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []store.Connection{
+		{Name: "lab", Destination: "me@lab", Binary: "/opt/agent-manager"},
+		{Name: "box", Destination: "me@box", Binary: "/opt/agent-manager"},
+		{Name: "gpu", Destination: "me@gpu", Binary: "/opt/agent-manager"},
+	}
+	if !slices.Equal(result.Connections, want) {
+		t.Fatalf("saved order = %v, want %v", result.Connections, want)
 	}
 }

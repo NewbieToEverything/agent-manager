@@ -191,8 +191,8 @@ func turnInFlight(current string) bool {
 // Esc fires no hook at all, so a turn the user cut short leaves the file at
 // working, or at waiting when a dialog's Notification already fired. The
 // user who pressed it has nothing left to answer, so once the pane is at
-// rest that session reads idle: a waiting hook as soon as no dialog trips a
-// rule, a working one when the newest turn shows the interrupt.
+// rest that session reads idle: a waiting hook as soon as the input box is
+// back, a working one when the newest turn shows the interrupt.
 func (p *Runner) applyHookStatus(sess store.Session, text, hookStatus string) string {
 	paneStatus, matched := p.engine.Match(sess.Tool, text)
 	switch hookStatus {
@@ -228,10 +228,14 @@ func (p *Runner) applyHookStatus(sess store.Session, text, hookStatus string) st
 	return hookStatus
 }
 
-// atRest reports a pane that needs no verdict from a hook: no dialog trips
-// a rule, and no turn runs or failed.
+// atRest reports a pane that needs no verdict from a hook: the input box
+// shows, no dialog trips a rule, and no turn runs or failed. The input box
+// is what keeps a dialog no rule knows yet from reading idle.
 func (p *Runner) atRest(tool, text, paneStatus string, matched bool) bool {
 	if matched && (paneStatus == status.Working || paneStatus == status.Errored) {
+		return false
+	}
+	if p.engine.InputHidden(tool, text) {
 		return false
 	}
 	rule, ok := p.engine.RuleMatch(tool, text)

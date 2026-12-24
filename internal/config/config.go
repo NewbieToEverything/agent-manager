@@ -137,6 +137,10 @@ type Tool struct {
 	// as an echoed prompt (opencode's command, its output and a written
 	// file share the prompt's gutter), so it never reads as the prompt.
 	ToolRow string `toml:"tool_row"`
+	// InputBox matches the tool's composer while it takes input. A tool that
+	// sets it holds typed text, and keeps a waiting hook, whenever the pane
+	// lacks it, so a dialog no rule knows still reads as one.
+	InputBox string `toml:"input_box"`
 	// DialogFooter is a line the tool draws under its input marker while a
 	// dialog owns the input box. It tells a dialog that reuses that marker
 	// for its selected option from a draft typed at a resting composer, so

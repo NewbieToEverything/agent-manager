@@ -3,6 +3,9 @@ package focus
 import (
 	"strings"
 	"testing"
+
+	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/status"
 )
 
 // markerRules is a tool whose prompt rows open with "❯ ", and which, when
@@ -43,6 +46,41 @@ func (r markerRules) ComposerIsEmpty(row string) bool {
 func (markerRules) MatchesActivityCutoff(string) bool { return false }
 
 func (r markerRules) ParksItsCaret() bool { return r.placeholder != "" }
+
+func (markerRules) EmptyShellPromptAtCaret(string, int) bool { return false }
+
+func TestCaretAtPromptHeadRecognizesEmptyShellPrompt(t *testing.T) {
+	cfg, err := config.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine, err := status.NewEngine(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := status.PromptRules{Engine: engine, Tool: "terminal"}
+	for _, test := range []struct {
+		name   string
+		above  string
+		row    string
+		column int
+		want   bool
+	}{
+		{"trimmed prompt", "user@host:~$ true", "user@host:~$", 13, true},
+		{"visible separator", "", "user@host:~$ ", 13, true},
+		{"prompt after shell-like output", "$ hello", "user@host:~$", 13, true},
+		{"space in draft after shell-like output", "$ hello", "user@host:~$", 14, false},
+		{"cursor on separator", "", "user@host:~$", 12, false},
+		{"draft ends with marker", "", "user@host:~$ echo foo$", 22, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cursor := Cursor{X: test.column, Y: 1, Visible: true}
+			if got := CaretAtPromptHead(cursor, test.above+"\n"+test.row+"\n", rules); got != test.want {
+				t.Fatalf("CaretAtPromptHead = %t, want %t", got, test.want)
+			}
+		})
+	}
+}
 
 func caretModel(cursor Cursor) Model {
 	var model Model

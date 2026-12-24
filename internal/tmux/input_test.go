@@ -288,7 +288,9 @@ func TestPasteBufferNamesDifferAcrossProcesses(t *testing.T) {
 	dir := t.TempDir()
 	callLog := dir + "/calls"
 	stub := dir + "/tmux"
-	script := "#!/bin/sh\ncase \"$3\" in load-buffer) echo \"$5\" >> " + callLog + ";; esac\n"
+	script := "#!/bin/sh\n" +
+		"while [ $# -gt 0 ] && [ \"$1\" != load-buffer ]; do shift; done\n" +
+		"if [ \"$1\" = load-buffer ]; then echo \"$3\" >> " + ShellQuote(callLog) + "; fi\n"
 	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
 		t.Fatalf("stub: %v", err)
 	}
@@ -304,6 +306,9 @@ func TestPasteBufferNamesDifferAcrossProcesses(t *testing.T) {
 			t.Fatalf("two pastes loaded buffer %s", name)
 		}
 		loaded[name] = true
+	}
+	if len(loaded) < 2 {
+		t.Fatalf("loaded buffers = %v, want at least two", loaded)
 	}
 }
 

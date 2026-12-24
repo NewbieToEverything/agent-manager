@@ -60,12 +60,23 @@ func New(client *remote.Client, stored []store.Connection) State {
 }
 
 func (s *State) SetList(stored []store.Connection) {
+	list := connectionList(stored)
+	s.Connections.SetList(list)
+	s.Client.SetConnections(list)
+}
+
+func (s *State) AdoptOrder(stored []store.Connection) {
+	list := connectionList(stored)
+	s.Connections.AdoptOrder(list)
+	s.Client.SetConnections(list)
+}
+
+func connectionList(stored []store.Connection) []remote.Connection {
 	list := make([]remote.Connection, len(stored))
 	for i, conn := range stored {
 		list[i] = remote.Connection(conn)
 	}
-	s.Connections.SetList(list)
-	s.Client.SetConnections(list)
+	return list
 }
 
 func (s *State) Row(selection uirail.Selection) (uiconnections.Row, bool) {

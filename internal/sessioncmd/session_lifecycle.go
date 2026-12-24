@@ -107,6 +107,12 @@ func (s *Sessions) Delete(sessionID, targetID string) (Deletion, error) {
 // group and history, and resuming the conversation it held where the tool
 // can.
 func (s *Sessions) Revive(sessionID, targetID string) (Session, error) {
+	return s.ReviveConversation(sessionID, targetID, "")
+}
+
+// ReviveConversation revives the target on conversation resume instead of
+// the one its row holds, and keeps that conversation for later revives.
+func (s *Sessions) ReviveConversation(sessionID, targetID, resume string) (Session, error) {
 	runtime, err := s.open()
 	if err != nil {
 		return Session{}, err
@@ -123,7 +129,7 @@ func (s *Sessions) Revive(sessionID, targetID string) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	revived, err := lifecycle.Revive(target, PaneSize{})
+	revived, err := lifecycle.ReviveConversation(target, PaneSize{}, resume)
 	if err != nil {
 		return Session{}, err
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/pwsh"
+	"github.com/YoanWai/agent-manager/internal/status"
 	"golang.org/x/sys/windows"
 )
 
@@ -23,6 +24,31 @@ const hookPrefix = "powershell.exe -NoProfile -NonInteractive -EncodedCommand "
 
 func statusCommand(state string) string {
 	return hookPrefix + pwsh.EncodedCommand("[IO.File]::WriteAllText($env:"+EnvStatusFile+", '"+state+"')")
+}
+
+// readAgent sets $a to the agent_id of the hook's input, which Claude Code
+// sets only for a background agent.
+const readAgent = "$a=([Console]::In.ReadToEnd()|ConvertFrom-Json).agent_id; "
+
+// readStatus sets $s to what the status file holds, empty without one.
+const readStatus = "$s=''; try{$s=[IO.File]::ReadAllText($env:" + EnvStatusFile + ")}catch{}; "
+
+// askCommand writes waiting, naming the background agent that asks.
+func askCommand() string {
+	return hookPrefix + pwsh.EncodedCommand(readAgent+"[IO.File]::WriteAllText($env:"+EnvStatusFile+", ('"+status.Waiting+" '+$a).Trim())")
+}
+
+// noticeCommand writes waiting unless the file already holds one, whose
+// agent the notice does not name.
+func noticeCommand() string {
+	return hookPrefix + pwsh.EncodedCommand(readStatus+"if($s -notlike '"+status.Waiting+"*'){[IO.File]::WriteAllText($env:"+EnvStatusFile+", '"+status.Waiting+"')}")
+}
+
+// toolCommand writes working, unless a background agent would overwrite a
+// waiting that it did not raise.
+func toolCommand() string {
+	return hookPrefix + pwsh.EncodedCommand(readAgent+readStatus+
+		"if(-not $a -or $s -notlike '"+status.Waiting+"*' -or $s -eq \""+status.Waiting+" $a\"){[IO.File]::WriteAllText($env:"+EnvStatusFile+", '"+status.Working+"')}")
 }
 
 func sessionEndCommand() string {

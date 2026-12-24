@@ -644,3 +644,57 @@ func TestARemoteMoveNeedsACallerInsideAgentManager(t *testing.T) {
 		t.Fatalf("remote calls = %q", *calls)
 	}
 }
+
+func TestReviveResumeFlagReachesTheSessionCommand(t *testing.T) {
+	for _, args := range [][]string{
+		{"beef1234", "--resume", "conv-new"},
+		{"--resume=conv-new", "beef1234"},
+		{"beef1234", "--resume=conv-new", "--json"},
+	} {
+		fake := &fakeSessions{session: sessioncmd.Session{ID: "beef1234", Name: "api-worker", AgentSessionID: "conv-new"}}
+		var out bytes.Buffer
+		if err := runRevive(&out, fake, args, "cafe0001"); err != nil {
+			t.Fatalf("revive %q: %v", args, err)
+		}
+		if fake.resume != "conv-new" || fake.targetID != "beef1234" || fake.callerID != "cafe0001" {
+			t.Fatalf("revive %q got resume %q target %q caller %q", args, fake.resume, fake.targetID, fake.callerID)
+		}
+		if strings.Contains(strings.Join(args, " "), "--json") {
+			var got map[string]any
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+				t.Fatalf("revive JSON %q: %v", out.String(), err)
+			}
+			if got["agent_session_id"] != "conv-new" {
+				t.Fatalf("revive JSON = %s, want agent_session_id conv-new", out.String())
+			}
+			continue
+		}
+		if !strings.Contains(out.String(), "on conversation conv-new") {
+			t.Fatalf("revive text = %q, want the resumed conversation named", out.String())
+		}
+	}
+
+	fake := &fakeSessions{session: sessioncmd.Session{ID: "beef1234", Name: "api-worker"}}
+	var out bytes.Buffer
+	if err := runRevive(&out, fake, []string{"beef1234"}, "cafe0001"); err != nil {
+		t.Fatalf("plain revive: %v", err)
+	}
+	if fake.resume != "" {
+		t.Fatalf("plain revive passed resume %q", fake.resume)
+	}
+}
+
+func TestReviveHelpNamesTheResumeFlag(t *testing.T) {
+	fake := &fakeSessions{session: sessioncmd.Session{ID: "beef1234"}}
+	var out bytes.Buffer
+	if err := runRevive(&out, fake, []string{"--help"}, "cafe0001"); err != ErrUsageShown {
+		t.Fatalf("revive --help = %v, want usage shown", err)
+	}
+	if !strings.Contains(out.String(), "usage: agent-manager revive <session-id> [--resume <conversation-id>] [--json]") || !strings.Contains(out.String(), "-resume") {
+		t.Fatalf("revive help = %q", out.String())
+	}
+	out.Reset()
+	if err := runRevive(&out, fake, []string{"beef1234", "--resume"}, "cafe0001"); err == nil {
+		t.Fatal("revive --resume without a value succeeded")
+	}
+}

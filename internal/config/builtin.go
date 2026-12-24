@@ -46,7 +46,7 @@ chrome_line = "^\\s*[─q]{4,}.*$|^[\\s─q]*$|^\\s*✔ Update installed · Rest
 # a prompt echo or queued message owns its wrapped rows and the send-now
 # hint; the spinner owns the tip, effort badge and notices drawn under it;
 # the welcome logo owns the version, model and directory beside it
-chrome_block = "^❯ |^[✻✳✶✽✢·✦✧+*] \\S+…|^\\s*▐▛███▛█ "
+chrome_block = "^❯ |^[✻✳✶✽✢·✦✧+*] (?:\\S+…|\\S[^…]*… \\()|^\\s*▐▛███▛█ "
 # Esc cuts a turn short with the interrupt banner, or on a question dialog
 # with the decline; neither fires a hook
 blocked_line = "Interrupted ·|^[●⏺] (?:User declined to answer questions|Declined to answer Claude's questions)"
@@ -57,6 +57,10 @@ trailing_note = "^※"
 # is what tells the two apart; on the free-text row vim mode leads it with
 # the editor mode ("-- INSERT -- · Enter to select")
 dialog_footer = "(?m)^(?:.* · )?Enter to select\\b"
+# the composer is a ❯ row at the left edge right under its top border; every
+# dialog, the transcript view and the startup screens draw something else
+# there, and so does shell mode (!), which would run a message as a command
+input_box = "(?m)^[─q]{4,}.*\\n❯"
 # a permission ask replaces the composer and indents its selected option
 # one column, so the prompt echo stays the newest cutoff and the question
 # sits below it; the trust dialog asks before any composer exists and
@@ -114,7 +118,8 @@ rules = [
   { state = "waiting", pattern = "(?m)^▔{4,}.*\\n   Ready to code\\?" },
   # spinner row of an active turn, any duration format:
   # "✳ Drizzling… (6s · thinking)" / "✽ Zigzagging… (3m 18s · ↓ 1.4k tokens)"
-  { state = "working", pattern = "(?m)^[✻✳✶✽✢·✦✧+*] \\S+… \\(" },
+  # "✽ Compacting conversation… (23s · ↓ 1.6k tokens)"
+  { state = "working", pattern = "(?m)^[✻✳✶✽✢·✦✧+*] \\S[^…\\n]*… \\(" },
   { state = "working", pattern = "esc to interrupt" },
   { state = "errored", pattern = "(?im)^\\s*error:" },
 ]
@@ -213,13 +218,15 @@ activity_cutoff = "(?m)^›"
 # a completed turn closes on a dim label ("  02:41", "  done 2:41 AM",
 # "  Worked for 1m 5s · 02:41", "  Sep 3 at 02:41"), with the opt-in runtime
 # metrics after it ("· Local tools: 2 calls (1.2s) • Inference: ..."); 0.159
-# joins those parts with "•" and reads a sub-second turn as "<1s"; releases
-# before 0.154 drew a "─ Worked for 12s ─" or bare divider instead
-turn_end = "(?m)^(?:─+ Worked for [\\dhms. ]+─+|─+|  (?:Worked for (?:<1s|[\\dhms ]+) [·•] )?(?:done )?(?:[A-Z][a-z]{2} \\d{1,2}(?:, \\d{4})? at )?\\d{1,2}:\\d{2}(?: [AP]M)?(?: [·•] (?:Local tools: |Inference: |WebSocket: |Streams?: |\\d+ events received |Responses API |TTFT: |TBT: )[^\\n]*)?)$"
+# joins those parts with "•" and reads a sub-second turn as "<1s"; 0.179
+# heads the final reply with "▸ Worked for 39s • 13:55"; releases before
+# 0.154 drew a "─ Worked for 12s ─" or bare divider instead
+turn_end = "(?m)^(?:─+ Worked for [\\dhms. ]+─+|─+|(?:  |▸ )(?:Worked for (?:<1s|[\\dhms ]+) [·•] )?(?:done )?(?:[A-Z][a-z]{2} \\d{1,2}(?:, \\d{4})? at )?\\d{1,2}:\\d{2}(?: [AP]M)?(?: [·•] (?:Local tools: |Inference: |WebSocket: |Streams?: |\\d+ events received |Responses API |TTFT: |TBT: )[^\\n]*)?)$"
 # hint rows (usage warning, tip, scroll and copy notices) sit right-aligned
 # between the transcript and the composer; a background terminal still open
-# after the turn adds its own row there
-chrome_line = "^\\s*─*\\s*$|^\\s+(?:⚠|↓|Tip: |Copied |\\d+ background terminals? running · )"
+# after the turn adds its own row there; 0.179's summary header also sits
+# ahead of the final reply it introduces
+chrome_line = "^\\s*─*\\s*$|^\\s+(?:⚠|↓|Tip: |Copied |\\d+ background terminals? running · )|^▸ Worked for .*$"
 # a message queued during a turn is drawn under the running step, with its
 # edit hint, until the turn picks it up; a message sent with Enter shows under
 # "Messages to be submitted after next tool call" (or "at end of turn")
@@ -456,7 +463,8 @@ resume_picker_command = "hermes --cli {choice} sessions browse"
 revive_command = "hermes --cli --continue"
 # hermes lists no effort levels, so the effort is typed
 catalog = "hermes"
-catalog_command = "hermes serve --skip-build --port 0"
+# Start a probe backend even when Hermes already has a host backend running.
+catalog_command = "hermes serve --skip-build --port 0 --isolated"
 model_args = "--provider {provider} -m {model}"
 effort_args = "--reasoning {effort}"
 profile_args = "-p {profile}"

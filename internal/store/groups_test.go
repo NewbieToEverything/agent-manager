@@ -48,6 +48,35 @@ func sessionArchived(t *testing.T, st *Store, id string) bool {
 	return sess.Archived
 }
 
+func TestGroupOperationsRespectCase(t *testing.T) {
+	for _, action := range []string{"rename", "archive", "remove"} {
+		t.Run(action, func(t *testing.T) {
+			st := newTestStore(t)
+			testenv.Must(t, st.CreateGroup("prod", ""))
+			testenv.Must(t, st.CreateSession(sample("untouched", "Prod/other")))
+
+			switch action {
+			case "rename":
+				testenv.Must(t, st.RenameGroup("prod", "renamed"))
+			case "archive":
+				testenv.Must(t, st.SetGroupArchived("prod", true))
+			case "remove":
+				_, _, err := st.RemoveGroup("prod")
+				testenv.Must(t, err)
+			}
+
+			sess, err := st.Get("untouched")
+			testenv.Must(t, err)
+			if sess.Group != "Prod/other" || sess.Archived {
+				t.Errorf("session in Prod/other is now in %q, archived = %t", sess.Group, sess.Archived)
+			}
+			if groupArchived(t, st, "Prod/other") {
+				t.Error("archived Prod/other")
+			}
+		})
+	}
+}
+
 func TestSetGroupArchivedFlipsSubtree(t *testing.T) {
 	st := newTestStore(t)
 	st.CreateGroup("proj", "")
@@ -437,7 +466,8 @@ func TestRestoreSubgroupClearsOnlyItsGroupAncestors(t *testing.T) {
 		t.Run(root, func(t *testing.T) {
 			st := newTestStore(t)
 			selected := root + "/mid/target"
-			for _, path := range []string{root, root + "/mid", selected, selected + "/deep", selected + "-other", root + "/sibling"} {
+			other := root + "/mid/Target/deep"
+			for _, path := range []string{root, root + "/mid", selected, selected + "/deep", selected + "-other", other, root + "/sibling"} {
 				testenv.Must(t, st.CreateGroup(path, ""))
 				testenv.Must(t, st.CreateSession(sample(path, path)))
 			}
@@ -448,12 +478,12 @@ func TestRestoreSubgroupClearsOnlyItsGroupAncestors(t *testing.T) {
 					t.Errorf("restored group ancestry remains archived: %s", path)
 				}
 			}
-			for _, path := range []string{root, root + "/mid", selected + "-other", root + "/sibling"} {
+			for _, path := range []string{root, root + "/mid", selected + "-other", other, root + "/sibling"} {
 				if !sessionArchived(t, st, path) {
 					t.Errorf("unrelated session restored: %s", path)
 				}
 			}
-			for _, path := range []string{selected + "-other", root + "/sibling"} {
+			for _, path := range []string{selected + "-other", other, root + "/sibling"} {
 				if !groupArchived(t, st, path) {
 					t.Errorf("unrelated group restored: %s", path)
 				}

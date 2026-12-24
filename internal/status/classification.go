@@ -15,6 +15,8 @@ import (
 // question the agent left on screen: that trips no rule. Only those two rule
 // states hold, since a tool whose rules also classify resting frames (pi
 // marks a resumed session idle) would otherwise never take anything again.
+// A tool that names its input box also waits while that box is gone, which
+// is how a dialog its rules do not know yet shows.
 func (e *Engine) TypingHold(tool, pane string) string {
 	state, matched := e.RuleMatch(tool, pane)
 	// A dialog may replace the input line entirely. Its specific waiting
@@ -24,6 +26,9 @@ func (e *Engine) TypingHold(tool, pane string) string {
 	}
 	if _, ready := e.ActivityRegion(tool, pane); !ready {
 		return Working
+	}
+	if e.InputHidden(tool, pane) {
+		return Waiting
 	}
 	if !matched {
 		if e.tools[tool].footerBusy(pane) {
@@ -114,9 +119,19 @@ func (tr toolRules) matchScope(pane string) string {
 	}
 	cutoffTail := pane[len(region):]
 	hasWaitingFooter := tr.hasWaitingFooter(cutoffTail)
-	lines := strings.Split(region, "\n")
+	lines := strings.Split(tr.withoutComposerRule(region, cutoffTail), "\n")
 	if lastEnd := tr.lastTurnEndIndex(lines); lastEnd >= 0 {
 		scope := tr.withoutInputRows(lines[lastEnd+1:])
+		// 0.179 heads the completed turn's final reply with its summary,
+		// so the reply below the marker belongs to the closed turn rather
+		// than a new one; matching resumes at the next prompt echo.
+		if tr.turnEndHeadsReply(lines, lastEnd) {
+			if prompt := tr.inputRowAfter(lines, lastEnd); prompt >= 0 {
+				scope = tr.withoutInputRows(lines[prompt:])
+			} else {
+				scope = ""
+			}
+		}
 		if hasWaitingFooter {
 			return scope + cutoffTail
 		}
@@ -230,6 +245,92 @@ func (tr toolRules) hasWaitingFooter(cutoffTail string) bool {
 	return false
 }
 
+// composerRule reports whether line is only the horizontal rule a composer
+// draws above its input row.
+func composerRule(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	return trimmed != "" && strings.Trim(trimmed, "─") == ""
+}
+
+// composerFramed reports whether the input row opening cutoffTail is closed
+// by a horizontal rule, the way Codex 0.179 frames its composer. A draft
+// wraps onto indented rows, with blank rows before the closing rule.
+func composerFramed(cutoffTail string) bool {
+	lines := strings.Split(cutoffTail, "\n")
+	for _, line := range lines[1:] {
+		if wrapsAbove(line) {
+			continue
+		}
+		return composerRule(line)
+	}
+	return false
+}
+
+// withoutComposerRule drops a bare horizontal rule between the content and
+// the input row when it frames the composer. Codex 0.179 frames its composer
+// with rules while its turn_end accepts a bare rule; left in the activity
+// region, the top border would read as the newest turn_end and cut the active
+// status row above it out of the match scope and turn-state check. A rule
+// directly above the input row is the top border; the matching bottom border
+// below the input row distinguishes it from an older bare-rule turn_end.
+func (tr toolRules) withoutComposerRule(region, cutoffTail string) string {
+	if !strings.HasSuffix(region, "\n") {
+		return region
+	}
+	lines := strings.Split(region[:len(region)-1], "\n")
+	end := len(lines)
+	for end > 0 && strings.TrimSpace(lines[end-1]) == "" {
+		end--
+	}
+	if end == 0 || !composerRule(lines[end-1]) || !tr.turnEnd.MatchString(strings.TrimSpace(lines[end-1])) {
+		return region
+	}
+	if !composerFramed(cutoffTail) {
+		return region
+	}
+	offset := 0
+	for _, line := range lines[:end-1] {
+		offset += len(line) + 1
+	}
+	return region[:offset]
+}
+
+// turnEndHeadsReply reports whether the turn_end marker at end introduces
+// the completed turn's final reply: it is also chrome (the 0.179 summary
+// header above the reply) and content below it opens on message_start
+// before any prompt row. Older layouts keep the summary below the reply it
+// closes, and markers there are not chrome.
+func (tr toolRules) turnEndHeadsReply(lines []string, end int) bool {
+	if tr.messageStart == nil || tr.chromeLine == nil {
+		return false
+	}
+	marker := strings.TrimRight(lines[end], " \t")
+	if composerRule(marker) || !tr.chromeLine.MatchString(marker) {
+		return false
+	}
+	for _, raw := range lines[end+1:] {
+		line := strings.TrimRight(raw, " \t")
+		if strings.TrimSpace(line) == "" || tr.chromeLine.MatchString(line) {
+			continue
+		}
+		if tr.inputRow(line) {
+			return false
+		}
+		return tr.messageStart.MatchString(line)
+	}
+	return false
+}
+
+// inputRowAfter returns the first prompt row below end, or -1 when none.
+func (tr toolRules) inputRowAfter(lines []string, end int) int {
+	for i := end + 1; i < len(lines); i++ {
+		if tr.inputRow(lines[i]) {
+			return i
+		}
+	}
+	return -1
+}
+
 // lastTurnEndIndex finds the newest turn_end marker line, -1 when absent.
 func (tr toolRules) lastTurnEndIndex(lines []string) int {
 	for i := len(lines) - 1; i >= 0; i-- {
@@ -267,17 +368,32 @@ func (tr toolRules) turnState(pane string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	lines := strings.Split(region, "\n")
+	lines := strings.Split(tr.withoutComposerRule(region, pane[len(region):]), "\n")
 	last := lastContentIndex(lines, len(lines)-1, tr.chromeLine)
+	lastEnd := tr.lastTurnEndIndex(lines)
 	if last < 0 {
+		if lastEnd >= 0 && !composerRule(strings.TrimSpace(lines[lastEnd])) {
+			return Finished, true
+		}
 		return "", false
 	}
 	if tr.blockedLine != nil && tr.blockedLine.MatchString(lines[last]) {
 		return Waiting, true
 	}
 
-	lastEnd := tr.lastTurnEndIndex(lines)
-	if lastEnd < 0 || !tr.turnIsNewest(lines[lastEnd+1:]) {
+	if lastEnd < 0 {
+		return "", false
+	}
+	if tr.turnEndHeadsReply(lines, lastEnd) {
+		if tr.inputRowAfter(lines, lastEnd) >= 0 {
+			return "", false
+		}
+		if strings.Contains(lines[last], "?") {
+			return Waiting, true
+		}
+		return Finished, true
+	}
+	if !tr.turnIsNewest(lines[lastEnd+1:]) {
 		return "", false
 	}
 	question := lastContentIndex(lines, lastEnd-1, nil)

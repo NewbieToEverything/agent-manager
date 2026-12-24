@@ -10,6 +10,7 @@ import (
 // from its status engine.
 type PromptRules interface {
 	InputPrefix(row string) (prefix string, ok bool)
+	EmptyShellPromptAtCaret(row string, caretX int) bool
 	// TextBeforeCaret reports whether anything but blanks sits between a
 	// tool's prompt marker and the caret on this row, which is how a line
 	// someone has half written is told from an empty prompt. A row that is
@@ -82,6 +83,9 @@ func CaretAtPromptHead(cursor Cursor, preview string, rules PromptRules) bool {
 	row := ansi.Strip(rows[cursor.Y])
 	prefix, ok := rules.InputPrefix(row)
 	if !ok {
+		if rules.EmptyShellPromptAtCaret(row, cursor.X) {
+			return true
+		}
 		return caretParksAndComposerIsEmpty(rules, rows, cursor)
 	}
 	if !rules.TextBeforeCaret(row, cursor.X) &&

@@ -107,7 +107,7 @@ func markHelpRows(list keybind.Table, glyphs Glyphs) [][2]string {
 		{g.IdleGlyph + " idle", "nothing running"},
 		{g.StatusGlyph("errored") + " errored", "the tool reported an error"},
 		{g.StatusGlyph("dead") + " dead", "the tmux session is gone"},
-		{g.StartingGlyph + " starting", "the pane is still launching; its row mark spins"},
+		{g.StartingGlyph + " starting", "launching, or yet to start its first prompt; its row mark spins"},
 		{g.InboxGlyph + " N", "messages from another agent, held until this one is at rest"},
 		{g.ReorderGrip, "drag handle; click, then use arrows to move, enter to drop"},
 		{g.BranchGlyph, "worktree branch or conversation fork"},
@@ -139,6 +139,8 @@ func connectionRowHelpRows(list keybind.Table, mode presentation.GlyphMode) [][2
 	h.action("fold / unfold", keybind.Open)
 	h.action("edit its name and SSH destination", keybind.Rename)
 	h.action("remove it; its sessions keep running on that host", keybind.Delete)
+	h.action("move it up among the connections", keybind.ReorderUp)
+	h.action("move it down among the connections", keybind.ReorderDown)
 	h.action("new session or terminal on that host", keybind.NewSession, keybind.Terminal)
 	h.action("move one of its agents to another group there", keybind.Move)
 	h.fixed("", "its agents: attach, prompt, kill, revive, archive, restore, delete")

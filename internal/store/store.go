@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -17,13 +16,11 @@ type Store struct {
 	path string
 }
 
-// busyTimeout is how long a writer waits for the lock before giving up.
+// busyTimeout is how long a connection waits for the lock before giving up.
 // The manager and every `agent-manager mcp` process share this database,
 // so without it a collision between the poller's write and a session
 // tool's write fails instantly with SQLITE_BUSY instead of waiting.
-// _txlock=immediate takes the write lock at BEGIN, so a multi-statement
-// transaction cannot fail halfway through trying to upgrade.
-const busyTimeout = "?_pragma=busy_timeout(5000)&_txlock=immediate"
+const busyTimeout = "_pragma=busy_timeout(5000)"
 
 func Open(path string) (*Store, error) {
 	absPath, err := filepath.Abs(path)
@@ -41,7 +38,9 @@ func Open(path string) (*Store, error) {
 	if err := restrictToOwner(absPath); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", absPath+busyTimeout)
+	// _txlock=immediate takes the write lock at BEGIN, so a multi-statement
+	// transaction cannot fail halfway through trying to upgrade.
+	db, err := sql.Open("sqlite", absPath+"?"+busyTimeout+"&_txlock=immediate")
 	if err != nil {
 		return nil, err
 	}
@@ -112,14 +111,6 @@ func requireRow(res sql.Result, id string) error {
 		return fmt.Errorf("session %s: %w", id, ErrSessionGone)
 	}
 	return nil
-}
-
-// escapeLike escapes the LIKE metacharacters so a group path is matched
-// literally in a `? || '/%'` prefix pattern, paired with ESCAPE '\'. Group
-// names may contain '_' or '%', which LIKE would otherwise treat as
-// wildcards and let one group's subtree bleed into another's.
-func escapeLike(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
 func boolToInt(b bool) int {

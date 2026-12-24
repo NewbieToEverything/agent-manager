@@ -54,6 +54,7 @@ type toolRules struct {
 	userEcho       *regexp.Regexp
 	toolRow        *regexp.Regexp
 	dialogFooter   *regexp.Regexp
+	inputBox       *regexp.Regexp
 	dialogAsks     *regexp.Regexp
 	busyFooter     *regexp.Regexp
 	scrollbar      *regexp.Regexp
@@ -100,6 +101,7 @@ func NewEngine(cfg config.Config) (*Engine, error) {
 			{tool.UserEcho, &tr.userEcho},
 			{tool.ToolRow, &tr.toolRow},
 			{tool.DialogFooter, &tr.dialogFooter},
+			{tool.InputBox, &tr.inputBox},
 			{tool.DialogQuestion, &tr.dialogAsks},
 			{tool.BusyFooter, &tr.busyFooter},
 			{tool.Scrollbar, &tr.scrollbar},
