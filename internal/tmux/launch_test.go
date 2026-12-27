@@ -258,10 +258,20 @@ func TestCreateExecutesLaunchScriptAsPaneRoot(t *testing.T) {
 	testenv.Must(t, driver.Create(id, dir, "cat", nil, 80, 24))
 	args, err := os.ReadFile(calls)
 	testenv.Must(t, err)
-	for _, arg := range strings.Split(string(args), "\n") {
-		if strings.Contains(arg, launchScriptPath(id)) {
-			if !strings.HasPrefix(arg, "exec sh ") {
-				t.Fatalf("launch leaves an extra shell above the pane script: %q", arg)
+	lines := strings.Split(strings.TrimRight(string(args), "\n"), "\n")
+	for i, arg := range lines {
+		if arg == launchScriptPath(id) {
+			if i == 0 {
+				t.Fatal("launch script path has no interpreter before it")
+			}
+			sh := lines[i-1]
+			if !filepath.IsAbs(sh) || filepath.Base(sh) != "sh" {
+				t.Fatalf("launch interpreter = %q followed by %q, want absolute sh as a separate argv word", sh, arg)
+			}
+			for _, line := range lines {
+				if strings.HasPrefix(line, "exec ") {
+					t.Fatalf("launch leaves a shell wrapper above the pane script: %q", line)
+				}
 			}
 			return
 		}

@@ -66,6 +66,7 @@ func isolatedServerEnv(dir, home, configDir string, extra map[string]string) []s
 		"AGENT_MANAGER_CONFIG_DIR": true, "TMUX_TMPDIR": true, "TMUX": true, "TMUX_PANE": true,
 		"SHELL": true, "DISPLAY": true, "XAUTHORITY": true, "WAYLAND_DISPLAY": true,
 		"DBUS_SESSION_BUS_ADDRESS": true, "SSH_CONNECTION": true, "SSH_CLIENT": true, "SSH_TTY": true,
+		"BASH_ENV": true,
 	}
 	var env []string
 	for _, entry := range os.Environ() {

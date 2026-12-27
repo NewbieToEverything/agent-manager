@@ -298,15 +298,33 @@ func (d *Driver) startSession(id, cwd string, width, height int, scriptPath stri
 	if width > 0 && height > 0 {
 		args = append(args, "-x", strconv.Itoa(width), "-y", strconv.Itoa(height))
 	}
-	// A short `sh <script>` window command, which execs the user's shell
-	// once the agent exits. tmux runs the line through its default-shell's
-	// -c, and the exec keeps dash or fish from staying on as the pane's
-	// process above the script.
+	// Pass sh and the script as separate argv words so tmux execs them
+	// directly. A single command string would run default-shell -c around
+	// the script, starting the user's shell once more before the script
+	// execs it, and firing non-interactive startup hooks twice.
 	if scriptPath != "" {
-		args = append(args, "exec sh "+ShellQuote(scriptPath))
+		sh, err := launchShellPath()
+		if err != nil {
+			return err
+		}
+		args = append(args, sh, scriptPath)
 	}
 	_, err := d.run(args...)
 	return err
+}
+
+// launchShellPath resolves the POSIX sh that runs a launch script. tmux
+// execs the two words directly, so the interpreter is the absolute path this
+// process resolved instead of whatever the server's PATH names later.
+func launchShellPath() (string, error) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		return "", fmt.Errorf("launch shell: %w", err)
+	}
+	if abs, err := filepath.Abs(sh); err == nil {
+		return abs, nil
+	}
+	return sh, nil
 }
 
 // ShellQuote wraps a string in single quotes for POSIX sh; the config
@@ -437,11 +455,12 @@ func (d *Driver) writeLaunchScript(id string, env map[string]string, command, co
 	return path, nil
 }
 
-// loginLaunchHelper returns an absolute bash path used only to set argv0 for
-// tmux's login-shell form (-<shell name>). The launch script itself stays
-// POSIX sh; bash's exec -a avoids changing PATH or creating temporary links.
-// Without bash, the script falls back to the shell's login flag.
-func loginLaunchHelper() string {
+// launchBashHelper returns an absolute bash path used only to set argv0 for
+// tmux's default-command (shell basename) and login-shell (-<shell name>)
+// forms. The launch script itself stays POSIX sh; bash's exec -a avoids
+// changing PATH or creating temporary links. Without bash, the script falls
+// back to invoking the shell directly, without tmux's argv0.
+func launchBashHelper() string {
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		return ""
@@ -450,6 +469,25 @@ func loginLaunchHelper() string {
 		return abs
 	}
 	return bash
+}
+
+// bashExecHelper restores the pane's original BASH_ENV for the target shell
+// and execs it with the given argv0 and optional arguments. It runs with
+// BASH_ENV=/dev/null so the helper itself never sources the user's
+// non-interactive startup file.
+const bashExecHelper = `if [ -n "$1" ]; then export BASH_ENV="$2"; else unset BASH_ENV; fi
+am_argv0=$3
+am_shell=$4
+shift 4
+exec -a "$am_argv0" "$am_shell" "$@"`
+
+// bashExecLine builds the export and exec invocation of bashExecHelper,
+// restoring the BASH_ENV captured by the launch script before the target
+// shell starts.
+func bashExecLine(helper, argv0, shell, extra string) string {
+	return "export BASH_ENV=/dev/null; exec " + ShellQuote(helper) +
+		" --noprofile --norc -c " + ShellQuote(bashExecHelper) +
+		` _ "$am_launch_bash_env_set" "$am_launch_bash_env" ` + argv0 + " " + shell + extra
 }
 
 // launchScript runs command under env, then execs the user's shell as the
@@ -478,15 +516,23 @@ func launchScript(rm, tmuxBin, session string, env map[string]string, command, c
 		preamble = "am_launch_shell=$SHELL\n" +
 			"if [ -z \"$am_launch_shell\" ]; then am_launch_shell=/bin/sh; fi\n" +
 			"am_launch_default_command=$(" + ShellQuote(tmuxBin) +
-			" show-options -A -v -t " + ShellQuote(session) + " default-command 2>/dev/null)\n"
-		tail = "if [ -n \"$am_launch_default_command\" ]; then\n" +
-			"\texec \"$am_launch_shell\" -c \"$am_launch_default_command\"\n" +
-			"fi\n" +
-			"am_launch_argv0=\"-${am_launch_shell##*/}\"\n"
-		if helper := loginLaunchHelper(); helper != "" {
-			tail += "exec " + ShellQuote(helper) + ` --noprofile --norc -c 'exec -a "$1" "$2"' _ "$am_launch_argv0" "$am_launch_shell"` + "\n"
+			" show-options -A -v -t " + ShellQuote(session) + " default-command 2>/dev/null)\n" +
+			"am_launch_bash_env_set=${BASH_ENV+x}\n" +
+			"am_launch_bash_env=\"${BASH_ENV-}\"\n"
+		helper := launchBashHelper()
+		if helper != "" {
+			tail = "if [ -n \"$am_launch_default_command\" ]; then\n" +
+				"\t" + bashExecLine(helper, `"${am_launch_shell##*/}"`, `"$am_launch_shell"`, ` -c "$am_launch_default_command"`) + "\n" +
+				"fi\n" +
+				"am_launch_argv0=\"-${am_launch_shell##*/}\"\n" +
+				bashExecLine(helper, `"$am_launch_argv0"`, `"$am_launch_shell"`, "") + "\n"
 		} else {
-			tail += "exec \"$am_launch_shell\" -l\n"
+			// Without bash there is no portable exec -a for argv0, so both
+			// paths invoke the shell directly, leaving its argv0 as the path.
+			tail = "if [ -n \"$am_launch_default_command\" ]; then\n" +
+				"\texec \"$am_launch_shell\" -c \"$am_launch_default_command\"\n" +
+				"fi\n" +
+				"exec \"$am_launch_shell\" -l\n"
 		}
 	} else {
 		shell := os.Getenv("SHELL")
