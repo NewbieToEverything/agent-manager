@@ -653,8 +653,9 @@ func TestLaunchScriptReportsDefaultCommandQueryFailure(t *testing.T) {
 	setClientEnvironment(t, map[string]string{})
 
 	out, err := exec.Command("/bin/sh", scriptPath).CombinedOutput()
-	if err == nil {
-		t.Fatalf("launch script succeeded despite failed default-command query:\n%s", out)
+	exitErr, ok := err.(*exec.ExitError)
+	if !ok || exitErr.ExitCode() != 7 {
+		t.Fatalf("launch script error = %v, want exit status 7:\n%s", err, out)
 	}
 	if !strings.Contains(string(out), "permission denied") || !strings.Contains(string(out), "default-command query failed") {
 		t.Fatalf("launch script output = %q, want query diagnostic and failure", out)
