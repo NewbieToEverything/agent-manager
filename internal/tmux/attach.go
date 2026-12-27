@@ -80,6 +80,9 @@ func (d *Driver) PrepareAttach(id string) error {
 	if err := d.syncEnvironmentForSession(id); err != nil {
 		return err
 	}
+	if err := d.keepDisplayOnAttach(id); err != nil {
+		return err
+	}
 	if d.attachSizeLargest.Load() {
 		_, err := d.run("set-window-option", "-t", sessionName(id), "window-size", "largest")
 		return err

@@ -415,7 +415,7 @@ func writeEnvFile(id string, env map[string]string) (string, error) {
 		return "", fmt.Errorf("environment file: %w", err)
 	}
 	path := file.Name()
-	_, err = file.Write(pwsh.ScriptFile("Remove-Item -LiteralPath $PSCommandPath\n" + exportLines(env) + clientEnvironmentLines()))
+	_, err = file.Write(pwsh.ScriptFile("Remove-Item -LiteralPath $PSCommandPath\n" + launchEnvironmentLines(env, "")))
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
@@ -460,18 +460,28 @@ func (d *Driver) RunInPane(id string, env map[string]string, command string) err
 	return nil
 }
 
-// exportLines sets the session environment in the pane's shell, so it
-// outlives the launch command. The keys the previous launch in the pane set
-// go first, so one a profile has dropped since is not kept at its old value.
-func exportLines(env map[string]string) string {
+// clearExportedEnvLines removes the keys the previous launch in the pane set,
+// so one a profile has dropped since is not kept at its old value.
+func clearExportedEnvLines() string {
+	return "foreach ($key in -split $env:" + envKeysVar + ") { if ($key) { Remove-Item -LiteralPath \"Env:$key\" -ErrorAction Ignore } }\n"
+}
+
+// exportEnvLines sets env in the pane's shell, so it outlives the launch
+// command. It records the keys set this time for the next launch to remove.
+func exportEnvLines(env map[string]string) string {
 	var lines strings.Builder
-	lines.WriteString("foreach ($key in -split $env:" + envKeysVar + ") { if ($key) { Remove-Item -LiteralPath \"Env:$key\" -ErrorAction Ignore } }\n")
 	keys := sortedKeys(env)
 	for _, key := range keys {
 		lines.WriteString("$env:" + key + " = " + ShellQuote(env[key]) + "\n")
 	}
 	lines.WriteString("$env:" + envKeysVar + " = " + ShellQuote(strings.Join(keys, " ")) + "\n")
 	return lines.String()
+}
+
+// exportLines removes the keys the previous launch in the pane set and then
+// exports env.
+func exportLines(env map[string]string) string {
+	return clearExportedEnvLines() + exportEnvLines(env)
 }
 
 // standardArgumentPassing opens every pane script. PowerShell 7.3+ escapes
@@ -499,6 +509,16 @@ func clientEnvironmentLines() string {
 	return lines.String()
 }
 
+// launchEnvironmentLines builds the pane environment setup in order: keys
+// from the previous launch are removed, the pane theme header and the
+// calling client's display defaults (plus a local client's SSH cleanup) are
+// written, then the explicit profile/launch env is applied so it wins, and
+// the keys exported this time are recorded. A profile that explicitly sets
+// an SSH_* variable therefore keeps that value even for a local client.
+func launchEnvironmentLines(env map[string]string, header string) string {
+	return clearExportedEnvLines() + header + clientEnvironmentLines() + exportEnvLines(env)
+}
+
 func launchScriptPath(id string) string {
 	return filepath.Join(os.TempDir(), "am-launch-"+id+".ps1")
 }
@@ -515,7 +535,7 @@ func writeLaunchScript(id string, env map[string]string, command, colorFgBg stri
 	}
 	// The script removes itself once PowerShell has read it, so the
 	// environment it sets, a profile's tokens among it, is not left on disk.
-	body := "Remove-Item -LiteralPath $PSCommandPath\n" + standardArgumentPassing + header + exportLines(env) + clientEnvironmentLines()
+	body := "Remove-Item -LiteralPath $PSCommandPath\n" + standardArgumentPassing + launchEnvironmentLines(env, header)
 	if command != "" {
 		body += command + "\nWrite-Host " + ShellQuote(relaunchHint) + "\n"
 	}

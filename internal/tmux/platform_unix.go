@@ -370,22 +370,32 @@ func (d *Driver) RunInPane(id string, env map[string]string, command string) err
 	return nil
 }
 
-// exportLines exports the session environment into the pane's shell, so it
-// outlives the launch command. Quitting the agent leaves a shell that still
-// knows which managed session it belongs to, and an agent started again
-// from that shell is the same session to every manager subcommand. The keys
-// the previous launch in the pane exported go first, so one a profile has
-// dropped since is not kept at its old value. They are names CheckEnvKey
-// passed, so sh splits the list safely.
-func exportLines(env map[string]string) string {
+// clearExportedEnvLines unsets the keys a previous launch in this pane
+// exported, so one its profile has dropped since is not kept at its old
+// value. They are names CheckEnvKey passed, so sh splits the list safely.
+func clearExportedEnvLines() string {
+	return "for key in $" + envKeysVar + "; do unset \"$key\"; done\n"
+}
+
+// exportEnvLines exports env into the pane's shell, so it outlives the launch
+// command. Quitting the agent leaves a shell that still knows which managed
+// session it belongs to, and an agent started again from that shell is the
+// same session to every manager subcommand. It records the keys exported this
+// time for the next launch to clear.
+func exportEnvLines(env map[string]string) string {
 	var lines strings.Builder
-	lines.WriteString("for key in $" + envKeysVar + "; do unset \"$key\"; done\n")
 	keys := sortedKeys(env)
 	for _, key := range keys {
 		lines.WriteString("export " + key + "=" + ShellQuote(env[key]) + "\n")
 	}
 	lines.WriteString("export " + envKeysVar + "=" + ShellQuote(strings.Join(keys, " ")) + "\n")
 	return lines.String()
+}
+
+// exportLines clears the keys the previous launch in the pane exported and
+// then exports env.
+func exportLines(env map[string]string) string {
+	return clearExportedEnvLines() + exportEnvLines(env)
 }
 
 // clientEnvironmentLines exports the calling client's non-empty display
@@ -402,6 +412,16 @@ func clientEnvironmentLines() string {
 		lines.WriteString("export " + variable.name + "=" + ShellQuote(variable.value) + "\n")
 	}
 	return lines.String()
+}
+
+// launchEnvironmentLines builds the pane environment setup in order: keys
+// from the previous launch are cleared, the pane theme header and the
+// calling client's display defaults (plus a local client's SSH cleanup) are
+// written, then the explicit profile/launch env is applied so it wins, and
+// the keys exported this time are recorded. A profile that explicitly sets
+// an SSH_* variable therefore keeps that value even for a local client.
+func launchEnvironmentLines(env map[string]string, header string) string {
+	return clearExportedEnvLines() + header + clientEnvironmentLines() + exportEnvLines(env)
 }
 
 func launchScriptPath(id string) string {
@@ -443,7 +463,7 @@ func launchScript(rm string, env map[string]string, command, colorFgBg string) s
 	// when the agent dies of SIGINT, which would skip the hint and shell.
 	// The script deletes itself once sh has it open, so the environment it
 	// exports, a profile's tokens among it, is not left on disk.
-	return "#!/bin/sh\n" + ShellQuote(rm) + " -f -- \"$0\"\ntrap : INT\nset -m\n" + header + exportLines(env) + clientEnvironmentLines() + run +
+	return "#!/bin/sh\n" + ShellQuote(rm) + " -f -- \"$0\"\ntrap : INT\nset -m\n" + launchEnvironmentLines(env, header) + run +
 		"exec " + ShellQuote(shell) + "\n"
 }
 

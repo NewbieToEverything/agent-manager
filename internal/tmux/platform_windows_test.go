@@ -478,3 +478,26 @@ func TestPsmuxClientEnvironmentLinesUsePowerShellSyntax(t *testing.T) {
 		t.Fatalf("clientEnvironmentLines() =\n%s\nwant:\n%s", got, want)
 	}
 }
+
+func TestPsmuxLaunchEnvironmentLinesOrderAndPrecedence(t *testing.T) {
+	for _, name := range append(append([]string{}, clientDisplayVariables...), clientSSHVariables...) {
+		t.Setenv(name, "")
+	}
+	t.Setenv("DISPLAY", ":0")
+	t.Setenv("XAUTHORITY", "/client/auth")
+	env := map[string]string{"DISPLAY": ":99", "SSH_CONNECTION": "explicit-ssh"}
+	got := launchEnvironmentLines(env, "$env:COLORFGBG = '15;0'\n")
+	want := "foreach ($key in -split $env:" + envKeysVar + ") { if ($key) { Remove-Item -LiteralPath \"Env:$key\" -ErrorAction Ignore } }\n" +
+		"$env:COLORFGBG = '15;0'\n" +
+		"Remove-Item -LiteralPath \"Env:SSH_CONNECTION\" -ErrorAction Ignore\n" +
+		"Remove-Item -LiteralPath \"Env:SSH_CLIENT\" -ErrorAction Ignore\n" +
+		"Remove-Item -LiteralPath \"Env:SSH_TTY\" -ErrorAction Ignore\n" +
+		"$env:DISPLAY = ':0'\n" +
+		"$env:XAUTHORITY = '/client/auth'\n" +
+		"$env:DISPLAY = ':99'\n" +
+		"$env:SSH_CONNECTION = 'explicit-ssh'\n" +
+		"$env:" + envKeysVar + " = 'DISPLAY SSH_CONNECTION'\n"
+	if got != want {
+		t.Fatalf("launchEnvironmentLines() =\n%s\nwant:\n%s", got, want)
+	}
+}

@@ -23,6 +23,9 @@ type isolatedTmuxServer struct {
 
 func startIsolatedTmuxServer(t *testing.T, serverVars map[string]string) *isolatedTmuxServer {
 	t.Helper()
+	if _, err := exec.LookPath(Binary); err != nil {
+		t.Skip(Binary + " not installed")
+	}
 	dir, err := os.MkdirTemp("/tmp", "amenv-")
 	testenv.Must(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
@@ -103,6 +106,21 @@ func setClientEnvironment(t *testing.T, values map[string]string) {
 	for name, value := range values {
 		t.Setenv(name, value)
 	}
+}
+
+func environmentWith(extra map[string]string) []string {
+	var env []string
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if _, overridden := extra[name]; overridden {
+			continue
+		}
+		env = append(env, entry)
+	}
+	for name, value := range extra {
+		env = append(env, name+"="+value)
+	}
+	return env
 }
 
 func showEnvironment(t *testing.T, driver *Driver, target string) string {
@@ -651,7 +669,9 @@ func TestEnsureBindingsLeavesEnvironmentAlone(t *testing.T) {
 func stubEnvironmentDriver(t *testing.T, server *isolatedTmuxServer, body string) *Driver {
 	t.Helper()
 	real, err := exec.LookPath(Binary)
-	testenv.Must(t, err)
+	if err != nil {
+		t.Skip(Binary + " not installed")
+	}
 	stub := filepath.Join(server.dir, "tmux-env-stub")
 	script := "#!/bin/sh\nREAL=" + ShellQuote(real) + "\n" + body
 	testenv.Must(t, os.WriteFile(stub, []byte(script), 0o700))
@@ -673,5 +693,258 @@ exec "$REAL" "$@"
 	err := driver.syncEnvironmentForSession("target")
 	if err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Fatalf("syncEnvironmentForSession error = %v, want the real synchronization failure", err)
+	}
+}
+
+func TestCreateExplicitProfileDisplayWinsOverClientAndClearsSSH(t *testing.T) {
+	server := startIsolatedTmuxServer(t, map[string]string{
+		"SSH_CONNECTION": "198.51.100.2 22 203.0.113.7 51022",
+		"SSH_CLIENT":     "203.0.113.7 51022 22",
+		"SSH_TTY":        "/dev/pts/7",
+	})
+	globalBefore := showEnvironment(t, server.driver, "")
+	setClientEnvironment(t, map[string]string{
+		"DISPLAY":         ":0",
+		"WAYLAND_DISPLAY": "wayland-client",
+	})
+	id := newEnvironmentID("envprofile")
+	outFile := filepath.Join(server.dir, "profile-pane-env")
+	if err := server.driver.Create(id, server.dir, "env > "+ShellQuote(outFile)+"; sleep 30", map[string]string{"DISPLAY": ":99"}, 0, 0); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { _ = server.driver.Kill(id) })
+
+	want := map[string]string{"DISPLAY": ":99", "WAYLAND_DISPLAY": "wayland-client"}
+	assertPaneEnvironment(t, waitForPaneEnvironment(t, server.driver, id, outFile), want, true)
+	assertEnvironmentValue(t, server.driver, sessionName(id), "WAYLAND_DISPLAY", "WAYLAND_DISPLAY=wayland-client")
+	for _, name := range clientSSHVariables {
+		assertEnvironmentValue(t, server.driver, sessionName(id), name, "-"+name)
+	}
+	if got := showEnvironment(t, server.driver, ""); got != globalBefore {
+		t.Errorf("global environment changed:\nbefore:\n%s\nafter:\n%s", globalBefore, got)
+	}
+}
+
+func TestRunInPaneDroppedProfileDisplayKeepsClientDefault(t *testing.T) {
+	server := startIsolatedTmuxServer(t, map[string]string{
+		"SSH_CONNECTION": "198.51.100.2 22 203.0.113.7 51022",
+		"SSH_CLIENT":     "203.0.113.7 51022 22",
+		"SSH_TTY":        "/dev/pts/7",
+	})
+	setClientEnvironment(t, map[string]string{"DISPLAY": ":0"})
+	id := newEnvironmentID("envredrop")
+	if err := server.driver.Create(id, server.dir, "exec /bin/sh", map[string]string{"DISPLAY": ":99"}, 80, 24); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { _ = server.driver.Kill(id) })
+	envFile := filepath.Join(server.dir, "rerun-drop-env")
+	if err := server.driver.RunInPane(id, map[string]string{}, "env > "+ShellQuote(envFile)); err != nil {
+		t.Fatalf("RunInPane: %v", err)
+	}
+	paneEnv := waitForPaneEnvironment(t, server.driver, id, envFile)
+	assertPaneEnvironment(t, paneEnv, map[string]string{"DISPLAY": ":0"}, true)
+
+	explicitFile := filepath.Join(server.dir, "rerun-explicit-env")
+	if err := server.driver.RunInPane(id, map[string]string{"DISPLAY": ":77"}, "env > "+ShellQuote(explicitFile)); err != nil {
+		t.Fatalf("RunInPane explicit: %v", err)
+	}
+	assertPaneEnvironment(t, waitForPaneEnvironment(t, server.driver, id, explicitFile), map[string]string{"DISPLAY": ":77"}, true)
+}
+
+func showUpdateEnvironment(t *testing.T, driver *Driver, session string) string {
+	t.Helper()
+	out, err := driver.run("show-options", "-t", session, "update-environment")
+	if err != nil {
+		t.Fatalf("show-options update-environment %s: %v", session, err)
+	}
+	return strings.TrimSpace(out)
+}
+
+func effectiveUpdateEnvironment(t *testing.T, driver *Driver, session string) []string {
+	t.Helper()
+	out, err := driver.run("show-options", "-A", "-v", "-t", session, "update-environment")
+	if err != nil {
+		t.Fatalf("show-options -A -v update-environment %s: %v", session, err)
+	}
+	return strings.Fields(out)
+}
+
+func showGlobalUpdateEnvironment(t *testing.T, driver *Driver) string {
+	t.Helper()
+	out, err := driver.run("show-options", "-g", "update-environment")
+	if err != nil {
+		t.Fatalf("show-options -g update-environment: %v", err)
+	}
+	return strings.TrimSpace(out)
+}
+
+func TestPrepareAttachStripsDisplayVariablesFromSessionUpdateEnvironment(t *testing.T) {
+	server := startIsolatedTmuxServer(t, nil)
+	setClientEnvironment(t, map[string]string{})
+	all := append(append([]string{}, clientDisplayVariables...), "SSH_ASKPASS", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "SSH_CONNECTION", "KRB5CCNAME", "WINDOWID")
+	if _, err := server.driver.run("set-option", "-g", "update-environment", strings.Join(all, " ")); err != nil {
+		t.Fatalf("set global update-environment: %v", err)
+	}
+	remaining, _ := displayFreeUpdateEnvironment(all)
+	globalOptionBefore := showGlobalUpdateEnvironment(t, server.driver)
+	globalEnvBefore := showEnvironment(t, server.driver, "")
+	for _, id := range []string{"target", "other", "explicit", "emptylist", "displayonly"} {
+		newRawSession(t, server.driver, sessionName(id), "sleep 60")
+	}
+	setEnvironmentValue(t, server.driver, sessionName("target"), "DISPLAY", ":0")
+	setEnvironmentValue(t, server.driver, sessionName("other"), "DISPLAY", ":9")
+	setEnvironmentValue(t, server.driver, sessionName("other"), "SSH_CONNECTION", "other-ssh")
+	otherEnvBefore := showEnvironment(t, server.driver, sessionName("other"))
+	otherOptionBefore := showUpdateEnvironment(t, server.driver, sessionName("other"))
+
+	if err := server.driver.PrepareAttach("target"); err != nil {
+		t.Fatalf("PrepareAttach: %v", err)
+	}
+	if got := effectiveUpdateEnvironment(t, server.driver, sessionName("target")); !slices.Equal(got, remaining) {
+		t.Fatalf("effective update-environment = %v, want %v", got, remaining)
+	}
+	if got := showUpdateEnvironment(t, server.driver, sessionName("target")); !strings.HasPrefix(got, "update-environment") {
+		t.Fatalf("session update-environment = %q, want an explicit session value", got)
+	}
+	repeatedBefore := showUpdateEnvironment(t, server.driver, sessionName("target"))
+	if err := server.driver.PrepareAttach("target"); err != nil {
+		t.Fatalf("second PrepareAttach: %v", err)
+	}
+	if got := showUpdateEnvironment(t, server.driver, sessionName("target")); got != repeatedBefore {
+		t.Fatalf("repeated PrepareAttach changed update-environment:\nbefore:\n%s\nafter:\n%s", repeatedBefore, got)
+	}
+
+	if _, err := server.driver.run("set-option", "-t", sessionName("explicit"), "update-environment", "SSH_AUTH_SOCK DISPLAY"); err != nil {
+		t.Fatalf("set explicit update-environment: %v", err)
+	}
+	if err := server.driver.PrepareAttach("explicit"); err != nil {
+		t.Fatalf("PrepareAttach explicit: %v", err)
+	}
+	if got := effectiveUpdateEnvironment(t, server.driver, sessionName("explicit")); !slices.Equal(got, []string{"SSH_AUTH_SOCK"}) {
+		t.Fatalf("explicit effective update-environment = %v, want [SSH_AUTH_SOCK]", got)
+	}
+
+	if _, err := server.driver.run("set-option", "-t", sessionName("emptylist"), "update-environment", ""); err != nil {
+		t.Fatalf("set empty update-environment: %v", err)
+	}
+	if err := server.driver.PrepareAttach("emptylist"); err != nil {
+		t.Fatalf("PrepareAttach emptylist: %v", err)
+	}
+	if got := showUpdateEnvironment(t, server.driver, sessionName("emptylist")); got != "update-environment" {
+		t.Fatalf("explicit empty update-environment = %q, want explicit empty", got)
+	}
+	if got := effectiveUpdateEnvironment(t, server.driver, sessionName("emptylist")); len(got) != 0 {
+		t.Fatalf("explicit empty effective update-environment = %v, want empty", got)
+	}
+
+	if _, err := server.driver.run("set-option", "-t", sessionName("displayonly"), "update-environment", "DISPLAY"); err != nil {
+		t.Fatalf("set display-only update-environment: %v", err)
+	}
+	if err := server.driver.PrepareAttach("displayonly"); err != nil {
+		t.Fatalf("PrepareAttach displayonly: %v", err)
+	}
+	if got := showUpdateEnvironment(t, server.driver, sessionName("displayonly")); got != "update-environment" {
+		t.Fatalf("display-only update-environment = %q, want explicit empty", got)
+	}
+	if got := effectiveUpdateEnvironment(t, server.driver, sessionName("displayonly")); len(got) != 0 {
+		t.Fatalf("display-only effective update-environment = %v, want empty", got)
+	}
+
+	if got := showGlobalUpdateEnvironment(t, server.driver); got != globalOptionBefore {
+		t.Errorf("global update-environment changed:\nbefore:\n%s\nafter:\n%s", globalOptionBefore, got)
+	}
+	if got := showEnvironment(t, server.driver, ""); got != globalEnvBefore {
+		t.Errorf("global environment changed:\nbefore:\n%s\nafter:\n%s", globalEnvBefore, got)
+	}
+	if got := showUpdateEnvironment(t, server.driver, sessionName("other")); got != otherOptionBefore {
+		t.Errorf("other session update-environment changed:\nbefore: %q\nafter: %q", otherOptionBefore, got)
+	}
+	if got := showEnvironment(t, server.driver, sessionName("other")); got != otherEnvBefore {
+		t.Errorf("other session environment changed:\nbefore:\n%s\nafter:\n%s", otherEnvBefore, got)
+	}
+}
+
+func TestPrepareAttachKeepsDisplayVariablesAcrossRealAttach(t *testing.T) {
+	server := startIsolatedTmuxServer(t, nil)
+	setClientEnvironment(t, map[string]string{})
+	all := append(append([]string{}, clientDisplayVariables...), "SSH_ASKPASS", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "SSH_CONNECTION", "KRB5CCNAME", "WINDOWID")
+	if _, err := server.driver.run("set-option", "-g", "update-environment", strings.Join(all, " ")); err != nil {
+		t.Fatalf("set global update-environment: %v", err)
+	}
+	remaining, _ := displayFreeUpdateEnvironment(all)
+	globalOptionBefore := showGlobalUpdateEnvironment(t, server.driver)
+	globalEnvBefore := showEnvironment(t, server.driver, "")
+	newRawSession(t, server.driver, sessionName("target"), "sleep 60")
+	newRawSession(t, server.driver, sessionName("other"), "sleep 60")
+
+	display := map[string]string{
+		"DISPLAY":                  ":0",
+		"XAUTHORITY":               "/orig/xauthority",
+		"WAYLAND_DISPLAY":          "wayland-0",
+		"XDG_RUNTIME_DIR":          "/run/user/1000",
+		"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
+	}
+	for name, value := range display {
+		setEnvironmentValue(t, server.driver, sessionName("target"), name, value)
+	}
+	setEnvironmentValue(t, server.driver, sessionName("target"), "SSH_AUTH_SOCK", "/old/sock")
+	setEnvironmentValue(t, server.driver, sessionName("target"), "KRB5CCNAME", "/old/cc")
+	setEnvironmentValue(t, server.driver, sessionName("target"), "SSH_CONNECTION", "old-connection")
+	setEnvironmentValue(t, server.driver, sessionName("other"), "DISPLAY", ":9")
+	setEnvironmentValue(t, server.driver, sessionName("other"), "SSH_CONNECTION", "other-ssh")
+	otherOptionBefore := showUpdateEnvironment(t, server.driver, sessionName("other"))
+	otherEnvBefore := showEnvironment(t, server.driver, sessionName("other"))
+
+	if err := server.driver.PrepareAttach("target"); err != nil {
+		t.Fatalf("PrepareAttach: %v", err)
+	}
+	if got := effectiveUpdateEnvironment(t, server.driver, sessionName("target")); !slices.Equal(got, remaining) {
+		t.Fatalf("effective update-environment = %v, want %v", got, remaining)
+	}
+
+	withControlAttach(t, server, sessionName("target"), map[string]string{
+		"SSH_AUTH_SOCK": "/new/sock",
+		"KRB5CCNAME":    "/new/cc",
+	}, func() {
+		if !testenv.WaitFor(5*time.Second, func() bool {
+			return environmentLine(t, server.driver, sessionName("target"), "SSH_AUTH_SOCK") == "SSH_AUTH_SOCK=/new/sock"
+		}) {
+			t.Fatal("the control client did not refresh SSH_AUTH_SOCK")
+		}
+	})
+
+	for name, value := range display {
+		assertEnvironmentValue(t, server.driver, sessionName("target"), name, name+"="+value)
+	}
+	assertEnvironmentValue(t, server.driver, sessionName("target"), "SSH_AUTH_SOCK", "SSH_AUTH_SOCK=/new/sock")
+	assertEnvironmentValue(t, server.driver, sessionName("target"), "KRB5CCNAME", "KRB5CCNAME=/new/cc")
+	assertEnvironmentValue(t, server.driver, sessionName("target"), "SSH_CONNECTION", "-SSH_CONNECTION")
+	if got := showGlobalUpdateEnvironment(t, server.driver); got != globalOptionBefore {
+		t.Errorf("global update-environment changed:\nbefore:\n%s\nafter:\n%s", globalOptionBefore, got)
+	}
+	if got := showEnvironment(t, server.driver, ""); got != globalEnvBefore {
+		t.Errorf("global environment changed:\nbefore:\n%s\nafter:\n%s", globalEnvBefore, got)
+	}
+	if got := showUpdateEnvironment(t, server.driver, sessionName("other")); got != otherOptionBefore {
+		t.Errorf("other session update-environment changed:\nbefore: %q\nafter: %q", otherOptionBefore, got)
+	}
+	if got := showEnvironment(t, server.driver, sessionName("other")); got != otherEnvBefore {
+		t.Errorf("other session environment changed:\nbefore:\n%s\nafter:\n%s", otherEnvBefore, got)
+	}
+
+	sshConnection := "203.0.113.7 51022 198.51.100.2 22"
+	withControlAttach(t, server, sessionName("target"), map[string]string{"SSH_CONNECTION": sshConnection}, func() {
+		if !testenv.WaitFor(5*time.Second, func() bool {
+			return environmentLine(t, server.driver, sessionName("target"), "SSH_CONNECTION") == "SSH_CONNECTION="+sshConnection
+		}) {
+			t.Fatal("a real SSH attach did not refresh SSH_CONNECTION")
+		}
+	})
+	assertEnvironmentValue(t, server.driver, sessionName("target"), "SSH_CONNECTION", "SSH_CONNECTION="+sshConnection)
+	for name, value := range display {
+		assertEnvironmentValue(t, server.driver, sessionName("target"), name, name+"="+value)
+	}
+	if got := showEnvironment(t, server.driver, sessionName("other")); got != otherEnvBefore {
+		t.Errorf("other session environment changed after SSH attach:\nbefore:\n%s\nafter:\n%s", otherEnvBefore, got)
 	}
 }

@@ -3,6 +3,7 @@
 package tmux
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -670,5 +671,229 @@ func TestCreateExportsAProfileIntoATerminal(t *testing.T) {
 	}
 	if _, err := os.Stat(launchScriptPath(id)); !os.IsNotExist(err) {
 		t.Fatalf("launch script left behind: %v", err)
+	}
+}
+
+// A profile/launch env value wins over the client's inherited display default,
+// while old SSH markers and profile keys dropped since the previous launch are
+// cleared first.
+func TestLaunchEnvironmentLinesClientDefaultsThenExplicitEnv(t *testing.T) {
+	run := func(t *testing.T, env, initial map[string]string) string {
+		t.Helper()
+		script := launchEnvironmentLines(env, "")
+		cmd := exec.Command("sh", "-c", script+`printf '%s|%s|%s|%s|%s|%s|%s' "$DISPLAY" "${XAUTHORITY-unset}" "${SSH_CONNECTION-unset}" "${SSH_CLIENT-unset}" "${SSH_TTY-unset}" "${AM_DROPPED-unset}" "$`+envKeysVar+`"`)
+		cmd.Env = environmentWith(initial)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("sh: %v", err)
+		}
+		return string(out)
+	}
+
+	t.Run("explicit env wins", func(t *testing.T) {
+		setClientEnvironment(t, map[string]string{"DISPLAY": ":0", "XAUTHORITY": "/client/auth"})
+		got := run(t, map[string]string{"DISPLAY": ":99", "SSH_CONNECTION": "explicit"}, map[string]string{
+			envKeysVar:       "DISPLAY AM_DROPPED",
+			"AM_DROPPED":     "old",
+			"SSH_CONNECTION": "stale-connection",
+			"SSH_CLIENT":     "stale-client",
+			"SSH_TTY":        "stale-tty",
+		})
+		want := ":99|/client/auth|explicit|unset|unset|unset|DISPLAY SSH_CONNECTION"
+		if got != want {
+			t.Fatalf("launched environment = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("dropped key cleared before client default", func(t *testing.T) {
+		setClientEnvironment(t, map[string]string{"DISPLAY": ":0"})
+		got := run(t, map[string]string{}, map[string]string{
+			envKeysVar:       "DISPLAY AM_DROPPED",
+			"AM_DROPPED":     "old",
+			"DISPLAY":        ":old",
+			"SSH_CONNECTION": "stale-connection",
+			"SSH_CLIENT":     "stale-client",
+			"SSH_TTY":        "stale-tty",
+		})
+		want := ":0|unset|unset|unset|unset|unset|"
+		if got != want {
+			t.Fatalf("launched environment = %q, want %q", got, want)
+		}
+	})
+}
+
+// An empty command and empty profile leave tmux's default-shell in charge,
+// including its login shell, while the target session still gets the client's
+// display variables and drops stale SSH markers.
+func TestCreateEmptyCommandUsesTmuxDefaultShellAsLoginShell(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not installed")
+	}
+	if abs, err := filepath.Abs(bash); err == nil {
+		bash = abs
+	}
+	server := startIsolatedTmuxServer(t, map[string]string{
+		"SSH_CONNECTION": "198.51.100.2 22 203.0.113.7 51022",
+		"SSH_CLIENT":     "203.0.113.7 51022 22",
+		"SSH_TTY":        "/dev/pts/7",
+	})
+	if _, err := server.driver.run("set-option", "-g", "default-shell", bash); err != nil {
+		t.Fatalf("set default-shell: %v", err)
+	}
+	setClientEnvironment(t, map[string]string{})
+	newRawSession(t, server.driver, "am_other", "sleep 60")
+	setEnvironmentValue(t, server.driver, "am_other", "DISPLAY", ":9")
+	globalBefore := showEnvironment(t, server.driver, "")
+	otherBefore := showEnvironment(t, server.driver, "am_other")
+
+	display := map[string]string{
+		"DISPLAY":         ":43",
+		"XAUTHORITY":      filepath.Join(server.dir, "xauthority"),
+		"WAYLAND_DISPLAY": "wayland-empty",
+	}
+	setClientEnvironment(t, display)
+	id := newEnvironmentID("envshell")
+	if err := server.driver.Create(id, server.dir, "", nil, 0, 0); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { _ = server.driver.Kill(id) })
+	if _, err := os.Stat(launchScriptPath(id)); !os.IsNotExist(err) {
+		t.Fatalf("empty command and env wrote a launch script: %v", err)
+	}
+	if !testenv.WaitFor(3*time.Second, func() bool {
+		command, err := server.driver.Display(id, "#{pane_current_command}")
+		return err == nil && strings.TrimSpace(command) == filepath.Base(bash)
+	}) {
+		pane, _ := server.driver.CapturePane(id)
+		t.Fatalf("pane never switched to tmux default-shell %s:\n%s", bash, pane)
+	}
+	shellFile := filepath.Join(server.dir, "empty-shell")
+	envFile := filepath.Join(server.dir, "empty-env")
+	report := "{ printf '%s\\n' \"$0\"; shopt -q login_shell && printf 'login=yes\\n' || printf 'login=no\\n'; } > " +
+		ShellQuote(shellFile) + "; env > " + ShellQuote(envFile)
+	if err := server.driver.SendKeys(id, report, "Enter"); err != nil {
+		t.Fatalf("SendKeys: %v", err)
+	}
+	paneEnv := waitForPaneEnvironment(t, server.driver, id, envFile)
+	shellData, err := os.ReadFile(shellFile)
+	testenv.Must(t, err)
+	lines := strings.Split(strings.TrimSpace(string(shellData)), "\n")
+	if len(lines) < 2 || !strings.HasPrefix(lines[0], "-") || !strings.Contains(lines[0], "bash") || lines[1] != "login=yes" {
+		t.Fatalf("pane shell report = %q, want a login bash shell", shellData)
+	}
+	assertPaneEnvironment(t, paneEnv, display, true)
+	for name, value := range display {
+		assertEnvironmentValue(t, server.driver, sessionName(id), name, name+"="+value)
+	}
+	for _, name := range clientSSHVariables {
+		assertEnvironmentValue(t, server.driver, sessionName(id), name, "-"+name)
+	}
+	if got := showEnvironment(t, server.driver, ""); got != globalBefore {
+		t.Errorf("global environment changed:\nbefore:\n%s\nafter:\n%s", globalBefore, got)
+	}
+	if got := showEnvironment(t, server.driver, "am_other"); got != otherBefore {
+		t.Errorf("other session environment changed:\nbefore:\n%s\nafter:\n%s", otherBefore, got)
+	}
+}
+
+// An empty command and empty profile keep tmux's default-command too.
+func TestCreateEmptyCommandUsesTmuxDefaultCommand(t *testing.T) {
+	server := startIsolatedTmuxServer(t, map[string]string{
+		"SSH_CONNECTION": "198.51.100.2 22 203.0.113.7 51022",
+		"SSH_CLIENT":     "203.0.113.7 51022 22",
+		"SSH_TTY":        "/dev/pts/7",
+	})
+	marker := filepath.Join(server.dir, "default-command")
+	command := "printf 'default-command\\n' > " + ShellQuote(marker) + "; exec /bin/sh"
+	if _, err := server.driver.run("set-option", "-g", "default-command", command); err != nil {
+		t.Fatalf("set default-command: %v", err)
+	}
+	globalBefore := showEnvironment(t, server.driver, "")
+	setClientEnvironment(t, map[string]string{"DISPLAY": ":44"})
+	id := newEnvironmentID("envdc")
+	if err := server.driver.Create(id, server.dir, "", nil, 0, 0); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { _ = server.driver.Kill(id) })
+	if !testenv.WaitFor(3*time.Second, func() bool {
+		pane, err := server.driver.Display(id, "#{pane_current_command}")
+		return err == nil && strings.TrimSpace(pane) == "sh"
+	}) {
+		pane, _ := server.driver.CapturePane(id)
+		t.Fatalf("pane never ran tmux default-command shell:\n%s", pane)
+	}
+	if got := waitForFile(t, server.driver, id, marker); got != "default-command\n" {
+		t.Fatalf("default-command marker = %q", got)
+	}
+	envFile := filepath.Join(server.dir, "default-command-env")
+	if err := server.driver.SendKeys(id, "env > "+ShellQuote(envFile), "Enter"); err != nil {
+		t.Fatalf("SendKeys: %v", err)
+	}
+	paneEnv := waitForPaneEnvironment(t, server.driver, id, envFile)
+	assertPaneEnvironment(t, paneEnv, map[string]string{"DISPLAY": ":44"}, true)
+	for _, name := range clientSSHVariables {
+		assertEnvironmentValue(t, server.driver, sessionName(id), name, "-"+name)
+	}
+	if got := showEnvironment(t, server.driver, ""); got != globalBefore {
+		t.Errorf("global environment changed:\nbefore:\n%s\nafter:\n%s", globalBefore, got)
+	}
+}
+
+func attachClientEnv(extra map[string]string) []string {
+	skip := map[string]bool{"TMUX": true, "TMUX_PANE": true, "SSH_AUTH_SOCK": true, "KRB5CCNAME": true, "SSH_ASKPASS": true, "SSH_AGENT_PID": true, "WINDOWID": true}
+	for _, name := range clientDisplayVariables {
+		skip[name] = true
+	}
+	for _, name := range clientSSHVariables {
+		skip[name] = true
+	}
+	var env []string
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if skip[name] {
+			continue
+		}
+		env = append(env, entry)
+	}
+	for name, value := range extra {
+		env = append(env, name+"="+value)
+	}
+	return env
+}
+
+func withControlAttach(t *testing.T, server *isolatedTmuxServer, session string, extra map[string]string, check func()) {
+	t.Helper()
+	if _, err := exec.LookPath(Binary); err != nil {
+		t.Skip(Binary + " not installed")
+	}
+	cmd := exec.Command(Binary, SocketArgs(server.socket, "-C", "attach-session", "-t", session)...)
+	cmd.Env = attachClientEnv(extra)
+	stdin, err := cmd.StdinPipe()
+	testenv.Must(t, err)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	testenv.Must(t, cmd.Start())
+	stopped := false
+	t.Cleanup(func() {
+		if !stopped {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
+	check()
+	_ = stdin.Close()
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		stopped = true
+		if err != nil {
+			t.Fatalf("control client: %v: %s", err, stderr.String())
+		}
+	case <-time.After(5 * time.Second):
+		stopped = true
+		_ = cmd.Process.Kill()
+		t.Fatalf("control client did not exit after stdin closed: %s", stderr.String())
 	}
 }

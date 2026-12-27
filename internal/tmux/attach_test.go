@@ -92,6 +92,23 @@ func TestPrepareAttachFallsBackWhenLatestRejected(t *testing.T) {
 	}
 }
 
+// A failed read of update-environment stops PrepareAttach rather than
+// attaching with display variables still exposed to update-environment.
+func TestPrepareAttachReportsUpdateEnvironmentReadFailure(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	dir := t.TempDir()
+	stub := dir + "/tmux"
+	script := "#!/bin/sh\ncase \"$*\" in *show-options*) echo 'permission denied' >&2; exit 1;; esac\nexit 0\n"
+	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
+		t.Fatalf("stub: %v", err)
+	}
+	driver := &Driver{bin: stub, socket: testSocket}
+	err := driver.PrepareAttach("x1")
+	if err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("PrepareAttach error = %v, want the update-environment read failure", err)
+	}
+}
+
 // A window an agent split shares its geometry with the teammate panes, so
 // pinning the window alone leaves the agent's own pane -- the one the
 // preview draws -- at a fraction of the panel it is drawn in. Either split

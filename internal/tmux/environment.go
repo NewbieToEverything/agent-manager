@@ -3,6 +3,7 @@ package tmux
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -91,4 +92,54 @@ func escapeCommandListValue(value string) string {
 		return strings.TrimSuffix(value, ";") + `\;`
 	}
 	return value
+}
+
+// displayFreeUpdateEnvironment removes the graphical variables this sync
+// manages from an update-environment list, leaving every other entry in its
+// order. It reports whether anything was removed.
+func displayFreeUpdateEnvironment(entries []string) ([]string, bool) {
+	remaining := make([]string, 0, len(entries))
+	removed := false
+	for _, entry := range entries {
+		if slices.Contains(clientDisplayVariables, entry) {
+			removed = true
+			continue
+		}
+		remaining = append(remaining, entry)
+	}
+	return remaining, removed
+}
+
+// keepDisplayOnAttach removes the graphical variables from the target
+// session's update-environment option. attach-session otherwise treats an
+// attaching client without DISPLAY/XAUTHORITY as having removed them and
+// undoes the values syncEnvironmentForSession just preserved. Other entries
+// (SSH_AUTH_SOCK, KRB5CCNAME, SSH_CONNECTION, ...) stay so a real attach
+// refreshes them. The option is read with -A so an unset session option uses
+// its global value, while an explicit session value, including an explicit
+// empty one, is kept as set. Only the target session is changed.
+func (d *Driver) keepDisplayOnAttach(id string) error {
+	session := sessionName(id)
+	out, err := d.runIn(id, "show-options", "-A", "-v", "-t", session, "update-environment")
+	if err != nil {
+		return fmt.Errorf("tmux read update-environment: %w", err)
+	}
+	remaining, removed := displayFreeUpdateEnvironment(strings.Fields(out))
+	if !removed {
+		return nil
+	}
+	if _, err := d.runIn(id, "set-option", "-t", session, "update-environment", strings.Join(remaining, " ")); err != nil {
+		return fmt.Errorf("tmux update update-environment: %w", err)
+	}
+	return nil
+}
+
+// respawnPane restarts the agent pane without a command, so tmux starts it
+// with its own default-shell or default-command (as a login shell) after the
+// session environment has been updated.
+func (d *Driver) respawnPane(id, cwd string) error {
+	if _, err := d.run("respawn-pane", "-k", "-t", PaneTarget(id), "-c", cwd); err != nil {
+		return fmt.Errorf("tmux respawn pane: %w", err)
+	}
+	return nil
 }
