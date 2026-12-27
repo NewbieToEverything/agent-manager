@@ -133,13 +133,3 @@ func (d *Driver) keepDisplayOnAttach(id string) error {
 	}
 	return nil
 }
-
-// respawnPane restarts the agent pane without a command, so tmux starts it
-// with its own default-shell or default-command (as a login shell) after the
-// session environment has been updated.
-func (d *Driver) respawnPane(id, cwd string) error {
-	if _, err := d.run("respawn-pane", "-k", "-t", PaneTarget(id), "-c", cwd); err != nil {
-		return fmt.Errorf("tmux respawn pane: %w", err)
-	}
-	return nil
-}

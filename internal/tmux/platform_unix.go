@@ -275,8 +275,8 @@ func socketPathFromEnv(socket string) string {
 	return filepath.Join(dir, fmt.Sprintf("tmux-%d", os.Getuid()), socket)
 }
 
-// startSession creates the detached session, running the launch script when
-// there is one, in a single command list.
+// startSession creates the detached session, running its launch script in a
+// single command list.
 func (d *Driver) startSession(id, cwd string, width, height int, scriptPath string, theme *PaneTheme) error {
 	// Ahead of new-session in the same command list, so the options are in
 	// place before the pane process exists: tmux drops an extended keys request
@@ -355,7 +355,7 @@ func (d *Driver) RunInPane(id string, env map[string]string, command string) err
 		return fmt.Errorf("relaunch script: %w", err)
 	}
 	path := script.Name()
-	_, err = script.WriteString(launchScript(rm, env, command, ""))
+	_, err = script.WriteString(launchScript(rm, "", "", env, command, "", false))
 	if closeErr := script.Close(); err == nil {
 		err = closeErr
 	}
@@ -428,22 +428,36 @@ func launchScriptPath(id string) string {
 	return filepath.Join(os.TempDir(), "am-launch-"+id+".sh")
 }
 
-func writeLaunchScript(id string, env map[string]string, command, colorFgBg string) (string, error) {
+func (d *Driver) writeLaunchScript(id string, env map[string]string, command, colorFgBg string) (string, error) {
 	path := launchScriptPath(id)
-	if err := os.WriteFile(path, []byte(launchScript("rm", env, command, colorFgBg)), 0o700); err != nil {
+	tmuxDefault := command == "" && len(env) == 0
+	if err := os.WriteFile(path, []byte(launchScript("rm", d.bin, sessionName(id), env, command, colorFgBg, tmuxDefault)), 0o700); err != nil {
 		return "", fmt.Errorf("launch script: %w", err)
 	}
 	return path, nil
 }
 
+// loginLaunchHelper returns an absolute bash path used only to set argv0 for
+// tmux's login-shell form (-<shell name>). The launch script itself stays
+// POSIX sh; bash's exec -a avoids changing PATH or creating temporary links.
+// Without bash, the script falls back to the shell's login flag.
+func loginLaunchHelper() string {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		return ""
+	}
+	if abs, err := filepath.Abs(bash); err == nil {
+		return abs
+	}
+	return bash
+}
+
 // launchScript runs command under env, then execs the user's shell as the
 // pane's process; with no command, as for a terminal, it execs the shell
-// once env is exported.
-func launchScript(rm string, env map[string]string, command, colorFgBg string) string {
-	shell := os.Getenv("SHELL")
-	if shell == "" {
-		shell = "/bin/sh"
-	}
+// once env is exported. With neither command nor env it follows tmux's
+// default-command or login default-shell, after the tmux query and the
+// client environment are in place.
+func launchScript(rm, tmuxBin, session string, env map[string]string, command, colorFgBg string, tmuxDefault bool) string {
 	// Export COLORFGBG in the pane itself. The global option tmux carries in
 	// its environment does not reach this first process — it inherits the
 	// server's own environment, fixed when the server started, so a host
@@ -452,6 +466,34 @@ func launchScript(rm string, env map[string]string, command, colorFgBg string) s
 	var header string
 	if colorFgBg != "" {
 		header = "export COLORFGBG=" + ShellQuote(colorFgBg) + "\n"
+	}
+	preamble := ""
+	tail := ""
+	if tmuxDefault {
+		// tmux sets SHELL in the pane to its checked default-shell, and a
+		// new pane with no command runs default-command through that shell
+		// or starts it as a login shell. Read the effective default-command
+		// from the running server (no server can be queried before the
+		// session exists), then make the one user-visible exec match.
+		preamble = "am_launch_shell=$SHELL\n" +
+			"if [ -z \"$am_launch_shell\" ]; then am_launch_shell=/bin/sh; fi\n" +
+			"am_launch_default_command=$(" + ShellQuote(tmuxBin) +
+			" show-options -A -v -t " + ShellQuote(session) + " default-command 2>/dev/null)\n"
+		tail = "if [ -n \"$am_launch_default_command\" ]; then\n" +
+			"\texec \"$am_launch_shell\" -c \"$am_launch_default_command\"\n" +
+			"fi\n" +
+			"am_launch_argv0=\"-${am_launch_shell##*/}\"\n"
+		if helper := loginLaunchHelper(); helper != "" {
+			tail += "exec " + ShellQuote(helper) + ` --noprofile --norc -c 'exec -a "$1" "$2"' _ "$am_launch_argv0" "$am_launch_shell"` + "\n"
+		} else {
+			tail += "exec \"$am_launch_shell\" -l\n"
+		}
+	} else {
+		shell := os.Getenv("SHELL")
+		if shell == "" {
+			shell = "/bin/sh"
+		}
+		tail = "exec " + ShellQuote(shell) + "\n"
 	}
 	var run string
 	if command != "" {
@@ -463,8 +505,7 @@ func launchScript(rm string, env map[string]string, command, colorFgBg string) s
 	// when the agent dies of SIGINT, which would skip the hint and shell.
 	// The script deletes itself once sh has it open, so the environment it
 	// exports, a profile's tokens among it, is not left on disk.
-	return "#!/bin/sh\n" + ShellQuote(rm) + " -f -- \"$0\"\ntrap : INT\nset -m\n" + launchEnvironmentLines(env, header) + run +
-		"exec " + ShellQuote(shell) + "\n"
+	return "#!/bin/sh\n" + ShellQuote(rm) + " -f -- \"$0\"\ntrap : INT\nset -m\n" + preamble + launchEnvironmentLines(env, header) + run + tail
 }
 
 // SessionOfPane names the managed session a tmux pane belongs to, for a

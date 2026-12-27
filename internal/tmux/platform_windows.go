@@ -527,7 +527,7 @@ func launchScriptPath(id string) string {
 // -NoExit: once the agent exits, that shell stays as the user's prompt,
 // the way the POSIX script execs $SHELL. With no command, as for a
 // terminal, the shell reaches its prompt once env is set.
-func writeLaunchScript(id string, env map[string]string, command, colorFgBg string) (string, error) {
+func (d *Driver) writeLaunchScript(id string, env map[string]string, command, colorFgBg string) (string, error) {
 	path := launchScriptPath(id)
 	var header string
 	if colorFgBg != "" {

@@ -563,7 +563,7 @@ func TestLaunchScriptNamesTheWayBackWhenCtrlCKillsTheAgent(t *testing.T) {
 				t.Skip(shell + " not installed")
 			}
 			id := "sigint" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
-			path, err := writeLaunchScript(id, nil, "sleep 1000", "")
+			path, err := driver.writeLaunchScript(id, nil, "sleep 1000", "")
 			if err != nil {
 				t.Fatalf("writeLaunchScript: %v", err)
 			}
@@ -758,8 +758,11 @@ func TestCreateEmptyCommandUsesTmuxDefaultShellAsLoginShell(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	t.Cleanup(func() { _ = server.driver.Kill(id) })
-	if _, err := os.Stat(launchScriptPath(id)); !os.IsNotExist(err) {
-		t.Fatalf("empty command and env wrote a launch script: %v", err)
+	if !testenv.WaitFor(3*time.Second, func() bool {
+		_, err := os.Stat(launchScriptPath(id))
+		return os.IsNotExist(err)
+	}) {
+		t.Fatal("launch script left behind for an empty command and profile")
 	}
 	if !testenv.WaitFor(3*time.Second, func() bool {
 		command, err := server.driver.Display(id, "#{pane_current_command}")

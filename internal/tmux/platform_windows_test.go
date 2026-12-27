@@ -479,6 +479,45 @@ func TestPsmuxClientEnvironmentLinesUsePowerShellSyntax(t *testing.T) {
 	}
 }
 
+// A terminal with no command or profile still gets one launch script, so
+// PowerShell starts once with the client environment already applied rather
+// than being started and then respawned.
+func TestPsmuxEmptyCommandLaunchScriptUsesPowerShellOnce(t *testing.T) {
+	for _, name := range append(append([]string{}, clientDisplayVariables...), clientSSHVariables...) {
+		t.Setenv(name, "")
+	}
+	t.Setenv("DISPLAY", ":45")
+	driver := &Driver{}
+	id := "emptycmd"
+	path, err := driver.writeLaunchScript(id, nil, "", "15;0")
+	if err != nil {
+		t.Fatalf("writeLaunchScript: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Remove(path) })
+	if path != launchScriptPath(id) {
+		t.Fatalf("launch script path = %q, want %q", path, launchScriptPath(id))
+	}
+	data, err := os.ReadFile(path)
+	testenv.Must(t, err)
+	script := string(data)
+	for _, want := range []string{
+		"Remove-Item -LiteralPath $PSCommandPath\n",
+		"$env:COLORFGBG = '15;0'\n",
+		"$env:DISPLAY = ':45'\n",
+		"Remove-Item -LiteralPath \"Env:SSH_CONNECTION\" -ErrorAction Ignore\n",
+		"Remove-Item -LiteralPath \"Env:SSH_CLIENT\" -ErrorAction Ignore\n",
+		"Remove-Item -LiteralPath \"Env:SSH_TTY\" -ErrorAction Ignore\n",
+		"$env:" + envKeysVar + " = ''\n",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("empty-command launch script misses %q:\n%s", want, script)
+		}
+	}
+	if strings.Contains(script, relaunchHint) {
+		t.Errorf("empty-command terminal launch script printed the relaunch hint:\n%s", script)
+	}
+}
+
 func TestPsmuxLaunchEnvironmentLinesOrderAndPrecedence(t *testing.T) {
 	for _, name := range append(append([]string{}, clientDisplayVariables...), clientSSHVariables...) {
 		t.Setenv(name, "")
