@@ -136,8 +136,10 @@ func TestNarrowListFooterKeepsConfiguredActionKeys(t *testing.T) {
 
 func TestListFooterKeepsPaneHeightAcrossSessionStatuses(t *testing.T) {
 	for _, glyph := range []presentation.GlyphMode{presentation.GlyphModeAdvanced, presentation.GlyphModeBasic} {
-		for _, width := range []int{10, 20, 40, 80, 120, 200, 256, 280, 320, 500} {
+		for _, width := range []int{10, 20, 40, 80, 120, 200, 256, 258, 262, 280, 320, 500} {
 			m := shotModel()
+			// The reference carries a pending end too, which would pad it past these rows.
+			m.services.listKeys = m.services.listKeys.With(keybind.CancelEnd, keybind.Keys())
 			m.prefs.glyphMode = glyph
 			m.layout.width, m.layout.height = width, 67
 			m.selectSessionRow(t, "db-migrations")

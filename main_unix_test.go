@@ -65,11 +65,44 @@ func TestMainHeadlessNoArgsPrintsUsage(t *testing.T) {
 // A process a managed pane started speaks for that pane's session, whatever
 // session its variable names.
 func TestCallerSessionTrustsThePaneThatStartedTheProcess(t *testing.T) {
-	if out := os.Getenv("AGENT_MANAGER_CALLER_OUT"); out != "" {
-		testenv.Must(t, os.WriteFile(out+".part", []byte(callerSession(t.TempDir())), 0o644))
-		testenv.Must(t, os.Rename(out+".part", out))
+	if reportCaller(t) {
 		return
 	}
+	id := "ca11ab1e"
+	got := callerFromPane(t, id, func(command string) string { return command })
+	if got != id {
+		t.Fatalf("callerSession in the pane with another session's variable = %q, want %q", got, id)
+	}
+}
+
+func TestCallerSessionStopsAtTheDaemonACLIStarted(t *testing.T) {
+	if reportCaller(t) {
+		return
+	}
+	got := callerFromPane(t, "ca11ab1e", func(command string) string {
+		dir := t.TempDir()
+		testenv.Must(t, os.Symlink("/bin/sh", filepath.Join(dir, "claude")))
+		testenv.Must(t, os.WriteFile(filepath.Join(dir, "daemon"), []byte(command+"\ntrue\n"), 0o600))
+		return "cd " + tmux.ShellQuote(dir) + " && ./claude daemon run"
+	})
+	if got != "" {
+		t.Fatalf("callerSession below a CLI's daemon = %q, want none", got)
+	}
+}
+
+func reportCaller(t *testing.T) bool {
+	t.Helper()
+	out := os.Getenv("AGENT_MANAGER_CALLER_OUT")
+	if out == "" {
+		return false
+	}
+	testenv.Must(t, os.WriteFile(out+".part", []byte(callerSession(t.TempDir())), 0o644))
+	testenv.Must(t, os.Rename(out+".part", out))
+	return true
+}
+
+func callerFromPane(t *testing.T, id string, launch func(command string) string) string {
+	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
 	}
@@ -80,9 +113,8 @@ func TestCallerSessionTrustsThePaneThatStartedTheProcess(t *testing.T) {
 	}
 	out := filepath.Join(t.TempDir(), "caller")
 	command := "AGENT_MANAGER_CALLER_OUT=" + tmux.ShellQuote(out) + " " + hooks.EnvSessionID + "=deadbeef " +
-		tmux.ShellQuote(os.Args[0]) + " -test.run='^" + t.Name() + "$'; sleep 60"
-	id := "ca11ab1e"
-	if err := driver.Create(id, os.TempDir(), command, nil, 80, 24); err != nil {
+		tmux.ShellQuote(os.Args[0]) + " -test.run='^" + t.Name() + "$'"
+	if err := driver.Create(id, os.TempDir(), launch(command)+"; sleep 60", nil, 80, 24); err != nil {
 		t.Fatalf("create the pane: %v", err)
 	}
 	t.Cleanup(func() { driver.Kill(id) })
@@ -95,9 +127,7 @@ func TestCallerSessionTrustsThePaneThatStartedTheProcess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the process in the pane reported no caller: %v", err)
 	}
-	if string(got) != id {
-		t.Fatalf("callerSession in the pane with another session's variable = %q, want %q", got, id)
-	}
+	return string(got)
 }
 
 // The child inherits descriptor 2 the way a fork does before it execs, which

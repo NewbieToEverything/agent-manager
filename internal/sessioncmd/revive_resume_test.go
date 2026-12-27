@@ -14,7 +14,7 @@ import (
 )
 
 const brokenReviver = `
-[tools.broken]
+[clis.broken]
 command = "echo launched"
 resume_by_id_command = "am-missing-revive-binary {id}"
 default_status = "idle"

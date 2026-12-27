@@ -20,6 +20,7 @@ import (
 	uiquicksend "github.com/YoanWai/agent-manager/internal/ui/quick/send"
 	uisession "github.com/YoanWai/agent-manager/internal/ui/session"
 	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
+	"github.com/YoanWai/agent-manager/internal/ui/spawn"
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
@@ -472,24 +473,68 @@ func TestQuickChipRemovalKeepsAMultiLinePrompt(t *testing.T) {
 }
 
 func TestQuickPasteRefusedWhenThePromptIsFull(t *testing.T) {
-	t.Parallel()
+	origImg := composer.CaptureImage
+	t.Cleanup(func() { composer.CaptureImage = origImg })
+	shot := tempImage(t, "full-quick.png")
+	composer.CaptureImage = func() (string, error) { return shot, nil }
+
 	m := buildModel(t)
 	m.openQuickMode()
-	m.quick().Input.SetValue(strings.Repeat("x", m.quick().Input.CharLimit))
+	m.quick().Input.SetValue(strings.Repeat("x", m.quick().CharLimit))
 	m.quick().Input.CursorEnd()
 
 	_, cmd := m.handleQuickKey(tea.KeyMsg{Type: tea.KeyCtrlV})
-	if cmd != nil {
-		t.Fatal("a full prompt should not start a clipboard read")
+	if cmd == nil {
+		t.Fatal("full prompt ctrl+v should probe image clipboard")
 	}
-	if m.errBar.text == "" {
-		t.Fatal("a refused paste should say why")
+	img, ok := cmd().(composer.PasteImageMsg)
+	if !ok {
+		t.Fatalf("paste cmd returned %T", cmd())
+	}
+	m = applyMsg(t, m, img)
+	if !strings.Contains(m.errBar.text, "prompt is full") {
+		t.Fatalf("a refused image paste should say why, got %q", m.errBar.text)
 	}
 	if len(m.quick().Attachments) != 0 {
 		t.Fatalf("no chip should be reserved: %+v", m.quick().Attachments)
 	}
 	if strings.Contains(m.quick().Input.Value(), "[Image") {
 		t.Fatal("a truncated token must never reach the prompt")
+	}
+	if _, err := os.Stat(shot); !os.IsNotExist(err) {
+		t.Fatalf("probe image temp file should be cleaned up, stat err=%v", err)
+	}
+}
+
+func TestQuickSavedPromptOverflowReportsError(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.openQuickMode()
+	m.quick().Input.SetValue(strings.Repeat("x", m.quick().CharLimit))
+	m.quick().Input.CursorEnd()
+
+	_ = m.runQuickRequest(uiquick.Request{
+		InsertSaved: &spawn.Saved{Name: "deploy", Text: "run deploy"},
+	})
+	if !strings.Contains(m.errBar.text, "prompt is full") {
+		t.Fatalf("saved prompt overflow should report error, got %q", m.errBar.text)
+	}
+	if len(m.quick().Saved) != 0 {
+		t.Fatalf("no saved chip should be inserted: %+v", m.quick().Saved)
+	}
+}
+
+func TestQuickLongPasteReportsLimitAndNeverSilentlyTruncates(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.openQuickMode()
+	long := strings.Repeat("a", composer.DefaultCharLimit+500)
+	_, _ = m.handleQuickKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(long), Paste: true})
+	if got := utf8.RuneCountInString(m.quick().Input.Value()); got != composer.DefaultCharLimit {
+		t.Fatalf("value rune count = %d, want %d", got, composer.DefaultCharLimit)
+	}
+	if !strings.Contains(m.errBar.text, "truncated") {
+		t.Fatalf("errBar = %q, want truncation warning", m.errBar.text)
 	}
 }
 
@@ -758,9 +803,9 @@ func TestQuickRemembersPickOnlyAfterInstallRetrySucceeds(t *testing.T) {
 	submitFormSession(t, m, "first")
 
 	installCommand := fakeInstallCommand(t)
-	tool := m.services.cfg.Tools["claude"]
+	tool := m.services.cfg.CLIs["claude"]
 	tool.Command = "am-fake-cli"
-	m.services.cfg.Tools["claude"] = tool
+	m.services.cfg.CLIs["claude"] = tool
 	m.selectGroupRow(t, "grp")
 	m.openQuickMode()
 	for i, name := range quickTools(m) {
@@ -1745,5 +1790,159 @@ func TestClearingQuickPromptDebouncesEmptyEnter(t *testing.T) {
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if q, ok := surfaceOf[*uiquick.Surface](m); !ok || q.Input.Value() != "" {
 		t.Fatal("Enter just after clearing should leave the empty prompt open")
+	}
+}
+
+func TestQuickEnterWaitsForNearFullProbe(t *testing.T) {
+	origText := composer.ReadClipboardText
+	t.Cleanup(func() { composer.ReadClipboardText = origText })
+	composer.ReadClipboardText = func() tea.Msg {
+		return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("hello"), Paste: true}
+	}
+
+	m := buildModel(t)
+	createSession(t, m, "target", t.TempDir(), "")
+	m.selectSessionRow(t, "target")
+	m.openQuickMode()
+	q := m.quick()
+	nearFull := strings.Repeat("a", composer.DefaultCharLimit-11)
+	q.Input.SetValue(nearFull)
+	q.Input.CursorEnd()
+
+	_, cmd := m.handleQuickKey(tea.KeyMsg{Type: tea.KeyCtrlV})
+	if cmd == nil {
+		t.Fatal("near-full ctrl+v should start the image probe")
+	}
+	if !q.Pasting() {
+		t.Fatal("the probe should read as pasting")
+	}
+
+	_, submitCmd := m.handleQuickKey(tea.KeyMsg{Type: tea.KeyEnter})
+	if submitCmd != nil {
+		t.Fatal("Enter must not submit while the probe is pending")
+	}
+	if m.errBar.text != "still reading the pasted image - try again in a moment" {
+		t.Fatalf("errBar = %q, want the pending-paste refusal", m.errBar.text)
+	}
+	if q.Input.Value() != nearFull {
+		t.Fatal("the refused Enter changed the prompt")
+	}
+
+	updated, textCmd := m.Update(composer.PasteImageMsg{Target: composer.Quick, Gen: q.Gen, ID: 0, NoImage: true})
+	m = updated.(*Model)
+	if textCmd == nil {
+		t.Fatal("NoImage probe should fall back to a text paste")
+	}
+	if m.quick().Pasting() {
+		t.Fatal("the probe reply should clear Pasting")
+	}
+	text, ok := textCmd().(composer.PasteTextMsg)
+	if !ok {
+		t.Fatalf("fallback cmd returned %T, want composer.PasteTextMsg", textCmd())
+	}
+	m = applyMsg(t, m, text)
+	if got := m.quick().Input.Value(); got != nearFull+"hello" {
+		t.Fatalf("value = %q, want the pasted text after the probe resolved", got)
+	}
+}
+
+func TestQuickAcceptFencesPendingProbeWithNewGen(t *testing.T) {
+	m := buildModel(t)
+	m.openQuickMode()
+	q := m.quick()
+	nearFull := strings.Repeat("a", composer.DefaultCharLimit-11)
+	q.Input.SetValue(nearFull)
+	q.Input.CursorEnd()
+
+	_, cmd := m.handleQuickKey(tea.KeyMsg{Type: tea.KeyCtrlV})
+	if cmd == nil || !q.Pasting() {
+		t.Fatal("near-full ctrl+v should start a tracked probe")
+	}
+	oldGen := q.Gen
+	m.acceptQuick(q.Submission())
+	if q.Gen == oldGen {
+		t.Fatal("accepting with a pending probe should fence it with a new generation")
+	}
+	if q.Pasting() || q.Input.Value() != "" {
+		t.Fatalf("accept left Pasting=%v value=%q", q.Pasting(), q.Input.Value())
+	}
+
+	q.Input.SetValue(nearFull)
+	q.Input.CursorEnd()
+	_, cmd = m.handleQuickKey(tea.KeyMsg{Type: tea.KeyCtrlV})
+	if cmd == nil || !q.Pasting() {
+		t.Fatal("new draft's probe should be pending")
+	}
+	newGen := q.Gen
+	if newGen == oldGen {
+		t.Fatal("new probe did not get a newer generation")
+	}
+
+	oldShot := tempImage(t, "stale-probe.png")
+	updated, staleCmd := m.Update(composer.PasteImageMsg{Target: composer.Quick, Gen: oldGen, ID: 0, Path: oldShot})
+	m = updated.(*Model)
+	if staleCmd != nil {
+		t.Fatalf("stale probe returned %v", staleCmd)
+	}
+	if !fileGone(oldShot) {
+		t.Fatal("stale probe left its temp file")
+	}
+	if !m.quick().Pasting() {
+		t.Fatal("stale reply must not clear the new probe's Pasting state")
+	}
+	if got := m.quick().Input.Value(); got != nearFull {
+		t.Fatalf("stale reply changed the new draft: %q", got)
+	}
+	updated, staleCmd = m.Update(composer.PasteImageMsg{Target: composer.Quick, Gen: oldGen, ID: 0, NoImage: true})
+	m = updated.(*Model)
+	if staleCmd != nil {
+		t.Fatalf("stale NoImage probe started text fallback: %v", staleCmd)
+	}
+	if !m.quick().Pasting() || m.quick().Input.Value() != nearFull {
+		t.Fatal("stale NoImage disturbed the new draft or its Pasting state")
+	}
+
+	updated, resolveCmd := m.Update(composer.PasteImageMsg{Target: composer.Quick, Gen: newGen, ID: 0, NoImage: true})
+	m = updated.(*Model)
+	if resolveCmd == nil || m.quick().Pasting() {
+		t.Fatal("matching NoImage reply should resolve the new probe")
+	}
+}
+
+func TestQuickFullPromptEditingShortcutsStayUsable(t *testing.T) {
+	m := buildModel(t)
+	m.openQuickMode()
+	q := m.quick()
+	full := strings.Repeat("word ", 399) + "abcde"
+	q.Input.SetValue(full)
+	q.Input.CursorEnd()
+	end := utf8.RuneCountInString(full)
+
+	alt := func(r rune) tea.KeyMsg {
+		return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}, Alt: true}
+	}
+	_, _ = m.handleQuickKey(alt('b'))
+	if m.errBar.text != "" {
+		t.Fatalf("alt+b at the limit reported %q", m.errBar.text)
+	}
+	if q.CursorOffset() >= end || q.Input.Value() != full {
+		t.Fatalf("alt+b caret=%d value changed=%v", q.CursorOffset(), q.Input.Value() != full)
+	}
+
+	q.Input.SetCursor(0)
+	_, _ = m.handleQuickKey(alt('d'))
+	if m.errBar.text != "" {
+		t.Fatalf("alt+d at the limit reported %q", m.errBar.text)
+	}
+	deleted := q.Input.Value()
+	if deleted == full || utf8.RuneCountInString(deleted) >= end {
+		t.Fatalf("alt+d did not delete a word: runes=%d", utf8.RuneCountInString(deleted))
+	}
+	_, _ = m.handleQuickKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	if m.errBar.text != "" {
+		t.Fatalf("typing after alt+d reported %q", m.errBar.text)
+	}
+	if got := q.Input.Value(); !strings.HasPrefix(got, "x") || utf8.RuneCountInString(got) != utf8.RuneCountInString(deleted)+1 {
+		t.Fatalf("typing after alt+d gave %q", got)
 	}
 }

@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -198,12 +197,7 @@ func (m *Model) openFork() {
 		m.reportErr("select a session to fork")
 		return
 	}
-	tool, ok := m.services.cfg.Tools[entry.sess.Tool]
-	if !ok {
-		m.reportErr("tool " + entry.sess.Tool + " is no longer configured")
-		return
-	}
-	if err := uiapply.ValidateForkSource(entry.sess.Tool, tool, entry.sess); err != nil {
+	if _, err := uiapply.ForkSource(m.services.cfg, entry.sess); err != nil {
 		m.reportErr(err.Error())
 		return
 	}
@@ -314,15 +308,7 @@ func (m *Model) openRename() {
 		m.openGroupEdit(entry.group)
 		return
 	}
-	tools := m.services.cfg.AgentToolNames()
-	shells := []string{}
-	for _, name := range m.services.cfg.ToolNames() {
-		if m.services.cfg.Tools[name].Shell {
-			shells = append(shells, name)
-		}
-	}
-	sort.Strings(shells)
-	tools = append(tools, shells...)
+	tools := append(m.services.cfg.CLINames(), m.services.cfg.ToolNames()...)
 	m.push(uidialogs.NewRenameSurface(renameRoot{m}, uidialogs.RenameSession(entry.sess.ID, entry.sess.Name, entry.sess.Tool, tools)))
 	m.clearErr()
 }

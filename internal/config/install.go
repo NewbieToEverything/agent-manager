@@ -19,6 +19,8 @@ var (
 
 type MissingToolError struct {
 	Binary string
+	// Install is how the CLI's vendor has it installed.
+	Install deps.Recipe
 	// WindowsPath is set when the only copy on PATH is a Windows install
 	// reached through WSL interop, which the distro cannot run as itself.
 	WindowsPath string
@@ -26,11 +28,24 @@ type MissingToolError struct {
 
 func (e MissingToolError) Error() string {
 	if e.WindowsPath != "" {
-		return e.Binary + " is installed on Windows (" + e.WindowsPath + "), not in this WSL distro; " + deps.Hint(e.Binary)
+		return e.Binary + " is installed on Windows (" + e.WindowsPath + "), not in this WSL distro; " + e.Install.Hint(e.Binary)
 	}
-	return e.Binary + " is not installed; " + deps.Hint(e.Binary)
+	return e.Binary + " is not installed; " + e.Install.Hint(e.Binary)
 }
 
+// CheckInstalled is the package's CheckInstalled for a command of this CLI,
+// whose error also carries how to install it.
+func (cli CLI) CheckInstalled(command string) error {
+	err := CheckInstalled(command)
+	var missing MissingToolError
+	if errors.As(err, &missing) {
+		missing.Install = cli.Install
+		return missing
+	}
+	return err
+}
+
+// CheckInstalled refuses a command whose program this machine cannot run.
 func CheckInstalled(command string) error {
 	fields := strings.Fields(command)
 	if len(fields) == 0 {

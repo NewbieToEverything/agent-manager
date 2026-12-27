@@ -24,10 +24,9 @@ type Surface struct {
 type Root interface {
 	Context(width int) Context
 	InnerWidth(width int) int
-	HintRows(hints [][2]string, width int) int
-	// StatusShown is whether the status bar has a message, which the card
-	// makes room for.
-	StatusShown() bool
+	// CardChromeRows is the rows a card this wide spends around its body,
+	// the status bar's message included.
+	CardChromeRows(width int, hints [][2]string) int
 	// TakeForeground marks a key as the user moving on, as every key the
 	// root routes does, which fences a completion started before it.
 	TakeForeground()
@@ -54,13 +53,9 @@ func (s *Surface) State() *State { return &s.state }
 func (s *Surface) Card(h surface.Host) Card {
 	cols, rows := h.Size()
 	width := CardWidth(cols)
-	inner := s.root.InnerWidth(width)
-	ctx := s.root.Context(inner)
+	ctx := s.root.Context(s.root.InnerWidth(width))
 	content := s.state.Content(ctx)
-	room := rows - 5 - s.root.HintRows(content.Hints, inner) - len(content.Head)
-	if s.root.StatusShown() {
-		room -= 2
-	}
+	room := rows - s.root.CardChromeRows(width, content.Hints) - len(content.Head)
 	return Card{Content: content, Width: width, Rows: max(room, 1), subtle: ctx.Styles.Subtle, closeKey: ctx.ListKeys.Binding(keybind.Help), mode: ctx.Glyphs.Mode}
 }
 

@@ -24,7 +24,7 @@ func (m *Model) routeStartupMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 // startupRoot is the root as the startup animation reads it.
 type startupRoot struct{ *Model }
 
-func (h startupRoot) LoaderNeeded() bool { return h.needsLoaderTick() }
+func (h startupRoot) LoaderNeeded() bool { return h.env.colorStartup.active || h.needsLoaderTick() }
 
 func (m *Model) startStartupTick() tea.Cmd { return m.startup.StartTick(startupRoot{m}) }
 

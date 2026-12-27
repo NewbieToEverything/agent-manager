@@ -3,7 +3,6 @@ package ui
 import (
 	"errors"
 	"github.com/YoanWai/agent-manager/internal/clipboard"
-	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
@@ -37,13 +36,13 @@ func shellCount(m *Model) int {
 
 func pressTerminalKey(t *testing.T, m *Model) {
 	t.Helper()
-	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'T'}})
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}})
 	if cmd != nil {
 		m.applyCmd(t, cmd)
 	}
 }
 
-// shellToolName is the block buildModel ships with shell = true.
+// shellToolName is the tool buildModel ships as the terminal.
 const shellToolName = "terminal"
 
 // resolved is a path as the multiplexer reports it back. tmux follows
@@ -440,7 +439,7 @@ func TestTerminalSessionRevives(t *testing.T) {
 	}
 }
 
-// The shell block is not a CLI to spawn agents with: it stays out of every
+// The terminal tool is not a CLI to spawn agents with: it stays out of every
 // picker, but a shell session keeps it on rename so saving cannot silently
 // turn the shell into an agent.
 func TestShellToolStaysOutOfPickers(t *testing.T) {
@@ -459,20 +458,7 @@ func TestShellToolStaysOutOfPickers(t *testing.T) {
 	}
 }
 
-func TestShellToolIsFoundByItsFlag(t *testing.T) {
-	t.Parallel()
-	m := buildModel(t)
-	m.services.cfg = config.Config{Tools: map[string]config.Tool{
-		"claude": {Command: "cat"},
-		"zsh":    {Shell: true},
-	}}
-	name, tool := m.shellTool()
-	if name != "zsh" || tool.Command != "" {
-		t.Fatalf("shellTool() = %q %+v, want the zsh block", name, tool)
-	}
-}
-
-// Holding T autorepeats into a burst of keystrokes. T spawns on the
+// Holding t autorepeats into a burst of keystrokes. t spawns on the
 // keystroke itself, so without a guard a held key fills the list with
 // shells and tmux windows nobody asked for. The spawn here takes longer
 // than the window, the way it does on a loaded machine, and the burst
@@ -485,7 +471,7 @@ func TestTerminalKeyIgnoresAutorepeat(t *testing.T) {
 	clock := time.Now()
 	m.services.now = func() time.Time { return clock }
 
-	_, spawn := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'T'}})
+	_, spawn := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}})
 	clock = clock.Add(terminalKeyWindow + 50*time.Millisecond)
 	m.applyCmd(t, spawn)
 	for i := 0; i < 4; i++ {
@@ -494,7 +480,7 @@ func TestTerminalKeyIgnoresAutorepeat(t *testing.T) {
 	}
 
 	if got := shellCount(m); got != 1 {
-		t.Fatalf("a held T made %d shells, want 1", got)
+		t.Fatalf("a held t made %d shells, want 1", got)
 	}
 }
 

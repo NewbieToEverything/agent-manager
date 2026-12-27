@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"sync/atomic"
+
+	"golang.org/x/sys/unix"
 )
 
 // readSize bounds one call to the terminal. The caller's room is smaller in
@@ -13,9 +15,8 @@ import (
 // next call instead of splitting a message across two reads.
 const readSize = 1024
 
-// Guard wraps terminal input for Bubble Tea. It never polls: an incomplete
-// tail waits for the next fd event, which the cancel reader is already
-// watching. Escape, Alt+key and SS3 keys are delivered without a timer.
+// Guard wraps terminal input for Bubble Tea. Only immediately readable
+// continuations are read within a call; no timer delays ready-mode keys.
 type Guard struct {
 	file *os.File
 	// reader is the file in production. Tests replace it to land a reset
@@ -24,16 +25,22 @@ type Guard struct {
 	pending []byte
 	// reset is bumped by ResetActive. The read loop compares it and drops
 	// what it holds, so reset never touches the reader's state directly.
-	reset   atomic.Uint64
-	gen     uint64
-	err     error
-	scratch [readSize]byte
+	reset            atomic.Uint64
+	gen              uint64
+	err              error
+	scratch          [readSize]byte
+	sampling         atomic.Bool
+	replies          chan ColorReply
+	color            colorState
+	heldSamplingHead int
+	readable         func() bool
 }
 
 // New wraps a terminal file and makes it the guard ResetActive resets. One
 // reader must use it at a time.
 func New(file *os.File) *Guard {
-	g := &Guard{file: file, reader: file}
+	g := &Guard{file: file, reader: file, replies: make(chan ColorReply, 64)}
+	g.readable = g.ready
 	current.Store(g)
 	return g
 }
@@ -49,49 +56,71 @@ func ResetActive() {
 	}
 }
 
-// Read returns whole messages only. A partial CSI or UTF-8 tail stays in
-// pending and is completed by a later read; returning (0, nil) while holding
-// it is safe because the cancel reader only calls Read again on a new fd
-// event, and the missing bytes are what that event delivers.
+func (g *Guard) SetSamplingMode(enabled bool) { g.sampling.Store(enabled) }
+
+func (g *Guard) Replies() <-chan ColorReply { return g.replies }
+
+func (g *Guard) ready() bool {
+	fds := []unix.PollFd{{Fd: int32(g.file.Fd()), Events: unix.POLLIN}}
+	n, err := unix.Poll(fds, 0)
+	return err == nil && n > 0 && fds[0].Revents&unix.POLLIN != 0
+}
+
+// Read returns complete ordinary messages and consumes color replies. The
+// cancel reader drives the next read when a partial sequence needs more bytes.
 func (g *Guard) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
+	out := p[:0:len(p)]
 	read := false
 	for {
 		if gen := g.reset.Load(); gen != g.gen {
 			g.gen = gen
 			g.pending = nil
 			g.err = nil
-			continue
+			g.color = colorState{}
+			g.heldSamplingHead = 0
+			out = p[:0:len(p)]
 		}
-		if complete := completeLen(g.pending); complete > 0 {
-			n := copy(p, g.pending[:complete])
-			g.pending = g.pending[n:]
-			if len(g.pending) == 0 {
-				g.pending = nil
-			}
-			return n, nil
+		out = g.scan(out, true)
+		room := len(p) - len(out) - len(g.pending)
+		// An ESC held as a potential ST can return to ordinary input.
+		// Leave room for it if the caller can accommodate both bytes.
+		if g.color.sawESC && len(p) > 1 {
+			room--
 		}
 		if g.err != nil {
+			out = g.scan(out, false)
+			if len(out) > 0 {
+				return len(out), nil
+			}
 			err := g.err
 			g.err = nil
 			return 0, err
 		}
-		if read {
-			return 0, nil
+		// Only extend incomplete tails or an entirely consumed color burst.
+		ready := (read || len(out) > 0) && (len(g.pending) > 0 || len(out) == 0) && g.readable()
+		if room > 0 && (!read && len(out) == 0 || ready) {
+			read = true
+			if err := g.readOnce(room); err != nil {
+				g.err = err
+			}
+			continue
 		}
-		read = true
-		room := len(p) - len(g.pending)
-		if room <= 0 {
-			// An unterminated tail as large as the caller's buffer cannot be
-			// delivered; drop it so the next key is not wedged forever.
+		if g.sampling.Load() {
+			if len(g.pending) > 0 && shortColorHead(g.pending) {
+				g.heldSamplingHead = len(g.pending)
+			}
+		} else if !(ready && room == 0 && len(out) > 0) {
+			out = g.scan(out, false)
+		}
+		if len(out) == 0 && room <= 0 {
+			// The caller cannot hold this incomplete non-color sequence.
 			g.pending = nil
-			return 0, nil
+			g.heldSamplingHead = 0
 		}
-		if err := g.readOnce(room); err != nil {
-			g.err = err
-		}
+		return len(out), nil
 	}
 }
 

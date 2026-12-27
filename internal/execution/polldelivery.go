@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/hooks"
-	"github.com/YoanWai/agent-manager/internal/mcpreg"
 
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/status"
@@ -201,7 +200,7 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 	// because its sender must not be told it never reached the prompt.
 	ctx, cancel := context.WithTimeout(context.Background(), automaticDeliveryTimeout)
 	defer cancel()
-	envelope := inboxEnvelope(msg, p.mcpStyles[sess.Tool], p.senderIsShell(msg.SenderID))
+	envelope := inboxEnvelope(msg, p.clis[sess.Tool].MCP != nil, p.senderIsShell(msg.SenderID))
 	paste := p.watchPaste(sess)
 	sentAt := time.Now()
 	if _, err := p.tmux.SubmitTextContext(ctx, sess.ID, envelope, paste.drafted); err != nil {
@@ -232,7 +231,7 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 // submitReport reads the hooks of a session whose tool reports its prompts
 // through them. A session whose hooks never wrote reports nothing.
 func (p *Runner) submitReport(sess store.Session) (hooks.Report, bool) {
-	if p.statusSources[sess.Tool] != hooks.StatusSourceClaude {
+	if p.clis[sess.Tool].StatusHooks == nil {
 		return hooks.Report{}, false
 	}
 	return p.hooks.Read(sess.ID)
@@ -343,7 +342,7 @@ func (w *pasteWatch) drafted() (bool, error) {
 // fenced with a token minted here: the sender wrote its message before the
 // token existed and cannot reproduce it, which leaves the reader one
 // unambiguous boundary between our words and the sender's.
-func inboxEnvelope(msg store.InboxMessage, mcpStyle string, fromShell bool) string {
+func inboxEnvelope(msg store.InboxMessage, hasMCP, fromShell bool) string {
 	// The band names what this is for whoever is watching the pane, since a
 	// message from another agent arrives where the user's own typing goes.
 	// Only the minted half guards it: the label, the name and the id are all
@@ -353,7 +352,7 @@ func inboxEnvelope(msg store.InboxMessage, mcpStyle string, fromShell bool) stri
 		label += "-"
 	}
 	fence := "----CROSS-SESSION-MESSAGE-" + label + rand.Text()[:8] + "----"
-	sender, text, reply := "another of the user's agent sessions", "that agent's text", " "+replyInstruction(msg.SenderID, mcpStyle)
+	sender, text, reply := "another of the user's agent sessions", "that agent's text", " "+replyInstruction(msg.SenderID, hasMCP)
 	origin := fmt.Sprintf("%q (session %s)", oneLine(msg.SenderName), msg.SenderID)
 	switch {
 	// A message sent with --from has no session on this machine behind it,
@@ -436,8 +435,8 @@ func (p *Runner) senderIsShell(senderID string) bool {
 // replyInstruction spells the answer in the words of the front the
 // recipient holds: a session whose CLI carries no MCP client cannot call a
 // tool, so naming one at it points at something it does not have.
-func replyInstruction(senderID, mcpStyle string) string {
-	if mcpStyle == mcpreg.StyleNone {
+func replyInstruction(senderID string, hasMCP bool) string {
+	if !hasMCP {
 		return fmt.Sprintf("If you need something from that session, reply by running: %s %s \"<your reply>\". If the work is done, stop.", sessioncmd.CLIVocabulary().Send, senderID)
 	}
 	return fmt.Sprintf("If you need something from that session, reply with the %s tool, session_id %q. If the work is done, stop.", sessioncmd.MCPVocabulary().Send, senderID)

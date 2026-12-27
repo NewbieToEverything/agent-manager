@@ -10,9 +10,10 @@ import (
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/deps"
-
 	"github.com/YoanWai/agent-manager/internal/testenv"
 )
+
+var vendorInstall = deps.Recipe{Unix: "curl -fsSL https://acme.example/install.sh | bash", Windows: "irm https://acme.example/install.ps1 | iex"}
 
 func TestCheckInstalledAcceptsPresentBinary(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -48,7 +49,7 @@ func TestCheckInstalledNamesOfficialInstaller(t *testing.T) {
 	lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
 	t.Cleanup(func() { lookPath = orig })
 
-	err := CheckInstalled("claude")
+	err := CLI{Install: vendorInstall}.CheckInstalled("claude")
 	var missing MissingToolError
 	if !errors.As(err, &missing) {
 		t.Fatalf("got %v", err)
@@ -56,7 +57,7 @@ func TestCheckInstalledNamesOfficialInstaller(t *testing.T) {
 	if missing.Binary != "claude" {
 		t.Fatalf("binary = %q", missing.Binary)
 	}
-	if official := deps.Command("claude"); official == "" || !strings.Contains(err.Error(), official) {
+	if official := vendorInstall.Command("claude"); official == "" || !strings.Contains(err.Error(), official) {
 		t.Fatalf("error = %q", err)
 	}
 }
@@ -122,7 +123,7 @@ func TestCheckInstalledUnderWSLRejectsAWindowsOnlyInstall(t *testing.T) {
 			stubWSL(t, windows)
 			t.Setenv("PATH", windows)
 
-			err := CheckInstalled(tool + " --resume")
+			err := CLI{Install: vendorInstall}.CheckInstalled(tool + " --resume")
 			var missing MissingToolError
 			if !errors.As(err, &missing) {
 				t.Fatalf("got %v, want the Windows install reported missing", err)

@@ -13,6 +13,17 @@ import (
 	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
+var (
+	vendored  = Recipe{Unix: "curl -fsSL https://acme.example/install.sh | bash", Windows: "irm https://acme.example/install.ps1 | iex"}
+	packaged  = Recipe{NPM: "@acme/cli"}
+	published = Recipe{
+		Unix:       "curl -fsSL https://acme.example/v2/install | bash",
+		UnixRun:    "curl -fsSL https://acme.example/v2/install | bash -s -- --no-modify-path",
+		UnixLeaves: "$HOME/.acme/bin/acme",
+		WindowsNPM: "--ignore-scripts @acme/cli",
+	}
+)
+
 func stubUID(t *testing.T, uid int) {
 	t.Helper()
 	original := getUID
@@ -53,7 +64,7 @@ func TestInstallCommandOnDarwinUsesBrew(t *testing.T) {
 
 func TestHintFallsBackWithoutAKnownManager(t *testing.T) {
 	stubPath(t)
-	if got, want := hint("linux", "tmux"), "install tmux with your package manager"; got != want {
+	if got, want := (Recipe{}).hint("linux", "tmux"), "install tmux with your package manager"; got != want {
 		t.Fatalf("hint = %q, want %q", got, want)
 	}
 }
@@ -61,8 +72,11 @@ func TestHintFallsBackWithoutAKnownManager(t *testing.T) {
 func TestHintNamesTheCommand(t *testing.T) {
 	stubUID(t, 1)
 	stubPath(t, "pacman", "sudo")
-	if got, want := hint("linux", "tmux"), "install it with: sudo pacman -S --needed tmux"; got != want {
+	if got, want := (Recipe{}).hint("linux", "tmux"), "install it with: sudo pacman -S --needed tmux"; got != want {
 		t.Fatalf("hint = %q, want %q", got, want)
+	}
+	if got, want := Hint("tmux"), (Recipe{}).hint(runtime.GOOS, "tmux"); got != want {
+		t.Fatalf("Hint = %q, want %q", got, want)
 	}
 }
 
@@ -108,8 +122,8 @@ func TestInstallCommandSkipsApkWithoutSudo(t *testing.T) {
 
 func TestHintPrefersOfficialInstallerOverPackageManager(t *testing.T) {
 	stubPath(t, "brew")
-	got := hint("darwin", "claude")
-	if !strings.Contains(got, "claude.ai/install.sh") {
+	got := vendored.hint("darwin", "acme")
+	if !strings.Contains(got, "acme.example/install.sh") {
 		t.Fatalf("hint = %q, want the official installer", got)
 	}
 	if strings.Contains(got, "brew install") {
@@ -118,18 +132,20 @@ func TestHintPrefersOfficialInstallerOverPackageManager(t *testing.T) {
 }
 
 func TestOfficialInstallIsPortable(t *testing.T) {
-	if len(official) == 0 {
-		t.Fatal("no official installers")
-	}
-	for name, got := range official {
+	for _, recipe := range []Recipe{packaged, published} {
+		got := recipe.command("linux", "acme")
 		if strings.Contains(got, "brew") || strings.Contains(got, "apt") || strings.Contains(got, "winget") {
-			t.Errorf("%s install is OS-specific: %s", name, got)
+			t.Errorf("%+v install is OS-specific: %s", recipe, got)
 		}
 	}
 }
 
 func TestCommandIsTheVendorInstaller(t *testing.T) {
-	if got := Command("claude"); got != installers(runtime.GOOS)["claude"] {
+	want := vendored.Unix
+	if runtime.GOOS == "windows" {
+		want = vendored.Windows
+	}
+	if got := vendored.Command("acme"); got != want {
 		t.Fatalf("Command = %q, want the official installer", got)
 	}
 }
@@ -138,32 +154,16 @@ func TestCommandIsTheVendorInstaller(t *testing.T) {
 // names the PowerShell installer, a Windows package manager, or nothing.
 func TestHintOnWindowsAvoidsUnixInstallers(t *testing.T) {
 	stubPath(t, "scoop", "brew", "apt-get")
-	if got := hint("windows", "claude"); !strings.Contains(got, "claude.ai/install.ps1") {
+	if got := vendored.hint("windows", "acme"); !strings.Contains(got, "acme.example/install.ps1") {
 		t.Fatalf("hint = %q, want the PowerShell installer", got)
 	}
-	if got, want := hint("windows", "git"), "install it with: scoop install git"; got != want {
+	if got, want := (Recipe{}).hint("windows", "git"), "install it with: scoop install git"; got != want {
 		t.Fatalf("hint = %q, want %q", got, want)
 	}
-	for _, tool := range []string{"claude", "codex", "gemini", "grok", "hermes", "muse", "opencode", "pi", "agy", "omp", "kiro-cli", "copilot"} {
-		if got := hint("windows", tool); strings.Contains(got, "curl") {
-			t.Fatalf("hint for %s = %q, want no Unix installer", tool, got)
+	for _, recipe := range []Recipe{vendored, packaged, published, {Unix: vendored.Unix}} {
+		if got := recipe.hint("windows", "acme"); strings.Contains(got, "curl") {
+			t.Fatalf("hint for %+v = %q, want no Unix installer", recipe, got)
 		}
-	}
-}
-
-// Every agent CLI the manager ships has a runnable Windows install, so a
-// spawn finding a missing one can offer the fix on any platform. psmux and
-// the plain-shell rows are not agent CLIs; cmd is documented as unsupported
-// on native Windows.
-func TestEveryBuiltinAgentHasAWindowsInstall(t *testing.T) {
-	agents := []string{"claude", "codex", "gemini", "grok", "hermes", "muse", "opencode", "pi", "agy", "omp", "kiro-cli", "copilot"}
-	for _, tool := range agents {
-		if got := installers("windows")[tool]; got == "" {
-			t.Errorf("%s has no Windows install", tool)
-		}
-	}
-	if got := installers("windows")["cmd"]; got == "" {
-		t.Error("cmd lost its npm install, which does run on Windows")
 	}
 }
 
@@ -174,11 +174,11 @@ func TestCommandWithholdsPackageManagerLines(t *testing.T) {
 	stubUID(t, 1)
 	stubPath(t, "pacman", "sudo")
 	for _, tool := range []string{"tmux", "acme"} {
-		if got := Command(tool); got != "" {
+		if got := (Recipe{}).Command(tool); got != "" {
 			t.Fatalf("Command(%q) = %q, want none", tool, got)
 		}
 	}
-	if got := hint("linux", "tmux"); !strings.Contains(got, "pacman") {
+	if got := (Recipe{}).hint("linux", "tmux"); !strings.Contains(got, "pacman") {
 		t.Fatalf("hint = %q, want the package manager still suggested", got)
 	}
 }
@@ -205,43 +205,38 @@ func TestInstallCommandOnWindowsUsesWingetIDs(t *testing.T) {
 }
 
 func TestWindowsRecipes(t *testing.T) {
-	exact := map[string]string{
-		"pi":    windowsNpm("--ignore-scripts @earendil-works/pi-coding-agent"),
-		"codex": "& ([scriptblock]::Create((irm https://chatgpt.com/codex/install.ps1)))",
-		"agy":   "irm https://antigravity.google/cli/install.ps1 | iex",
-		"omp":   "irm https://omp.sh/install.ps1 | iex",
-		"psmux": "winget install --id marlocarlo.psmux -e",
-	}
-	for name, want := range exact {
-		if got := windowsOfficial[name]; got != want {
-			t.Fatalf("%s = %q, want %q", name, got, want)
+	for _, tc := range []struct {
+		recipe       Recipe
+		binary, want string
+	}{
+		{vendored, "acme", "irm https://acme.example/install.ps1 | iex"},
+		{packaged, "acme", windowsNpm("@acme/cli")},
+		{published, "acme", windowsNpm("--ignore-scripts @acme/cli")},
+		{Recipe{}, "psmux", "winget install --id marlocarlo.psmux -e"},
+	} {
+		if got := tc.recipe.command("windows", tc.binary); got != tc.want {
+			t.Fatalf("%s with %+v = %q, want %q", tc.binary, tc.recipe, got, tc.want)
 		}
 	}
-	if !strings.Contains(windowsOfficial["opencode"], "@opencode/cli") || strings.Contains(windowsOfficial["opencode"], "opencode-ai") {
-		t.Fatalf("opencode = %q, want @opencode/cli", windowsOfficial["opencode"])
-	}
-	if !strings.Contains(windowsOfficial["cmd"], "command-code") {
-		t.Fatalf("cmd = %q, want the npm package", windowsOfficial["cmd"])
+	if got := windowsNpm("@acme/cli"); !strings.HasSuffix(got, "; npm install -g @acme/cli") {
+		t.Fatalf("npm install = %q, want the package installed globally", got)
 	}
 }
 
 func TestUnixRecipes(t *testing.T) {
-	if got, want := official["pi"], "curl -fsSL https://pi.dev/install.sh | sh"; got != want {
-		t.Fatalf("pi = %q, want %q", got, want)
+	if got, want := vendored.command("linux", "acme"), "curl -fsSL https://acme.example/install.sh | bash"; got != want {
+		t.Fatalf("acme = %q, want %q", got, want)
 	}
-	if !strings.Contains(official["opencode"], "https://opencode.ai/v2/install") || strings.Contains(official["opencode"], "opencode-ai") {
-		t.Fatalf("opencode = %q, want the 2.x installer", official["opencode"])
+	if got := published.command("linux", "acme"); !strings.Contains(got, published.UnixRun+" || exit 1\n") {
+		t.Fatalf("acme = %q, want the installer that leaves PATH alone", got)
 	}
-	for _, name := range []string{"gemini", "cmd"} {
-		got := official[name]
-		if !strings.Contains(got, `--prefix "$HOME/.local"`) || !strings.Contains(got, "node.exe") {
-			t.Fatalf("%s = %q, want a prefix fallback that refuses a Windows npm", name, got)
-		}
+	got := packaged.command("linux", "acme")
+	if !strings.Contains(got, `--prefix "$HOME/.local"`) || !strings.Contains(got, "node.exe") {
+		t.Fatalf("acme = %q, want a prefix fallback that refuses a Windows npm", got)
 	}
-	cmd := official["cmd"]
-	head, _, _ := strings.Cut(cmd, "on_windows_path")
-	if !strings.Contains(head, "npm install -g command-code") {
-		t.Fatalf("cmd lead = %q, want npm install -g command-code", head)
+	head, _, _ := strings.Cut(got, "on_windows_path")
+	if !strings.Contains(head, "npm install -g @acme/cli") {
+		t.Fatalf("acme lead = %q, want npm install -g @acme/cli", head)
 	}
 }
 
@@ -766,16 +761,22 @@ func fileExists(path string) bool {
 }
 
 func TestHintShowsOneLineForScriptRecipes(t *testing.T) {
-	for _, tool := range []string{"gemini", "cmd", "opencode"} {
-		got := hint("linux", tool)
-		if strings.Contains(got, "\n") || got != "install it with: "+shown[tool] {
-			t.Fatalf("%s hint = %q, want the one line %q", tool, got, shown[tool])
+	for _, tc := range []struct {
+		recipe Recipe
+		shown  string
+	}{
+		{packaged, "npm install -g @acme/cli"},
+		{published, "curl -fsSL https://acme.example/v2/install | bash"},
+	} {
+		got := tc.recipe.hint("linux", "acme")
+		if strings.Contains(got, "\n") || got != "install it with: "+tc.shown {
+			t.Fatalf("hint = %q, want the one line %q", got, tc.shown)
 		}
-		if !strings.Contains(official[tool], "publish_file") {
-			t.Fatalf("%s recipe = %q, want the npm helper", tool, official[tool])
+		if script := tc.recipe.command("linux", "acme"); !strings.Contains(script, "publish_file") {
+			t.Fatalf("recipe = %q, want the npm helper", script)
 		}
 	}
-	if got := hint("windows", "gemini"); got != "install it with: "+windowsOfficial["gemini"] {
-		t.Fatalf("windows gemini hint = %q", got)
+	if got := packaged.hint("windows", "acme"); got != "install it with: "+windowsNpm("@acme/cli") {
+		t.Fatalf("windows hint = %q", got)
 	}
 }

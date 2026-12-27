@@ -30,7 +30,7 @@ type commands struct {
 	words     Vocabulary
 	backend   *Backend
 	newDriver func() (*tmux.Driver, error)
-	// loadConfig is config.Default outside the tests, which inject fake CLIs.
+	// loadConfig is clis.Default outside the tests, which inject fake CLIs.
 	loadConfig func() (config.Config, error)
 	events     lifecyclehook.Emitter
 }

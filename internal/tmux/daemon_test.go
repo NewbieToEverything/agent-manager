@@ -5,6 +5,8 @@ import (
 	"testing"
 )
 
+var claudeDaemon = [][]string{{"claude", "daemon", "run"}}
+
 func TestClaudeDaemonMatchesOnlyTheExecutable(t *testing.T) {
 	for _, tc := range []struct {
 		args []string
@@ -20,8 +22,8 @@ func TestClaudeDaemonMatchesOnlyTheExecutable(t *testing.T) {
 		{[]string{"claude"}, false},
 		{nil, false},
 	} {
-		if got := claudeDaemon(tc.args); got != tc.want {
-			t.Errorf("claudeDaemon(%q) = %v, want %v", tc.args, got, tc.want)
+		if got := isDaemon(tc.args, claudeDaemon); got != tc.want {
+			t.Errorf("isDaemon(%q) = %v, want %v", tc.args, got, tc.want)
 		}
 	}
 }

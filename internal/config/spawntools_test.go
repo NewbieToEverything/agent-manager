@@ -5,32 +5,27 @@ import (
 	"testing"
 )
 
-func TestAgentToolNamesOrder(t *testing.T) {
-	cfg := Config{Tools: map[string]Tool{
-		"grok":     {Command: "grok"},
-		"muse":     {Command: "muse"},
-		"gemini":   {Command: "gemini"},
-		"codex":    {Command: "codex"},
-		"claude":   {Command: "claude"},
-		"opencode": {Command: "opencode"},
-		"pi":       {Command: "pi"},
-		"zephyr":   {Command: "zephyr"},
-		"acme":     {Command: "acme"},
-		"terminal": {Shell: true},
-	}}
-	got := cfg.AgentToolNames()
-	want := []string{"claude", "opencode", "codex", "grok", "gemini", "pi", "acme", "muse", "zephyr"}
+func TestCLINamesOrder(t *testing.T) {
+	cfg := Config{CLIs: map[string]CLI{
+		"grok":     {Command: "grok", Order: 4},
+		"gemini":   {Command: "gemini", Order: 5},
+		"codex":    {Command: "codex", Order: 3},
+		"claude":   {Command: "claude", Order: 1},
+		"opencode": {Command: "opencode", Order: 2},
+		"pi":       {Command: "pi", Order: 6},
+	}, Tools: map[string]Tool{"terminal": {}}}
+	got := cfg.CLINames()
+	want := []string{"claude", "opencode", "codex", "grok", "gemini", "pi"}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("AgentToolNames = %v want %v", got, want)
+		t.Fatalf("CLINames = %v want %v", got, want)
 	}
 }
 
-func TestDefaultAgentToolKeepsAnEnabledChoiceElseTakesTheFirstEnabled(t *testing.T) {
-	cfg := Config{Tools: map[string]Tool{
-		"claude":   {Command: "claude"},
-		"codex":    {Command: "codex"},
-		"terminal": {Shell: true},
-	}}
+func TestDefaultCLIKeepsAnEnabledChoiceElseTakesTheFirstEnabled(t *testing.T) {
+	cfg := Config{CLIs: map[string]CLI{
+		"claude": {Command: "claude"},
+		"codex":  {Command: "codex"},
+	}, Tools: map[string]Tool{"terminal": {}}}
 	for _, tc := range []struct {
 		name   string
 		chosen string
@@ -45,22 +40,24 @@ func TestDefaultAgentToolKeepsAnEnabledChoiceElseTakesTheFirstEnabled(t *testing
 		{name: "the shell", chosen: "terminal", want: "claude"},
 		{name: "every CLI hidden", chosen: "codex", hidden: map[string]bool{"claude": true, "codex": true}, want: ""},
 	} {
-		if got := cfg.DefaultAgentTool(tc.chosen, tc.hidden); got != tc.want {
-			t.Errorf("%s: DefaultAgentTool = %q want %q", tc.name, got, tc.want)
+		if got := cfg.DefaultCLI(tc.chosen, tc.hidden); got != tc.want {
+			t.Errorf("%s: DefaultCLI = %q want %q", tc.name, got, tc.want)
 		}
 	}
 }
 
-// Command Code's binary is cmd, which Windows resolves to cmd.exe, so it is
-// refused there and left out of the picker.
-func TestCommandCodeIsUnsupportedOnlyOnWindows(t *testing.T) {
+func TestNotOnWindowsRefusesTheCLIOnlyThere(t *testing.T) {
+	refused := CLI{NotOnWindows: "its binary is named cmd"}
 	for _, goos := range []string{"darwin", "linux", "windows"} {
-		err := checkSupported(goos, "command-code")
+		err := refused.checkSupported(goos, "acme")
 		if (err != nil) != (goos == "windows") {
-			t.Errorf("%s: checkSupported(command-code) = %v", goos, err)
+			t.Errorf("%s: checkSupported(acme) = %v", goos, err)
 		}
-		if err := checkSupported(goos, "claude"); err != nil {
-			t.Errorf("%s: checkSupported(claude) = %v", goos, err)
+		if err != nil && err.Error() != "acme is not supported on Windows: its binary is named cmd" {
+			t.Errorf("%s: checkSupported(acme) = %v, want the CLI and why", goos, err)
+		}
+		if err := (CLI{}).checkSupported(goos, "other"); err != nil {
+			t.Errorf("%s: checkSupported(other) = %v", goos, err)
 		}
 	}
 }

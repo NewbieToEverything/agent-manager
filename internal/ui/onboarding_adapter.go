@@ -25,7 +25,7 @@ func (m *Model) setupSurface() (*uionboarding.Surface, bool) {
 func (m *Model) setupOpen() bool { _, ok := m.setupSurface(); return ok }
 
 func (m *Model) openSetup(firstRun bool) tea.Cmd {
-	m.push(uionboarding.NewSurface(onboardingRoot{m}, m.services.cfg.AgentToolNames(), m.setupChoices(), firstRun))
+	m.push(uionboarding.NewSurface(onboardingRoot{m}, m.services.cfg.CLINames(), m.setupChoices(), firstRun))
 	if firstRun {
 		return nil
 	}
@@ -56,8 +56,8 @@ func (m *Model) setupProbeCmd() tea.Cmd {
 		return nil
 	}
 	commands := make(map[string]string)
-	for _, name := range m.services.cfg.AgentToolNames() {
-		commands[name] = m.services.cfg.Tools[name].Command
+	for _, name := range m.services.cfg.CLINames() {
+		commands[name] = m.services.cfg.CLIs[name].Command
 	}
 	m.enqueueEffect(onboardingruntime.ProbeRequest{Target: setup.ID(), Commands: commands}, 0, false)
 	return m.nextEffectCmd()
@@ -203,7 +203,7 @@ const setupMargin = 4
 func (m *Model) viewSetup(setup *uionboarding.Surface) string {
 	if setup.Leaving() {
 		return m.confirmCard("Leave setup", "Leave the setup?",
-			"What you set so far stays. The first-run setup row in Settings brings it back.", false, "leave")
+			"What you set so far stays. The first-run setup row in Settings > About / help brings it back.", false, "leave")
 	}
 	width, height := m.layout.width, m.layout.height
 	foot := uiframe.PaintInline(setup.Hints(m.prefs.glyphMode), max(width-2*setupMargin, 1), uiframe.LiveCap(m.prefs.glyphMode))

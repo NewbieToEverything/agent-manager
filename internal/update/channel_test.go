@@ -47,6 +47,9 @@ func TestForInstallOffersTheNewestReleaseTheChannelHas(t *testing.T) {
 		{"formula has nothing newer than this build", "0.47.1", coreChannel, `"versions":{"stable":"0.47.1","head":"HEAD"}`, ""},
 		{"cask has the release", "0.47.1", caskChannel, "  version \"0.48.0\"\n", "v0.48.0"},
 		{"bucket is behind", "0.47.1", scoopChannel, "{\n    \"version\": \"0.47.1\",\n", ""},
+		{"winget has the release", "0.47.1", wingetChannel, `[{"name":"0.47.1","type":"dir"},{"name":"0.48.0","type":"dir"}]`, "v0.48.0"},
+		{"winget sorts its folders by name", "0.47.0", wingetChannel, `[{"name":"0.47.0","type":"dir"},{"name":"0.47.1","type":"dir"},{"name":"0.9.0","type":"dir"}]`, "v0.47.1"},
+		{"winget has nothing newer than this build", "0.47.1", wingetChannel, `[{"name":"0.47.1","type":"dir"}]`, ""},
 		{"aur has the release", "0.47.1", aurChannel, `"Version":"0.48.0-1"`, "v0.48.0"},
 	}
 	for _, tc := range cases {

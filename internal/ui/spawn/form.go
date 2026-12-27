@@ -219,7 +219,7 @@ func (d *Form) SetTools(names []string, index int) {
 	d.toolNames, d.toolIndex = names, index
 }
 
-func (d *Form) RestartChoice(h ChoiceHost) { d.choice = NewChoice(h, d.Tool()) }
+func (d *Form) RestartChoice(h ChoiceHost) { d.choice.Restart(h, d.Tool()) }
 
 func (d *Form) Choice() *Choice { return &d.choice }
 
@@ -467,9 +467,14 @@ func (d *Form) handleModelKey(h FormHost, msg tea.KeyMsg) (tea.Cmd, bool) {
 		ch.filter, cmd = ch.filter.Update(msg)
 		return cmd, true
 	}
+	typed := ch.filter.Value()
 	ch.filter, cmd = ch.filter.Update(msg)
 	ch.filtering = true
 	if strings.TrimSpace(ch.filter.Value()) == "" {
+		if _, stands := ch.standing(); stands && typed != "" {
+			// An emptied row is the CLI's default, with a list or without.
+			ch.saved = nil
+		}
 		ch.pickModel(h, toolName, "")
 	}
 	ch.sugg = modelSuggest{open: true}
@@ -619,7 +624,7 @@ func (d *Form) cycleTool(h ChoiceHost, delta int) FormRequest {
 // group and its launch inputs, and checks the directory on the effect lane.
 func (d *Form) Submit(h FormHost) FormRequest {
 	if len(d.toolNames) == 0 {
-		h.ReportErr("no tools configured")
+		h.ReportErr("no CLIs configured")
 		return FormRequest{Close: true}
 	}
 	toolName := d.toolNames[d.toolIndex]

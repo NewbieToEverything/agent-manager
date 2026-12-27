@@ -1,0 +1,67 @@
+label = "Codex"
+command = "codex"
+icon = "\uEC81"
+# 0.156.0 is the first codex that takes --no-daemon.
+minimum_version = "0.156.0"
+# codex mints its own session id; capture it after launch and resume it
+resume_by_id_command = "codex resume {id}"
+resume_picker_command = "codex resume"
+fork_command = "codex fork {id}"
+# fallback: resumes the most recent session in the working directory
+revive_command = "codex resume --last"
+catalog_command = "codex app-server"
+model_args = "-m {model}"
+effort_args = "-c model_reasoning_effort={effort}"
+default_status = "idle"
+activity_cutoff = "(?m)^›"
+# a completed turn closes on a dim label ("  02:41", "  done 2:41 AM",
+# "  Worked for 1m 5s · 02:41", "  Sep 3 at 02:41"), with the opt-in runtime
+# metrics after it ("· Local tools: 2 calls (1.2s) • Inference: ..."); 0.159
+# joins those parts with "•" and reads a sub-second turn as "<1s"; 0.179
+# heads the final reply with "▸ Worked for 39s • 13:55"; releases before
+# 0.154 drew a "─ Worked for 12s ─" or bare divider instead
+turn_end = "(?m)^(?:─+ Worked for [\\dhms. ]+─+|─+|(?:  |▸ )(?:Worked for (?:<1s|[\\dhms ]+) [·•] )?(?:done )?(?:[A-Z][a-z]{2} \\d{1,2}(?:, \\d{4})? at )?\\d{1,2}:\\d{2}(?: [AP]M)?(?: [·•] (?:Local tools: |Inference: |WebSocket: |Streams?: |\\d+ events received |Responses API |TTFT: |TBT: )[^\\n]*)?)$"
+# hint rows (usage warning, tip, scroll and copy notices) sit right-aligned
+# between the transcript and the composer; a background terminal still open
+# after the turn adds its own row there; 0.179's summary header also sits
+# ahead of the final reply it introduces
+chrome_line = "^\\s*─*\\s*$|^\\s+(?:⚠|↓|Tip: |Copied |\\d+ background terminals? running · )|^▸ Worked for .*$"
+# a message queued during a turn is drawn under the running step, with its
+# edit hint, until the turn picks it up; a message sent with Enter shows under
+# "Messages to be submitted after next tool call" (or "at end of turn")
+# instead; a narrow pane wraps the heading between any words
+chrome_block = "^• (?:Queued(?: follow-|\\s*\\n\\s+(?:follow-up|inputs))|Messages(?: |\\s*\\n\\s+)to(?: |\\s*\\n\\s+)be(?: |\\s*\\n\\s+)submitted(?: |\\s*\\n\\s+)(?:after(?: |\\s*\\n\\s+)next(?: |\\s*\\n\\s+)tool(?: |\\s*\\n\\s+)call|at(?: |\\s*\\n\\s+)end(?: |\\s*\\n\\s+)of(?: |\\s*\\n\\s+)turn))"
+# every message and tool call opens on a "• " bullet
+message_start = "^• "
+# a command's output is drawn under this glyph, on its own indented row
+tool_result = "^\\s*└ "
+input_placeholder = "^Ask Codex to do anything$"
+# a submitted prompt echoes into the transcript on its own › line
+user_echo = "^› "
+limit_line = "(?m)You've hit your usage limit"
+rules = [
+  # bottom-pane dialogs (command approval, choice prompts, first-run trust)
+  # select a numbered option and block on the user's answer. 0.163 draws a
+  # startup picker on the composer marker, so the selected row is the
+  # cutoff and the footer is "enter confirm · esc skip" or "enter continue"
+  # rather than "Press enter to confirm". "Trusting hooks..." keeps the
+  # header and drops both the number and the footer.
+  { state = "waiting", pattern = "(?m)^\\s*›\\s+\\d+\\." },
+  { state = "waiting", pattern = "(?m)Press enter to (confirm|continue)\\b" },
+  { state = "waiting", pattern = "(?m)enter to submit answer\\b" },
+  # the shared picker's footer names its accept and cancel keys, each with a
+  # label of the view's own ("enter select · esc back" on the model picker,
+  # "enter confirm · esc skip" on the startup hook review); the picker replaces
+  # the composer, so its footer is the last row, which the same words in a
+  # running turn's output never are
+  { state = "waiting", pattern = "(?m)^[ \\t]*enter [a-z]+(?: [a-z]+)* · esc [a-z][^\\n]*\\s*\\z" },
+  { state = "waiting", pattern = "(?m)^[ \\t]*Hooks need review\\b" },
+  { state = "waiting", pattern = "(?m)^[ \\t]*enter(?:/esc)? (?:confirm|continue)\\b[^\\n]*\\s*\\z" },
+  # A cut status row keeps its spinner or timer prefix above the composer.
+  { state = "working", pattern = "(?m)^(?:[ \\t]*(?:• )?[^\\n]*\\([\\dhms. ]+ [•·] esc to interrupt\\)(?: · [^\\n]*)?|[ \\t]*[^\\n]*\\(\\d[\\dhms. ]*(?: [•·][^\\n]*)?…|[•◦] [^\\n]*…)[ \\t]*\\n(?:[ \\t]+└[^\\n]*\\n(?:[ \\t]{4}[^\\n]*\\n)*)*(?:[ \\t]*\\n|[ \\t]+(?:⚠|↓|Tip: |Copied |\\d+ background terminals? running · )[^\\n]*\\n|• (?:Queued(?: |\\n[ \\t]+)follow-up|Messages(?: |\\n[ \\t]+)to)\\b[^\\n]*\\n(?:[ \\t]+[^\\n]*\\n)*)*[ \\t\\n]*\\z" },
+  { state = "errored", pattern = "(?im)^\\s*■.*\\berror\\b" },
+]
+
+[install]
+unix = "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
+windows = "& ([scriptblock]::Create((irm https://chatgpt.com/codex/install.ps1)))"

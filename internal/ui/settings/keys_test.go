@@ -76,19 +76,28 @@ func TestKeysStepAndAskTheRoot(t *testing.T) {
 		t.Fatalf("tool names %q do not come from the tools", got)
 	}
 
-	s.Field = FieldBackground
+	s.Show(FieldBackground)
 	if result := press(&s, ctx, "right"); !result.Background || !s.TerminalBackground || !s.Dirty {
 		t.Fatalf("background step = %+v, terminal %v dirty %v", result, s.TerminalBackground, s.Dirty)
 	}
-	s.Field = FieldUpdate
+	s.Show(FieldMouse)
+	if result := press(&s, ctx, "enter"); result.Exit != Stay || !s.MouseDisabled {
+		t.Fatalf("enter on a value row = %+v, mouse off %v; want a step that stays open", result, s.MouseDisabled)
+	}
+	press(&s, ctx, "enter")
+	s.Show(FieldUpdate)
+	if result := press(&s, ctx, "enter"); result.Exit != Stay {
+		t.Fatalf("enter on the version row with no update = %v, want Stay", result.Exit)
+	}
+	ctx.UpdateReady = true
 	if result := press(&s, ctx, "enter"); result.Exit != Update {
 		t.Fatalf("enter on the version row = %v, want Update", result.Exit)
 	}
-	s.Field = FieldBugReport
+	s.Show(FieldBugReport)
 	if result := press(&s, ctx, "enter"); result.Exit != ReportBug {
 		t.Fatalf("enter on report a bug = %v, want ReportBug", result.Exit)
 	}
-	if result := press(&s, ctx, "esc"); result.Exit != Save {
+	if result := press(&s, ctx, "esc", "esc"); result.Exit != Save {
 		t.Fatalf("esc = %v, want Save", result.Exit)
 	}
 	changed := s.ChangedValues()
@@ -104,11 +113,11 @@ func TestKeysStepAndAskTheRoot(t *testing.T) {
 func TestThemeStepsAskForARepaint(t *testing.T) {
 	ctx := testContext()
 	s := openState(ctx)
-	s.Field = FieldTheme
+	s.Show(FieldTheme)
 	if result := press(&s, ctx, "right"); !result.Palette || result.DetectTheme || s.ManualTheme != "solarized dark" {
 		t.Fatalf("theme step = %+v, manual %q", result, s.ManualTheme)
 	}
-	s.Field = FieldThemeAuto
+	s.Show(FieldThemeAuto)
 	if result := press(&s, ctx, "right"); !result.Palette || !result.DetectTheme || !s.ThemeAuto {
 		t.Fatalf("auto on = %+v, auto %v", result, s.ThemeAuto)
 	}
@@ -122,7 +131,7 @@ func TestThemeStepsAskForARepaint(t *testing.T) {
 func TestCLIPickerKeepsOneEnabled(t *testing.T) {
 	ctx := testContext()
 	s := openState(ctx)
-	s.Field = FieldCLIs
+	s.Show(FieldCLIs)
 	press(&s, ctx, "enter")
 	if !s.CLIPicker || len(s.CLINames) != 2 {
 		t.Fatalf("CLI picker = %v with %v", s.CLIPicker, s.CLINames)
@@ -147,7 +156,7 @@ func TestCLIPickerKeepsOneEnabled(t *testing.T) {
 func TestKeyPickerSavesOnlyAChange(t *testing.T) {
 	ctx := testContext()
 	s := openState(ctx)
-	s.Field = FieldKeybindings
+	s.Show(FieldKeybindings)
 	if result := press(&s, ctx, "enter"); !result.Notice.Changed || result.Notice.Text != "" {
 		t.Fatalf("opening the picker = %+v, want a cleared bar", result.Notice)
 	}
@@ -175,10 +184,13 @@ func TestViewReadsReleaseFacts(t *testing.T) {
 	s := openState(testContext())
 	ctx := viewContext()
 	ctx.Latest = "v2.0.0"
+	s.Show(FieldSetup)
 	frame := s.View(ctx)
 	if frame.Card != Flex || !strings.Contains(frame.Body, "version v1.0.0") || !strings.Contains(frame.Body, "update to v2.0.0") {
 		t.Fatalf("version row did not read the release:\n%s", frame.Body)
 	}
+	s.Show(FieldFocusKey)
+	frame = s.View(ctx)
 	if !strings.Contains(frame.Body, "keybindings") || !strings.Contains(frame.Body, "defaults") {
 		t.Fatalf("keybindings row did not summarise the tables:\n%s", frame.Body)
 	}
@@ -188,7 +200,7 @@ func TestViewReadsReleaseFacts(t *testing.T) {
 // writes the one it lands on.
 func TestReviewScopeRowStepsBothWays(t *testing.T) {
 	s := openState(testContext())
-	s.Field = FieldReviewScope
+	s.Show(FieldReviewScope)
 	var steps []string
 	for range ReviewScopes {
 		s.Cycle(1)
@@ -208,7 +220,7 @@ func TestReviewScopeRowStepsBothWays(t *testing.T) {
 // and a save writes the value it lands on.
 func TestArrowStepRowStepsThroughAttach(t *testing.T) {
 	s := openState(testContext())
-	s.Field = FieldArrowStep
+	s.Show(FieldArrowStep)
 	view := viewContext()
 	view.Height = 100
 	shown := func() string { return ansi.Strip(s.View(view).Body) }

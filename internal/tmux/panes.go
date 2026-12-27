@@ -239,11 +239,11 @@ var paneIDPattern = regexp.MustCompile(`^%[0-9]+$`)
 // table gives pid another parent, and the walk proves nothing either way.
 // When seen is true, an empty name means no managed pane started pid.
 //
-// The walk stops at Claude Code's daemon. The daemon serves every
-// session's background conversations, yet until the agent that started it
-// exits, it sits below that agent's pane, and every process it runs would
-// otherwise speak for that one session.
-func (d *Driver) SessionOfProcess(pid, ppid int) (name string, seen bool, err error) {
+// The walk stops at one of daemons, each named by how its arguments begin. A
+// CLI's daemon serves every session's background conversations, yet until the
+// agent that started it exits, it sits below that agent's pane, and every
+// process it runs would otherwise speak for that one session.
+func (d *Driver) SessionOfProcess(pid, ppid int, daemons [][]string) (name string, seen bool, err error) {
 	out, err := d.run("list-panes", "-a", "-F", "#{pid} #{pane_pid} #{session_name}")
 	if err != nil {
 		return "", false, err
@@ -273,7 +273,7 @@ func (d *Driver) SessionOfProcess(pid, ppid int) (name string, seen bool, err er
 		// A process that exited since the listing passed its children to
 		// init, so nothing past it sits below a pane any longer.
 		args, alive := processArgs(pid)
-		if !alive || claudeDaemon(args) {
+		if !alive || isDaemon(args, daemons) {
 			return "", true, nil
 		}
 		if name, ok := sessions[pid]; ok {

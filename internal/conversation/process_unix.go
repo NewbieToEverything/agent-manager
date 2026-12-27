@@ -14,7 +14,7 @@ func Alive(pid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
-// lockFile takes an exclusive lock on file, held until it is closed.
-func lockFile(file *os.File) error {
+// LockFile takes an exclusive lock on file, held until it is closed.
+func LockFile(file *os.File) error {
 	return syscall.Flock(int(file.Fd()), syscall.LOCK_EX)
 }

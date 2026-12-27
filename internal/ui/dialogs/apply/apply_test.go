@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/agentsession"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/store"
@@ -41,21 +42,43 @@ func TestExpandCommandQuotesPlaceholders(t *testing.T) {
 func TestValidateForkSourceRefusesWhatTheToolCannotDo(t *testing.T) {
 	source := store.Session{Name: "source", AgentSessionID: "conversation"}
 	for name, tc := range map[string]struct {
-		tool config.Tool
+		tool config.CLI
 		want string
 	}{
-		"shell":            {config.Tool{Shell: true}, "is a shell"},
-		"no command":       {config.Tool{}, "has no fork_command"},
-		"no placeholder":   {config.Tool{ForkCommand: "tool --fork latest"}, "must reference the source"},
-		"no conversation":  {config.Tool{ForkCommand: "tool {id}"}, "no captured conversation id"},
-		"session file":     {config.Tool{ForkCommand: "tool {session_file}"}, `session_store = "gemini"`},
-		"a working source": {config.Tool{ForkCommand: "tool {id}"}, ""},
+		"no command":       {config.CLI{}, "has no fork_command"},
+		"no placeholder":   {config.CLI{ForkCommand: "tool --fork latest"}, "must reference the source"},
+		"no conversation":  {config.CLI{ForkCommand: "tool {id}"}, "no captured conversation id"},
+		"session file":     {config.CLI{ForkCommand: "tool {session_file}"}, "its folder does not say where that file is"},
+		"a working source": {config.CLI{ForkCommand: "tool {id}"}, ""},
 	} {
 		subject := source
 		if name == "no conversation" {
 			subject.AgentSessionID = ""
 		}
 		err := ValidateForkSource("tool", tc.tool, subject)
+		switch {
+		case tc.want == "" && err != nil:
+			t.Errorf("%s: unexpected error %v", name, err)
+		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+			t.Errorf("%s: error = %v, want it to say %q", name, err, tc.want)
+		}
+	}
+}
+
+func TestForkSourceRefusesAToolPaneAndAnUnknownName(t *testing.T) {
+	cfg := config.Config{
+		CLIs:  map[string]config.CLI{"agent": {ForkCommand: "agent {id}"}},
+		Tools: map[string]config.Tool{"terminal": {}},
+	}
+	for name, tc := range map[string]struct {
+		tool string
+		want string
+	}{
+		"a tool pane":    {"terminal", "is a shell"},
+		"unknown name":   {"removed", "no longer configured"},
+		"a forkable CLI": {"agent", ""},
+	} {
+		_, err := ForkSource(cfg, store.Session{Name: "source", Tool: tc.tool, AgentSessionID: "conversation"})
 		switch {
 		case tc.want == "" && err != nil:
 			t.Errorf("%s: unexpected error %v", name, err)
@@ -139,7 +162,7 @@ func TestForkRefusesASourceThatRestartedWhileQueued(t *testing.T) {
 	testenv.Must(t, st.SetAgentSessionID("source", "restarted-conversation"))
 	testenv.Must(t, st.SetAgentLaunchedAt("source", time.Now()))
 
-	_, err = Fork(Sources{Store: st, Lifecycle: placedLauncher{}, Config: config.Config{Tools: map[string]config.Tool{"claude": {Command: "cat", ForkCommand: "tool {id}"}}}}, fixedProbe{}, ForkRequest{
+	_, err = Fork(Sources{Store: st, Lifecycle: placedLauncher{}, Config: config.Config{CLIs: map[string]config.CLI{"claude": {Command: "cat", ForkCommand: "tool {id}"}}}}, fixedProbe{}, ForkRequest{
 		Source: source,
 		Name:   "child",
 	})
@@ -155,12 +178,36 @@ func TestForkRefusesAWorkingDirectoryThatDied(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 
-	_, err := Fork(Sources{Store: st, Lifecycle: placedLauncher{}, Config: config.Config{Tools: map[string]config.Tool{"claude": {Command: "cat", ForkCommand: "tool {id}"}}}}, fixedProbe{}, ForkRequest{
+	_, err := Fork(Sources{Store: st, Lifecycle: placedLauncher{}, Config: config.Config{CLIs: map[string]config.CLI{"claude": {Command: "cat", ForkCommand: "tool {id}"}}}}, fixedProbe{}, ForkRequest{
 		Source: source,
 		Name:   "child",
 	})
 	if err == nil || !strings.Contains(err.Error(), "working directory no longer exists") {
 		t.Fatalf("dead directory error = %v", err)
+	}
+}
+
+func TestNewForkIsTheOneTheEarlierListingLacked(t *testing.T) {
+	since := time.Now()
+	for name, tc := range map[string]struct {
+		recorded []string
+		err      error
+		want     string
+	}{
+		"a fork the earlier listing lacked": {recorded: []string{"busy-fork", "new-fork"}, want: "new-fork"},
+		"every fork known":                  {recorded: []string{"busy-fork"}},
+		"an unreadable store":               {recorded: []string{"new-fork"}, err: errors.New("unreadable")},
+	} {
+		tool := config.CLI{Adapter: config.Adapter{Forks: func(_ agentsession.Launch, id string, from time.Time) ([]string, error) {
+			if id != "source" || !from.Equal(since.Add(-agentsession.ClockSlack)) {
+				t.Errorf("%s: forks asked of %q since %v", name, id, from)
+			}
+			return tc.recorded, tc.err
+		}}}
+		id, ok := newFork(tool, agentsession.Launch{}, "source", since, []string{"busy-fork"})
+		if id != tc.want || ok != (tc.want != "") {
+			t.Errorf("%s: newFork = %q, %v; want %q", name, id, ok, tc.want)
+		}
 	}
 }
 

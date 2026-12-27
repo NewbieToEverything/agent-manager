@@ -3,13 +3,13 @@ package execution
 import (
 	"testing"
 
-	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 )
 
 func TestUnseenTurnTracksCodex0179FinalReply(t *testing.T) {
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	if err != nil {
 		t.Fatal(err)
 	}

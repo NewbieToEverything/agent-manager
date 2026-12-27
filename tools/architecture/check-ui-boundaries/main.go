@@ -65,7 +65,13 @@ func graph(feature boundary) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("load %s dependency graph on %s: %w\n%s", feature.name, goos, err, output)
 		}
-		all = append(all, strings.Fields(string(output))...)
+		for _, dependency := range strings.Fields(string(output)) {
+			// The CLI folders count as one, so another CLI changes no list.
+			if strings.HasPrefix(dependency, module+"/clis/") {
+				dependency = module + "/clis"
+			}
+			all = append(all, dependency)
+		}
 	}
 	slices.Sort(all)
 	return slices.Compact(all), nil

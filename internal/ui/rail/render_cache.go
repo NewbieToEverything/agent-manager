@@ -34,6 +34,7 @@ func (c *RenderCache) Render(m Model, ctx RenderContext, previous Frame) Frame {
 func (c *RenderCache) renderAt(m Model, ctx RenderContext, previous Frame, now time.Time) Frame {
 	profile := lipgloss.ColorProfile()
 	if c.valid && c.profile == profile && previous.Window.Start == c.frame.Window.Start &&
+		previous.MenuFirst == c.frame.MenuFirst &&
 		renderContextEqual(c.ctx, ctx) && c.keysEqual(ctx.ListKeys) && renderModelEqual(c.model, m) &&
 		sameAges(m.rows, c.now, now) {
 		return c.frame

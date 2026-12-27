@@ -1,8 +1,10 @@
 package frame
 
 import (
+	"math"
 	"strings"
 
+	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -11,8 +13,12 @@ import (
 // painted as one tier: the title edge and the blank under it, the blank
 // above the hint, the hint's rule and its own rows, and the bottom edge;
 // status adds the status block above the hint.
-func CardChrome(width int, hint [][2]string, cap Cap, status bool) int {
-	return ChromeRows(strings.Count(LegendInline(hint, CardInnerWidth(width), cap), "\n")+1, status)
+func CardChrome(width int, hint [][2]string, cap Cap, status string) int {
+	inner, statusRows := CardInnerWidth(width), 0
+	if status != "" {
+		statusRows = len(presentation.WrapStatus(status, inner, math.MaxInt))
+	}
+	return ChromeRows(strings.Count(LegendInline(hint, inner, cap), "\n")+1, statusRows)
 }
 
 // FlexCardWidth picks a card width that fits every content line, never under

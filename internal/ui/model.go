@@ -114,6 +114,8 @@ type mouseCapture struct {
 	// pressed is what the last left press landed on, which its release
 	// clicks when it comes back up over the same one.
 	pressed clickTarget
+	// opened is the click that opened a Settings page, until the next key or press.
+	opened openingClick
 	// flickAt is the last wheel notch of a trackpad flick that was still
 	// arriving when focus left, or zero once it has settled. The notches
 	// belong to the session just left, so the list swallows them until the
@@ -126,7 +128,11 @@ type environment struct {
 	homeDir string
 	// scheme is the light or dark side the terminal last reported, unknown
 	// until a report arrives.
-	scheme systheme.Scheme
+	scheme               systheme.Scheme
+	hostScheme           systheme.Scheme
+	startupOSScheme      systheme.Scheme
+	terminalColorsSynced bool
+	colorStartup         colorStartup
 }
 
 type Dependencies struct {
@@ -195,7 +201,8 @@ func newView(deps Dependencies, version string) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	applyTheme(uitheme.Palettes[uitheme.Index(uitheme.ResolveStartup(st))])
+	name, osScheme := uitheme.ResolveStartupNoTTY(st)
+	applyTheme(uitheme.Palettes[uitheme.Index(name)])
 	if err := sessioncmd.ApplyBindingSettings(st, driver); err != nil {
 		return nil, err
 	}
@@ -204,8 +211,9 @@ func newView(deps Dependencies, version string) (*Model, error) {
 		poller:  &poller{runner: deps.Execution},
 		layout:  layoutState{split: uigeometry.Gesture{Ratio: uigeometrypanes.Load(st)}},
 		env: environment{
-			workDir: uilaunch.InitialWorkingDir(),
-			homeDir: uilaunch.InitialHomeDir(),
+			startupOSScheme: osScheme,
+			workDir:         uilaunch.InitialWorkingDir(),
+			homeDir:         uilaunch.InitialHomeDir(),
 		},
 		release: uirelease.New(st, version),
 		services: services{
@@ -226,7 +234,7 @@ func newView(deps Dependencies, version string) (*Model, error) {
 		},
 		rail:      uirailpersist.Load(st),
 		ssh:       uilink.New(remote.New(deps.ProfileDir), connections),
-		settings:  uipersist.New(uipersist.StoreWriter{Store: st}, choiceSettingKeys(slices.Sorted(maps.Keys(cfg.Tools)))),
+		settings:  uipersist.New(uipersist.StoreWriter{Store: st}, choiceSettingKeys(slices.Sorted(maps.Keys(cfg.CLIs)))),
 		focus:     focusState{runtime: focusruntime.State{}, imeCursor: &uiframe.CursorAnchor{}},
 		workspace: workspace{capture: uicapture.New(st, driver)},
 		startup: startupState{
@@ -257,5 +265,11 @@ func newView(deps Dependencies, version string) (*Model, error) {
 
 func (m *Model) Init() tea.Cmd {
 	m.syncPollInput()
-	return tea.Batch(m.syncPaneTheme(), m.setupOnLaunch(), m.refreshExistingSessionUX, m.release.Check(), m.release.CheckStartupFeed(), uirelease.Tick(), m.bannerTick(), m.workspace.capture.Tick(previewCaptures{m}), m.startStartupTick(), uicomposer.SweepCmd, uicomposer.SweepTick(), uistartup.CheckPaneShell)
+	var colors []tea.Cmd
+	if m.env.colorStartup.active {
+		colors = []tea.Cmd{m.startColorSampling()}
+	} else {
+		colors = []tea.Cmd{m.syncPaneTheme(), m.setupOnLaunch()}
+	}
+	return tea.Batch(append(colors, m.refreshExistingSessionUX, m.release.Check(), m.release.CheckStartupFeed(), uirelease.Tick(), m.bannerTick(), m.workspace.capture.Tick(previewCaptures{m}), m.startStartupTick(), uicomposer.SweepCmd, uicomposer.SweepTick(), uistartup.CheckPaneShell)...)
 }

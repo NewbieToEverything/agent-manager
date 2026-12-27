@@ -5,7 +5,7 @@ import (
 )
 
 func (l *Lifecycle) IsShellTool(tool string) bool {
-	return l.runtime.Config.Tools[tool].Shell
+	return l.runtime.Config.IsTool(tool)
 }
 
 // DirectTerminalSelection preserves the terminal behavior of a single-agent

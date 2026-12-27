@@ -68,6 +68,12 @@ class SelectionTests(unittest.TestCase):
         key.assert_called_once_with(self.sandbox, 'Escape')
         self.assertIsNone(next(frames, None))
 
+    def test_settings_is_not_closed_while_a_section_page_is_open(self):
+        frames = iter(['A G E N T ⚙ Sessions', 'A G E N T # Theme / appearance', 'A G E N T'])
+        with patch.object(scenarios, 'capture', side_effect=lambda _: next(frames)):
+            scenarios.settings_closed(self.sandbox, 'settings-closed')
+        self.assertIsNone(next(frames, None))
+
     def test_selected_remote_preview_does_not_receive_a_navigation_key(self):
         selected = preview('remote-agent on box')
         with patch.object(ssh_scenarios, 'capture', return_value=selected), \

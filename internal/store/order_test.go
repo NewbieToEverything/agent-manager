@@ -28,8 +28,8 @@ func TestReorderSession(t *testing.T) {
 	st.CreateSession(sample("b", "g1"))
 	st.CreateSession(sample("c", "g1"))
 
-	if moved, err := st.ReorderSession("c", -1, false); err != nil || !moved {
-		t.Fatalf("reorder: moved=%v err=%v", moved, err)
+	if placed, err := st.ReorderSession("c", -1, -1); err != nil {
+		t.Fatalf("reorder: placed=%+v err=%v", placed, err)
 	}
 	got := listIDs(t, st, false)
 	want := []string{"a", "c", "b"}
@@ -39,9 +39,8 @@ func TestReorderSession(t *testing.T) {
 		}
 	}
 
-	// Top of group: no-op, no error.
-	if moved, err := st.ReorderSession("a", -1, false); err != nil || moved {
-		t.Fatalf("edge reorder: moved=%v err=%v, want no-op", moved, err)
+	if placed, err := st.ReorderSession("a", -1, -1); err == nil {
+		t.Fatalf("edge reorder: placed=%+v, want refused", placed)
 	}
 	if ids := listIDs(t, st, false); ids[0] != "a" {
 		t.Fatalf("edge move should keep order, got %v", ids)
@@ -55,8 +54,8 @@ func TestReorderSessionSkipsArchivedInActiveView(t *testing.T) {
 	st.CreateSession(sample("c", "g1"))
 	st.SetArchived("b", true)
 
-	if moved, err := st.ReorderSession("c", -1, false); err != nil || !moved {
-		t.Fatalf("reorder: moved=%v err=%v", moved, err)
+	if placed, err := st.ReorderSession("c", -1, -1); err != nil {
+		t.Fatalf("reorder: placed=%+v err=%v", placed, err)
 	}
 	got := listIDs(t, st, false)
 	if got[0] != "c" || got[1] != "a" {
@@ -84,8 +83,8 @@ func TestReorderGroup(t *testing.T) {
 	st.CreateGroup("beta", "")
 	st.CreateGroup("alpha/sub", "")
 
-	if moved, err := st.ReorderGroup("beta", -1); err != nil || !moved {
-		t.Fatalf("reorder: moved=%v err=%v", moved, err)
+	if placed, err := st.ReorderGroup("beta", -1, -1); err != nil {
+		t.Fatalf("reorder: placed=%+v err=%v", placed, err)
 	}
 	groups, err := st.Groups()
 	if err != nil {
@@ -103,9 +102,9 @@ func TestReorderGroup(t *testing.T) {
 		t.Fatalf("beta should come before alpha, got %v", groups)
 	}
 
-	// Nested group only swaps with same-parent siblings; sole child is a no-op.
-	if moved, err := st.ReorderGroup("alpha/sub", -1); err != nil || moved {
-		t.Fatalf("nested sole child: moved=%v err=%v, want no-op", moved, err)
+	// Nested group only swaps with same-parent siblings; a sole child has none.
+	if placed, err := st.ReorderGroup("alpha/sub", -1, -1); err == nil {
+		t.Fatalf("nested sole child: placed=%+v, want refused", placed)
 	}
 }
 
@@ -175,9 +174,9 @@ func TestReorderSessionStaysInSiblingSet(t *testing.T) {
 	if err := st.CreateSession(b); err != nil {
 		t.Fatalf("b: %v", err)
 	}
-	moved, err := st.ReorderSession("a", 1, false)
-	if err != nil || !moved {
-		t.Fatalf("reorder child: moved=%v err=%v", moved, err)
+	placed, err := st.ReorderSession("a", 1, -1)
+	if err != nil || placed != (Placement{Position: 1, Siblings: 2}) {
+		t.Fatalf("reorder child: placed=%+v err=%v", placed, err)
 	}
 	kids, _ := st.Children("agent")
 	if len(kids) != 2 || kids[0].ID != "b" || kids[1].ID != "a" {
@@ -271,5 +270,66 @@ func TestPlaceSessionBeforeRefusedMovesNothing(t *testing.T) {
 	got, err := st.Get("agent")
 	if err != nil || got.Group != "g1" || got.ParentID != "" {
 		t.Fatalf("agent moved anyway: %+v err %v", got, err)
+	}
+}
+
+// A position is a place among the rows the list shows, and the archived ones
+// between them keep their slots.
+func TestReorderToAPositionCrossesArchivedSiblings(t *testing.T) {
+	st := newTestStore(t)
+	for _, id := range []string{"a", "filed", "b", "c"} {
+		testenv.Must(t, st.CreateSession(sample(id, "g1")))
+		testenv.Must(t, st.CreateGroup("p/"+id, ""))
+	}
+	testenv.Must(t, st.SetArchived("filed", true))
+	testenv.Must(t, st.SetGroupArchived("p/filed", true))
+	want := Placement{Position: 2, Siblings: 3}
+
+	if placed, err := st.ReorderSession("a", 0, 2); err != nil || placed != want {
+		t.Fatalf("session placed at %+v, %v, want %+v", placed, err, want)
+	}
+	if got, order := listIDs(t, st, true), []string{"b", "filed", "c", "a"}; !slices.Equal(got, order) {
+		t.Fatalf("sessions = %v, want %v", got, order)
+	}
+	if placed, err := st.ReorderGroup("p/a", 0, 2); err != nil || placed != want {
+		t.Fatalf("group placed at %+v, %v, want %+v", placed, err, want)
+	}
+	groups, err := st.Groups()
+	testenv.Must(t, err)
+	var got []string
+	for _, group := range groups {
+		if name, nested := strings.CutPrefix(group.Name, "p/"); nested {
+			got = append(got, name)
+		}
+	}
+	if order := []string{"b", "filed", "c", "a"}; !slices.Equal(got, order) {
+		t.Fatalf("groups = %v, want %v", got, order)
+	}
+}
+
+// A placement that cannot be written whole leaves the order as it was.
+func TestReorderKeepsTheOrderWhenAWriteFails(t *testing.T) {
+	st := newTestStore(t)
+	for _, id := range []string{"a", "b", "c"} {
+		testenv.Must(t, st.CreateSession(sample(id, "g1")))
+	}
+	_, err := st.db.Exec(`CREATE TRIGGER refuse BEFORE UPDATE OF sort_order ON sessions WHEN NEW.id = 'a' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	testenv.Must(t, err)
+	if placed, err := st.ReorderSession("a", 0, 2); err == nil {
+		t.Fatalf("placed at %+v past a refused write", placed)
+	}
+	if got, want := listIDs(t, st, false), []string{"a", "b", "c"}; !slices.Equal(got, want) {
+		t.Fatalf("order = %v, want %v", got, want)
+	}
+}
+
+func TestReorderGroupRefusesAGroupUnderAnArchivedOne(t *testing.T) {
+	st := newTestStore(t)
+	testenv.Must(t, st.CreateGroup("p", ""))
+	testenv.Must(t, st.SetGroupArchived("p", true))
+	testenv.Must(t, st.CreateGroup("p/a", ""))
+	testenv.Must(t, st.CreateGroup("p/b", ""))
+	if placed, err := st.ReorderGroup("p/a", 1, -1); err == nil || !strings.Contains(err.Error(), "archived") {
+		t.Fatalf("placed at %+v, %v, want refused as archived", placed, err)
 	}
 }

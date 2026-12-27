@@ -11,14 +11,17 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/agentsession"
+	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/conversation"
 	"github.com/YoanWai/agent-manager/internal/hooks"
+	"github.com/YoanWai/agent-manager/internal/launch"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 )
 
-const trackConversationUsage = "usage: agent-manager track-conversation --tool <tool> (--id <id> | --key <json-field> [--unless <json-field>] [--source <json-field>])"
+const trackConversationUsage = "usage: agent-manager track-conversation --tool <cli> (--id <id> | --key <json-field> [--unless <json-field>] [--source <json-field>])"
 
 // A report can arrive before the row it names exists, since a spawn creates
 // the row once the pane is up. The wait stays short because the agent that
@@ -41,7 +44,7 @@ const (
 func TrackConversation(configDir string, args []string, stdin io.Reader) error {
 	set := flag.NewFlagSet("track-conversation", flag.ContinueOnError)
 	set.SetOutput(io.Discard)
-	tool := set.String("tool", "", "the tool the reporting agent runs")
+	tool := set.String("tool", "", "the CLI the reporting agent runs")
 	id := set.String("id", "", "the conversation id")
 	key := set.String("key", "", "the field of the JSON input that holds the conversation id")
 	unless := set.String("unless", "", "a field of the JSON input that marks a report from a subagent, which is not the conversation the pane shows")
@@ -157,38 +160,37 @@ func reportConversation(st *store.Store, row, tool, reported string, launch int6
 // themselves and keep that state while the agent runs. Only state the agent
 // this launch started left counts. reader keeps what it has read between
 // calls.
-func FollowConversation(st *store.Store, hookManager *hooks.Manager, reader *conversation.Reader, sess store.Session, style string) (store.Session, error) {
-	if !conversation.Polled(style) {
+func FollowConversation(st *store.Store, hookManager *hooks.Manager, reader *conversation.Reader, sess store.Session, cli config.CLI) (store.Session, error) {
+	if cli.Follow == nil {
 		return sess, nil
 	}
 	agent, found, err := conversation.ReadAgent(hookManager.AgentFile(sess.ID))
 	if err != nil || !found || agent.Launch != store.LaunchStamp(sess.AgentLaunchedAt) {
 		return sess, err
 	}
-	report := func(id string) (bool, error) {
-		if id == "" || !agentsession.ValidSessionID(id) {
-			return true, nil
-		}
-		result, err := st.ReportAgentSessionID(sess.ID, sess.Tool, id, agent.Launch)
-		if err != nil {
-			return false, err
-		}
-		switch result {
-		case store.ReportStale, store.ReportEarly:
-			return false, nil
-		case store.ReportAdopted, store.ReportUnchanged:
-			sess.AgentSessionID = id
-		}
-		return true, nil
-	}
-	if style == "gemini" {
-		err = reader.FollowTelemetry(hookManager.TelemetryFile(sess.ID, agent.Launch), agent.PID, report)
+	started, err := launch.Of(st, sess, cli)
+	if err != nil && !errors.Is(err, store.ErrEnvProfileGone) {
 		return sess, err
 	}
-	id, err := reader.Current(style, agent, sess.LaunchTime())
-	if err == nil {
-		_, err = report(id)
-	}
+	err = cli.Follow(conversation.Following{
+		Env: started.Env, Reader: reader, Agent: agent, Since: sess.LaunchTime(), TelemetryFile: hookManager.TelemetryFile(sess.ID, agent.Launch),
+		Report: func(id string) (bool, error) {
+			if id == "" || !agentsession.ValidSessionID(id) {
+				return true, nil
+			}
+			result, err := st.ReportAgentSessionID(sess.ID, sess.Tool, id, agent.Launch)
+			if err != nil {
+				return false, err
+			}
+			switch result {
+			case store.ReportStale, store.ReportEarly:
+				return false, nil
+			case store.ReportAdopted, store.ReportUnchanged:
+				sess.AgentSessionID = id
+			}
+			return true, nil
+		},
+	})
 	return sess, err
 }
 
@@ -206,15 +208,22 @@ const deathSlack = 2 * time.Second
 // crumb on close, which is the only place a /branch or /resume shows.
 // paneGone says the session's pane no longer exists. wait is how long to
 // give an agent still closing; past it the row stays as it was.
-func SettleConversation(st *store.Store, hookManager *hooks.Manager, sess store.Session, style string, paneGone bool, wait time.Duration) (store.Session, error) {
-	if style != "hermes" {
+func SettleConversation(st *store.Store, hookManager *hooks.Manager, sess store.Session, cli config.CLI, paneGone bool, wait time.Duration) (store.Session, error) {
+	if cli.Closing == nil {
 		return sess, nil
 	}
 	agent, until, closed, err := closedAgent(hookManager.AgentFile(sess.ID), sess, paneGone, wait)
 	if err != nil || !closed {
 		return sess, err
 	}
-	id, err := conversation.HermesConversation(agent.TTY, sess.LaunchTime(), until, sess.Cwd)
+	started, err := launch.Of(st, sess, cli)
+	if errors.Is(err, store.ErrEnvProfileGone) {
+		return sess, nil
+	}
+	if err != nil {
+		return sess, err
+	}
+	id, err := cli.Closing(agent, sess.LaunchTime(), until, started)
 	if err != nil || id == "" || id == sess.AgentSessionID || !agentsession.ValidSessionID(id) {
 		return sess, err
 	}
@@ -262,26 +271,20 @@ func closedAgent(path string, sess store.Session, paneGone bool, wait time.Durat
 // settleBeforeRevive brings a row onto the conversation its agent was last
 // on before a revive builds its command, for a manager screen that was not
 // running to follow it.
-func settleBeforeRevive(st *store.Store, hookManager *hooks.Manager, sess store.Session, style string, paneGone bool) (store.Session, error) {
-	sess, err := FollowConversation(st, hookManager, &conversation.Reader{}, sess, style)
+func settleBeforeRevive(st *store.Store, hookManager *hooks.Manager, sess store.Session, cli config.CLI, paneGone bool) (store.Session, error) {
+	sess, err := FollowConversation(st, hookManager, &conversation.Reader{}, sess, cli)
 	if err != nil {
 		return sess, err
 	}
-	return SettleConversation(st, hookManager, sess, style, paneGone, closingAgentWait)
+	return SettleConversation(st, hookManager, sess, cli, paneGone, closingAgentWait)
 }
 
-// EnvConversation is the conversation Claude Code runs a process for. It
-// hands it to Bash, hooks and MCP servers, and an MCP server keeps the one
-// it was started with.
-const EnvConversation = "CLAUDE_CODE_SESSION_ID"
-
-// ConversationOwner names the session whose agent reported the
-// conversation in EnvConversation, which only the agents the manager
-// launched do. Nothing answers for a conversation started by hand, one no
-// session reported, and any failure: the caller is then refused rather than
-// guessed.
+// ConversationOwner names the session whose agent reported the conversation
+// this process runs for, which only the agents the manager launched do.
+// Nothing answers for a conversation started by hand, one no session
+// reported, and any failure: the caller is then refused rather than guessed.
 func ConversationOwner(configDir string) string {
-	conversation := os.Getenv(EnvConversation)
+	conversation := callingConversation()
 	if conversation == "" {
 		return ""
 	}
@@ -299,4 +302,19 @@ func ConversationOwner(configDir string) string {
 		return ""
 	}
 	return owner
+}
+
+// callingConversation is the conversation a CLI runs this process for, from
+// the variable it hands every process it starts.
+func callingConversation() string {
+	cfg, err := clis.Default()
+	if err != nil {
+		return ""
+	}
+	for _, name := range cfg.CLINames() {
+		if conversation := os.Getenv(cfg.CLIs[name].ConversationEnv); conversation != "" {
+			return conversation
+		}
+	}
+	return ""
 }

@@ -120,7 +120,13 @@ func (q *Bar) SetTools(names []string, index int) {
 	q.toolNames, q.toolIndex = names, index
 }
 
-func (q *Bar) RestartChoice(h spawn.ChoiceHost) { q.choice = spawn.NewChoice(h, q.Tool()) }
+// RestartChoice starts the choice over, closing a list open on the old one.
+func (q *Bar) RestartChoice(h Host) {
+	if q.picking != PickNone {
+		q.closePick(h)
+	}
+	q.choice.Restart(h, q.Tool())
+}
 
 func (q *Bar) Choice() *spawn.Choice { return &q.choice }
 
@@ -281,7 +287,7 @@ func (q *Bar) Submit(h Host) Request {
 func (q *Bar) SpawnRequest(h spawn.ChoiceHost, group, prompt string) (spawn.Request, bool) {
 	toolName := q.Tool()
 	if toolName == "" {
-		h.ReportErr("no tools configured")
+		h.ReportErr("no CLIs configured")
 		return spawn.Request{}, false
 	}
 	picked, err := q.choice.Launch(h, toolName, "")
@@ -532,9 +538,9 @@ func (q *Bar) Legend(h Host, mode presentation.GlyphMode) [][2]string {
 	if q.savedList.Open() {
 		return q.savedList.Hint("insert", "back to the prompt", mode)
 	}
-	pairs := [][2]string{{"↵", "send"}, {"alt+↵", "send, keep text"}, {presentation.NavigationLabel(mode, "↑↓"), "target or caret"}, {"tab", "tool"}}
+	pairs := [][2]string{{"↵", "send"}, {"alt+↵", "send, keep text"}, {presentation.NavigationLabel(mode, "↑↓"), "target or caret"}, {"tab", "CLI"}}
 	if len(q.toolNames) > 1 {
-		pairs = append(pairs, [2]string{"shift+tab", "previous tool"})
+		pairs = append(pairs, [2]string{"shift+tab", "previous CLI"})
 	}
 	pairs = append(pairs, [2]string{"ctrl+o", "saved prompts"})
 	if q.Spawning(h) {

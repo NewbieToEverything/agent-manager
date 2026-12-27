@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
@@ -40,7 +40,7 @@ func PromptHead(profileDir string, driver *tmux.Driver, args []string) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	if err != nil {
 		return err
 	}

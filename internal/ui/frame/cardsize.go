@@ -14,7 +14,7 @@ type CardSizing struct {
 func (c CardSizing) Width() int { return CardWidthFor(c.Cols) }
 
 func (c CardSizing) ChromeRows(width int) int {
-	return CardChrome(width, c.Hint, LiveCap(c.Mode), c.Status != "")
+	return CardChrome(width, c.Hint, LiveCap(c.Mode), c.Status)
 }
 
 func (c CardSizing) DefaultChromeRows() int { return c.ChromeRows(c.Width()) }

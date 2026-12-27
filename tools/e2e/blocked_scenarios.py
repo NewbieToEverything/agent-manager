@@ -25,16 +25,19 @@ import time
 
 from smoke import Sandbox
 from scenarios import (READY_MARKER, agent_pane, capture, last_frame,
-                       ensure_binary, key,
-                       pane_text, profile_dir, row_selected, select_row, seed_store,
-                       spawn_form, start_manager, store_sessions,
+                       ensure_binary, key, leave_section, open_section,
+                       pane_text, profile_dir, row_selected, select_row,
+                       select_setting, seed_store, settings_closed, spawn_form, start_manager, store_sessions,
                        write_fixture)
+
+
+FOREGROUND_BUDGET = 2
 
 
 def frame(sandbox, name, present, absent=''):
     return sandbox.wait(name, lambda: capture(sandbox),
                         lambda value: present in value and (not absent or absent not in value),
-                        timeout=2)
+                        timeout=FOREGROUND_BUDGET)
 
 
 @contextlib.contextmanager
@@ -158,24 +161,27 @@ def move_blocked(sandbox, binary):
                  lambda value: json.loads(value) == 'blocked-group')
 
 
+def select_density(sandbox):
+    open_section(sandbox, 'Theme / appearance', '❯', FOREGROUND_BUDGET)
+    select_setting(sandbox, 'list density', '❯', FOREGROUND_BUDGET)
+
+
 def settings_blocked(sandbox, binary):
     write_fixture(sandbox)
     start_manager(sandbox, binary)
     seed_store(sandbox)
     key(sandbox, 's')
     frame(sandbox, 'settings-initial-open', 'Settings')
-    # default tool, theme, theme follows OS, background and symbols sit above density.
-    for _ in range(5):
-        key(sandbox, 'Down')
+    select_density(sandbox)
     key(sandbox, 'Right')
     frame(sandbox, 'settings-density-edited', 'comfortable')
     with store_lock(sandbox):
-        key(sandbox, 'Enter')
-        frame(sandbox, 'settings-save-accepted', 'A G E N T', 'Settings')
+        leave_section(sandbox, FOREGROUND_BUDGET)
+        key(sandbox, 'Escape')
+        settings_closed(sandbox, 'settings-save-accepted', FOREGROUND_BUDGET)
         key(sandbox, 's')
         frame(sandbox, 'settings-open-while-save-blocked', 'Settings')
-        for _ in range(5):
-            key(sandbox, 'Down')
+        select_density(sandbox)
         key(sandbox, 'Right')
         frame(sandbox, 'settings-newer-edit-while-blocked', 'compact')
     db = profile_dir(sandbox) / 'state.db'
@@ -185,8 +191,9 @@ def settings_blocked(sandbox, binary):
             return row[0] if row else ''
     sandbox.wait('settings-accepted-save-durable', density, lambda value: value == 'comfortable')
     frame(sandbox, 'settings-newer-dialog-retained', 'compact')
+    leave_section(sandbox, FOREGROUND_BUDGET)
     key(sandbox, 'Escape')
-    frame(sandbox, 'settings-dismissed', 'A G E N T', 'Settings')
+    settings_closed(sandbox, 'settings-dismissed', FOREGROUND_BUDGET)
 
 
 def focus_blocked(sandbox, binary):
@@ -200,13 +207,13 @@ def focus_blocked(sandbox, binary):
     select_row(sandbox, name, 'focus-select')
     key(sandbox, 's')
     frame(sandbox, 'focus-settings-open', 'Settings')
-    for _ in range(5):
-        key(sandbox, 'Down')
+    select_density(sandbox)
     key(sandbox, 'Right')
     frame(sandbox, 'focus-settings-edited', 'comfortable')
     with store_lock(sandbox):
-        key(sandbox, 'Enter')
-        frame(sandbox, 'focus-save-blocked', 'A G E N T', 'Settings')
+        leave_section(sandbox, FOREGROUND_BUDGET)
+        key(sandbox, 'Escape')
+        settings_closed(sandbox, 'focus-save-blocked', FOREGROUND_BUDGET)
         key(sandbox, 'Enter')
         key(sandbox, '?')
         frame(sandbox, 'focus-help-responsive-while-blocked', '? Keys')
@@ -256,7 +263,7 @@ def main():
             case_started = time.monotonic()
             try:
                 runner(sandbox, binary)
-                frame(sandbox, 'ready-to-quit', 'A G E N T', 'Settings')
+                settings_closed(sandbox, 'ready-to-quit', FOREGROUND_BUDGET)
                 key(sandbox, 'q')
                 sandbox.wait_manager_exit('scen:0.0')
                 results[case] = dict(status='passed',

@@ -125,7 +125,8 @@ func (s *Sessions) Wait(ctx context.Context, sessionID, targetID string, until [
 		if tick%existsEvery == 0 {
 			running = runtime.driver.Exists(current.ID)
 		}
-		state := current.Status
+		// A flag the user set by hand says nothing about the agent waited on.
+		state := current.AgentStatus()
 		if !running {
 			state = status.Dead
 		}

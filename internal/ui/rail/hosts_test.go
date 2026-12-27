@@ -341,7 +341,7 @@ func TestConnectionMenusOfferOnlyRemoteActions(t *testing.T) {
 	model.openMenu(far, 0, 0, false)
 	ctx := hostsContext(48, 14)
 	ctx.ListKeys = keys
-	if menu := ansi.Strip(strings.Join(renderer{model: model, ctx: ctx, palette: newPalette(ctx.Theme)}.renderMenu(), "\n")); !regexp.MustCompile(`Move to group +M `).MatchString(menu) {
+	if menu := ansi.Strip(strings.Join(renderer{model: model, ctx: ctx, palette: newPalette(ctx.Theme)}.renderMenu(0, len(model.menu.items)), "\n")); !regexp.MustCompile(`Move to group +M `).MatchString(menu) {
 		t.Errorf("remote session menu with move on M:\n%s", menu)
 	}
 	if decision := model.menuKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("M")}, KeyContext{ListKeys: keys}); decision.Intent != (Intent{Kind: MoveToGroup, Target: far}) {
@@ -532,5 +532,43 @@ func TestEscWhileAConnectionMoveSavesUndoesItOnceItLands(t *testing.T) {
 	}
 	if _, ok := model.SettleCancel(); ok {
 		t.Error("a settled cancel ran twice")
+	}
+}
+
+func TestAConnectionDragsByItsBodyAndMovesFromItsMenu(t *testing.T) {
+	model := New(nil)
+	model.Reconcile(threeConnections())
+	box, gpu := Selection{Kind: ConnectionRow, Host: "box"}, Selection{Kind: ConnectionRow, Host: "gpu"}
+	model.Focus(box)
+	frame := model.Render(hostsContext(60, 20), Frame{})
+	ctx := MouseContext{FullWidth: true, FullLayout: true}
+	x := frame.Handles[box.key()] + 4
+	model.Mouse(mouseAt(x, lineOf(t, frame, box.key()), tea.MouseActionPress, tea.MouseButtonLeft), frame, ctx)
+	decision := model.Mouse(mouseAt(x, lineOf(t, frame, gpu.key()), tea.MouseActionMotion, tea.MouseButtonLeft), frame, ctx)
+	if len(decision.Mutations) != 1 || decision.Mutations[0].Kind != SwapConnection || decision.Mutations[0].Host != "box" || decision.Mutations[0].TargetHost != "gpu" {
+		t.Fatalf("body drag planned %+v, want box traded with gpu", decision.Mutations)
+	}
+
+	model = New(nil)
+	model.Reconcile(threeConnections())
+	model.openMenu(box, 4, 5, false)
+	labels := func() (up, down int) {
+		up, down = -1, -1
+		for index, item := range model.menu.items {
+			switch item.action {
+			case MoveUp:
+				up = index
+			case MoveDown:
+				down = index
+			}
+		}
+		return up, down
+	}
+	up, down := labels()
+	if up >= 0 || down < 0 {
+		t.Fatalf("the first connection's menu = up %d down %d, want only down", up, down)
+	}
+	if decision := model.runMenuItem(down); len(decision.Mutations) != 1 || decision.Mutations[0].Kind != SwapConnection {
+		t.Fatalf("Move down planned %+v, want a connection swap", decision.Mutations)
 	}
 }

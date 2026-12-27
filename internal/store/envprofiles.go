@@ -171,6 +171,9 @@ func (s *Store) DeleteEnvProfile(name string) (bool, error) {
 	return affected > 0, err
 }
 
+// ErrEnvProfileGone reports a session whose environment profile was removed.
+var ErrEnvProfileGone = errors.New("no longer exists")
+
 // LaunchEnv is what a session naming environment exports: none for "",
 // and an error for a profile that no longer exists, so the session never
 // runs under the wrong account or config.
@@ -183,7 +186,7 @@ func (s *Store) LaunchEnv(environment string) (map[string]string, error) {
 		return nil, err
 	}
 	if !found {
-		return nil, fmt.Errorf("environment %q no longer exists; recreate it with agent-manager env set", environment)
+		return nil, fmt.Errorf("environment %q %w; recreate it with agent-manager env set", environment, ErrEnvProfileGone)
 	}
 	return profile.Vars, nil
 }

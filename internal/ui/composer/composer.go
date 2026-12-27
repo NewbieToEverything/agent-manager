@@ -16,9 +16,17 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/clipboard"
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
+	osclipboard "github.com/atotto/clipboard"
+	"github.com/charmbracelet/bubbles/key"
+	"github.com/charmbracelet/bubbles/runeutil"
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
 )
+
+// DefaultCharLimit is the shared prompt rune limit for both the quick bar
+// and the New Session form. Enforced by Composer rather than textarea so
+// rune counting, sanitization, and overflow reporting stay consistent.
+const DefaultCharLimit = 2000
 
 // Composer is a prompt box that can hold pasted images. A paste lands at
 // the caret as an "[Image #N]" token that renders as a chip and steps,
@@ -27,7 +35,10 @@ import (
 // form both compose prompts this way, so a first task can open with the
 // screenshot that explains it.
 type Composer struct {
-	Input       textarea.Model
+	Input textarea.Model
+	// CharLimit is the maximum number of UTF-8 runes allowed in the draft
+	// prompt. Zero means unlimited.
+	CharLimit   int
 	Attachments []Attachment
 	// Saved are the saved prompt chips, each with the text it was picked
 	// with, which takes the chip's place on send.
@@ -43,6 +54,9 @@ type Composer struct {
 	Gen int
 	// submitted is the ID of the last Submission the box accepted.
 	submitted uint64
+	// pendingProbes counts clipboard image probes started without reserving
+	// an attachment token, so Pasting covers their text-fallback window.
+	pendingProbes int
 }
 
 // Attachment is one pasted image: the id its token carries, and the temp
@@ -93,9 +107,16 @@ type PasteTextMsg struct {
 	Inner  tea.Msg
 }
 
-// ReadClipboardText is the textarea's own clipboard read, seamed so a test
-// can drive the fallback without an OS clipboard.
-var ReadClipboardText = textarea.Paste
+// ReadClipboardText reads the OS clipboard as text and normalizes it into
+// a paste KeyMsg so AcceptTextOn can enforce Composer.CharLimit. Seamed so
+// tests can drive the fallback without an OS clipboard.
+var ReadClipboardText = func() tea.Msg {
+	text, err := osclipboard.ReadAll()
+	if err != nil {
+		return err
+	}
+	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(text), Paste: true}
+}
 
 // PasteTextCmd reads the clipboard as text off the UI thread.
 func PasteTextCmd(target ID, gen int) tea.Cmd {
@@ -175,14 +196,45 @@ func (c *Composer) savedChip(name string) *spawn.Saved {
 	return nil
 }
 
+// limit returns the effective UTF-8 rune cap for this prompt box.
+func (c *Composer) limit() int {
+	return c.CharLimit
+}
+
+var inputSanitizer = runeutil.NewSanitizer(
+	runeutil.ReplaceTabs("    "),
+	runeutil.ReplaceNewlines("\n"),
+)
+
+// sanitizeInput normalizes line endings, tabs, control characters, and
+// invalid UTF-8 the same way bubbles/textarea does, so rune counting
+// matches what actually lands in the prompt.
+func sanitizeInput(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	return string(inputSanitizer.Sanitize([]rune(s)))
+}
+
+func (c *Composer) reportErr(h Host, text string) {
+	if h != nil {
+		h.ReportErr(text)
+	}
+}
+
+func (c *Composer) clearErr(h Host) {
+	if h != nil {
+		h.ClearErr()
+	}
+}
+
 // InsertSaved drops a saved prompt chip in at the caret. Picking a name
 // already in the prompt takes the newer text for both.
 func (c *Composer) InsertSaved(saved spawn.Saved) {
-	if chip := c.savedChip(saved.Name); chip != nil {
-		chip.Text = saved.Text
-	} else {
-		c.Saved = append(c.Saved, saved)
-	}
+	_ = c.InsertSavedOn(nil, saved)
+}
+
+// InsertSavedOn drops a saved prompt chip in at the caret and reports an
+// error on h if the prompt has no room for the token.
+func (c *Composer) InsertSavedOn(h Host, saved spawn.Saved) bool {
 	runes := []rune(c.Input.Value())
 	cursor := c.CursorOffset()
 	token := SavedToken(saved.Name)
@@ -192,7 +244,18 @@ func (c *Composer) InsertSaved(saved spawn.Saved) {
 	if cursor >= len(runes) || !isSpaceRune(runes[cursor]) {
 		token += " "
 	}
+	if limit := c.limit(); limit > 0 && len(runes)+utf8.RuneCountInString(token) > limit {
+		c.reportErr(h, fmt.Sprintf("prompt is full (%d chars) - shorten it before inserting a saved prompt", limit))
+		return false
+	}
+	if chip := c.savedChip(saved.Name); chip != nil {
+		chip.Text = saved.Text
+	} else {
+		c.Saved = append(c.Saved, saved)
+	}
 	c.Input.InsertString(token)
+	c.clearErr(h)
+	return true
 }
 
 func (c *Composer) attachment(id int) *Attachment {
@@ -206,6 +269,9 @@ func (c *Composer) attachment(id int) *Attachment {
 
 // Pasting is true while a clipboard read is still in flight.
 func (c *Composer) Pasting() bool {
+	if c.pendingProbes > 0 {
+		return true
+	}
 	for _, att := range c.Attachments {
 		if att.Path == "" {
 			return true
@@ -245,16 +311,15 @@ func (c *Composer) prune() {
 	})
 }
 
-// roomForToken guards the paste against the prompt's char limit:
-// textarea.InsertString truncates silently there, which would leave a
-// half-written token and an image nothing points at. The two extra runes
-// are the spacing the insert may add.
+// roomForToken guards the paste against the prompt's rune limit:
+// inserting beyond it would leave a half-written token and an image
+// nothing points at. The two extra runes are the spacing the insert may add.
 func (c *Composer) roomForToken(id int) bool {
-	limit := c.Input.CharLimit
+	limit := c.limit()
 	if limit <= 0 {
 		return true
 	}
-	return c.Input.Length()+utf8.RuneCountInString(Token(id))+2 <= limit
+	return utf8.RuneCountInString(c.Input.Value())+utf8.RuneCountInString(Token(id))+2 <= limit
 }
 
 // Release deletes every pasted image the prompt is holding. Used when the
@@ -264,6 +329,7 @@ func (c *Composer) Release() {
 		c.drop(att.ID)
 	}
 	c.Saved = nil
+	c.pendingProbes = 0
 }
 
 func (c *Composer) CursorOffset() int {
@@ -471,7 +537,11 @@ func (c *Composer) Message() string {
 // HoldOpen keeps the textarea viewport at row zero so View owns scrolling.
 func HoldOpen(input *textarea.Model) {
 	input.MaxHeight = 0
-	input.SetHeight(input.CharLimit + 1)
+	limit := input.CharLimit
+	if limit <= 0 {
+		limit = DefaultCharLimit
+	}
+	input.SetHeight(limit + 1)
 }
 
 // Paint is how the root styles the prompt, handed in per frame: the caret
@@ -545,11 +615,82 @@ func (c *Composer) renderChips(view string, paint Paint) string {
 // edit did to the chips around the caret: one that got swallowed releases
 // its image, and the caret never rests inside a chip.
 func (c *Composer) TypeKey(msg tea.KeyMsg) tea.Cmd {
+	return c.TypeKeyOn(nil, msg)
+}
+
+// TypeKeyOn is TypeKey with a Host for reporting prompt limit feedback.
+func (c *Composer) TypeKeyOn(h Host, msg tea.KeyMsg) tea.Cmd {
+	msg, ok := c.applyLimit(h, msg)
+	if !ok {
+		return nil
+	}
 	var cmd tea.Cmd
 	c.Input, cmd = c.Input.Update(msg)
 	c.prune()
 	c.snapCursorOutOfToken(snapNearest)
 	return cmd
+}
+
+// editKey reports whether msg is one of the textarea's non-inserting
+// editing or navigation bindings. Those keys must reach the textarea even
+// when the prompt is full; only actual text insertion spends the limit.
+func (c *Composer) editKey(msg tea.KeyMsg) bool {
+	return key.Matches(msg,
+		c.Input.KeyMap.CharacterBackward,
+		c.Input.KeyMap.CharacterForward,
+		c.Input.KeyMap.DeleteAfterCursor,
+		c.Input.KeyMap.DeleteBeforeCursor,
+		c.Input.KeyMap.DeleteCharacterBackward,
+		c.Input.KeyMap.DeleteCharacterForward,
+		c.Input.KeyMap.DeleteWordBackward,
+		c.Input.KeyMap.DeleteWordForward,
+		c.Input.KeyMap.LineEnd,
+		c.Input.KeyMap.LineNext,
+		c.Input.KeyMap.LinePrevious,
+		c.Input.KeyMap.LineStart,
+		c.Input.KeyMap.WordBackward,
+		c.Input.KeyMap.WordForward,
+		c.Input.KeyMap.InputBegin,
+		c.Input.KeyMap.InputEnd,
+		c.Input.KeyMap.UppercaseWordForward,
+		c.Input.KeyMap.LowercaseWordForward,
+		c.Input.KeyMap.CapitalizeWordForward,
+		c.Input.KeyMap.TransposeCharacterBackward,
+	)
+}
+
+// applyLimit enforces c.limit() using UTF-8 rune count after sanitizing
+// CRLF/CR/Tab, and surfaces explicit feedback on truncation or refusal.
+func (c *Composer) applyLimit(h Host, msg tea.KeyMsg) (tea.KeyMsg, bool) {
+	if c.editKey(msg) {
+		return msg, true
+	}
+	limit := c.limit()
+	switch msg.Type {
+	case tea.KeyRunes:
+		sanitized := sanitizeInput(string(msg.Runes))
+		runes := []rune(sanitized)
+		if limit > 0 {
+			current := utf8.RuneCountInString(c.Input.Value())
+			if current+len(runes) > limit {
+				room := max(limit-current, 0)
+				if room == 0 {
+					c.reportErr(h, fmt.Sprintf("prompt limit reached (%d chars) - shorten it to add more", limit))
+					return msg, false
+				}
+				c.reportErr(h, fmt.Sprintf("prompt limit is %d chars - pasted text was truncated", limit))
+				runes = runes[:room]
+			}
+		}
+		msg.Runes = runes
+		return msg, true
+	case tea.KeyEnter, tea.KeySpace:
+		if limit > 0 && utf8.RuneCountInString(c.Input.Value()) >= limit {
+			c.reportErr(h, fmt.Sprintf("prompt limit reached (%d chars) - shorten it to add more", limit))
+			return msg, false
+		}
+	}
+	return msg, true
 }
 
 // StepRow moves the caret one rendered row, soft-wrapped rows included, and
@@ -618,8 +759,8 @@ func (c *Composer) ChipKey(h Host, target ID, msg tea.KeyMsg) (tea.Cmd, bool) {
 		}
 		cmd, ok := c.paste(target)
 		if !ok {
-			h.ReportErr("prompt is full - shorten it before pasting an image")
-			return nil, true
+			c.pendingProbes++
+			return captureImageCmd(target, c.Gen, 0), true
 		}
 		h.ClearErr()
 		return cmd, true
@@ -663,6 +804,30 @@ func (c *Composer) AcceptImage(h Host, msg PasteImageMsg, open bool) tea.Cmd {
 		}
 		return nil
 	}
+	if msg.ID == 0 {
+		if c.pendingProbes == 0 {
+			if msg.Path != "" {
+				_ = os.Remove(msg.Path)
+			}
+			return nil
+		}
+		c.pendingProbes--
+		if msg.Path != "" {
+			_ = os.Remove(msg.Path)
+		}
+		if !open {
+			return nil
+		}
+		if msg.Err != nil {
+			h.ReportErr(msg.Err.Error())
+			return nil
+		}
+		if msg.NoImage {
+			return PasteTextCmd(msg.Target, c.Gen)
+		}
+		h.ReportErr("prompt is full - shorten it before pasting an image")
+		return nil
+	}
 	att := c.attachment(msg.ID)
 	if att == nil || !open {
 		if msg.Path != "" {
@@ -690,10 +855,31 @@ func (c *Composer) AcceptImage(h Host, msg PasteImageMsg, open bool) tea.Cmd {
 // AcceptText delivers a text clipboard to the box that asked for it, as
 // though the paste had been typed there.
 func (c *Composer) AcceptText(msg PasteTextMsg, open bool) tea.Cmd {
+	return c.AcceptTextOn(nil, msg, open)
+}
+
+// AcceptTextOn is AcceptText with a Host for reporting prompt limit feedback.
+func (c *Composer) AcceptTextOn(h Host, msg PasteTextMsg, open bool) tea.Cmd {
 	if c.Gen != msg.Gen || !open {
 		return nil
 	}
-	cmd := c.updateInput(msg.Inner)
+	inner := msg.Inner
+	if err, ok := inner.(error); ok {
+		c.reportErr(h, err.Error())
+		return nil
+	}
+	if key, ok := inner.(tea.KeyMsg); ok {
+		if key.Type == tea.KeyRunes && len(sanitizeInput(string(key.Runes))) == 0 {
+			return nil
+		}
+		c.clearErr(h)
+		limited, allow := c.applyLimit(h, key)
+		if !allow {
+			return nil
+		}
+		inner = limited
+	}
+	cmd := c.updateInput(inner)
 	c.prune()
 	c.snapCursorOutOfToken(snapNearest)
 	return cmd

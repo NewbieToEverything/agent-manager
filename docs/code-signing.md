@@ -24,7 +24,7 @@ metadata to the receiving services. They do not include session contents or
 prompts. agent-manager does not send analytics.
 
 Crash reporting is off by default. Opt in with the **crash reports** row in
-Settings or `agent-manager settings set crash_reports on`. Set it to `off` to
+Settings > About / help or `agent-manager settings set crash_reports on`. Set it to `off` to
 opt out. `AGENT_MANAGER_CRASH_REPORTS=1` or `true` enables reporting, and `0` or
 `false` disables it, overriding the stored choice. Other environment values
 also disable it. `AGENT_MANAGER_SENTRY_DSN` selects another Sentry destination

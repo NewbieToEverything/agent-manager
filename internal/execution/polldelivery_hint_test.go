@@ -21,7 +21,7 @@ const capturedDraft = "fix the login bug"
 // composer was captured, and goes on once the draft is cleared.
 func TestInboxHoldsTheQueueBehindADraftWithTheCaretAtItsStart(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
-	for _, frames := range composerFrames {
+	for _, frames := range composerFrames(t) {
 		t.Run(frames.tool, func(t *testing.T) {
 			m := buildModel(t)
 			sess := spawnedSession(t, m, frames.replay("composer-draft-start"))
@@ -54,7 +54,7 @@ func TestInboxHoldsTheQueueBehindADraftWithTheCaretAtItsStart(t *testing.T) {
 // draft, so it holds nothing back.
 func TestInboxDeliversIntoAnEmptyComposerShowingItsHint(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
-	for _, frames := range composerFrames {
+	for _, frames := range composerFrames(t) {
 		t.Run(frames.tool, func(t *testing.T) {
 			m := buildModel(t)
 			sess := spawnedSession(t, m, frames.replay("composer-empty"))

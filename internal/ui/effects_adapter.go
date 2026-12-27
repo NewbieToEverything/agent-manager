@@ -13,6 +13,7 @@ import (
 	uirailpersist "github.com/YoanWai/agent-manager/internal/ui/rail/persist"
 	uireviewsource "github.com/YoanWai/agent-manager/internal/ui/review/source"
 	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
+	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
 	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -22,6 +23,8 @@ import (
 type effectState struct {
 	uieffects.Queue
 	latestObservation time.Time
+	// settingsErrs is what Settings saves reported while a quit drained.
+	settingsErrs []string
 }
 
 func (m *Model) laneFor(request uieffects.Request) *uieffects.Lane {
@@ -46,6 +49,10 @@ func (m *Model) StopEffects() { m.effects.Stop(effectStopWait, effectName) }
 // AbandonedEffects lists effects whose outcome the manager could not confirm
 // before it exited.
 func (m *Model) AbandonedEffects() []string { return slices.Clone(m.effects.Abandoned) }
+
+// QuitSettingsErrors lists what Settings saves reported during the quit, after
+// which no status bar is left to show it.
+func (m *Model) QuitSettingsErrors() []string { return slices.Clone(m.effects.settingsErrs) }
 
 func (m *Model) enqueueEffect(request uieffects.Request, chain uint64, first bool) {
 	if m.effects.Quitting && !first {
@@ -99,6 +106,9 @@ func (m *Model) heldBy(main, input *uieffects.Job) bool {
 }
 
 func (m *Model) requestQuit() (tea.Model, tea.Cmd) {
+	if m.env.colorStartup.active {
+		m.env.colorStartup.cancelQuery()
+	}
 	if install := m.ledger.install.Pending; install != nil {
 		m.reportErr("install may still be running in " + install.Name + "; finish it, kill its terminal with the session controls, or attach and interrupt it before quitting")
 		return m, nil
@@ -124,6 +134,9 @@ func (m *Model) requestQuit() (tea.Model, tea.Cmd) {
 		return m, m.effects.Abandon(effectName)
 	}
 	m.prepareSplitForQuit()
+	if card, open := surfaceOf[*uisettings.Surface](m); open && card.State().Busy() {
+		m.leaveSettings(card.State())
+	}
 	m.effects.Quitting = true
 	if awaited, ok := m.effects.FirstUnfinished(); ok {
 		m.reportErr("finishing " + effectName(awaited.Request) + " before quitting; press the quit key again to leave without waiting")

@@ -1,12 +1,14 @@
 package ui
 
 import (
+	"maps"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
@@ -84,7 +86,7 @@ func TestThemeSwitchPushesPaneBackground(t *testing.T) {
 	t.Cleanup(func() { tmuxCmd(t, "set-option", "-gu", "window-style").Run() })
 
 	m.openSettings()
-	m.settingsCard().State().Field = uisettings.FieldTheme
+	m.settingsCard().State().Show(uisettings.FieldTheme)
 
 	light := uitheme.Palettes[uitheme.Index("solarized light")]
 	m.settingsCard().State().ThemeIndex = uitheme.Index("solarized light") - 1
@@ -128,7 +130,7 @@ func TestThemeAutoPersistsWithoutClobberingManualTheme(t *testing.T) {
 	if m.settingsCard().State().ThemeAuto {
 		t.Fatal("theme auto should default off")
 	}
-	m.settingsCard().State().Field = uisettings.FieldThemeAuto
+	m.settingsCard().State().Show(uisettings.FieldThemeAuto)
 	m.cycleSetting(1)
 	if !m.settingsCard().State().ThemeAuto {
 		t.Fatal("toggle should enable theme auto")
@@ -154,7 +156,7 @@ func TestManualThemeCycleDisablesAuto(t *testing.T) {
 	if !m.settingsCard().State().ThemeAuto {
 		t.Fatal("open should reflect the persisted auto toggle")
 	}
-	m.settingsCard().State().Field = uisettings.FieldTheme
+	m.settingsCard().State().Show(uisettings.FieldTheme)
 	m.cycleSetting(1)
 	if m.settingsCard().State().ThemeAuto {
 		t.Fatal("stepping the theme by hand should turn auto off")
@@ -169,7 +171,7 @@ func TestManualThemeCycleDisablesAuto(t *testing.T) {
 }
 
 func TestGlyphModesCoverEveryBuiltinTool(t *testing.T) {
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	testenv.Must(t, err)
 	for _, mode := range []presentation.GlyphMode{presentation.GlyphModeBasic, presentation.GlyphModeAdvanced, presentation.GlyphModeNerd} {
 		t.Run(string(mode), func(t *testing.T) {
@@ -214,7 +216,7 @@ func TestGlyphModesCoverEveryBuiltinTool(t *testing.T) {
 					t.Errorf("basic mark %q must be printable ASCII", mark)
 				}
 			}
-			for toolName, tool := range cfg.Tools {
+			for _, toolName := range append(slices.Sorted(maps.Keys(cfg.CLIs)), cfg.ToolNames()...) {
 				m := &Model{services: services{cfg: cfg}, prefs: preferences{glyphMode: mode}}
 				for _, state := range append(states, status.Dead) {
 					sess := store.Session{Tool: toolName, Status: state}
@@ -223,7 +225,7 @@ func TestGlyphModesCoverEveryBuiltinTool(t *testing.T) {
 						want := g.StatusGlyph(state)
 						if state == status.Starting {
 							want = g.StartupFrames[phase%len(g.StartupFrames)]
-						} else if tool.Shell && state != status.Errored && state != status.Dead {
+						} else if cfg.IsTool(toolName) && state != status.Errored && state != status.Dead {
 							want = g.ShellGlyph
 						}
 						if got := ansi.Strip(m.sessionGlyph(sess)); got != want {

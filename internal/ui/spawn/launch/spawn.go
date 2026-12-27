@@ -91,7 +91,11 @@ func Run(services Services, request Request) (Result, error) {
 	if services.Lifecycle == nil {
 		return result, errors.New("spawn requires the lifecycle service")
 	}
-	tool := services.Config.Tools[request.ToolName].WithChoice(request.Choice)
+	tool, known := services.Config.Pane(request.ToolName)
+	if !known {
+		return result, fmt.Errorf("%s is no longer configured", request.ToolName)
+	}
+	tool = tool.WithChoice(request.Choice)
 	dir := request.Dir
 	if dir == "" {
 		if request.Kind == Shell {
@@ -137,7 +141,7 @@ func Run(services Services, request Request) (Result, error) {
 		if err != nil {
 			return result, err
 		}
-		plan = launch.Assemble(request.ToolName, tool, request.Prompt, request.AutoNamed, proactive)
+		plan = launch.Assemble(tool, request.Prompt, request.AutoNamed, proactive)
 	}
 	result.Plan = &plan
 	var worktree *sessioncmd.WorktreeRequest

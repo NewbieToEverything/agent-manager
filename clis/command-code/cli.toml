@@ -1,0 +1,53 @@
+label = "Command Code"
+command = "cmd"
+not_on_windows = "its binary is named cmd, which Windows resolves to cmd.exe"
+icon = "\U000F0633"
+# command-code mints its own session id; capture it after launch and resume it
+resume_by_id_command = "cmd --session {id}"
+fork_command = "cmd --session {id} --fork-session --name {name}"
+resume_picker_command = "cmd --resume"
+# fallback: resumes the most recent conversation for the directory
+revive_command = "cmd --continue"
+default_status = "idle"
+activity_cutoff = "(?m)^❯"
+# A turn closes with "✻ Thought for 7 seconds [ctrl+o to expand]" or, for
+# shell-running turns, "✻ Worked for 12s"; the expand hint rides the same row.
+turn_end = "^\\s*✻ (?:Thought|Worked) for [\\dhms. ]+.*$"
+# recap blocks (TASTE, SHELL, TODOS, SEARCH) render below the turn-end
+# summary, their continuation rows indented under a └
+trailing_note = "^\\s*[A-Z][A-Z]+ {2,}"
+# the assistant message opens on a static ⠶ first-row marker
+message_start = "^⠶ "
+# a submitted prompt echoes into the transcript on its own ❯ line
+user_echo = "^❯ "
+input_placeholder = "^Ask your question(?:…|\\.\\.\\.)$"
+limit_line = "^\\s*⚠ You have insufficient credits"
+chrome_line = "^\\s*[─]{4,}\\s*$|^# .*$|^[ \\t█]*$|^\\s*\\? for shortcuts.*$|^\\s*» .*$"
+# The composer paints its own block cursor inside the placeholder when empty;
+# the terminal cursor parks below the footer the whole time. The placeholder
+# is how the arrow step knows the caret sits at the head of an empty prompt.
+# It shows on a pristine prompt only: once a prompt has been typed the
+# composer clears to a bare marker, which reads as empty just the same.
+composer_placeholder = "Ask your question..."
+# an approval dialog draws its selected option on the composer's own row
+# ("❯ 1. Yes"), with its question just above; this footer under it is what
+# tells the dialog from a numbered draft
+dialog_footer = "(?m)^\\s*↑/↓ (?:to )?navigate\\b"
+rules = [
+  # selection dialogs (trust, tool approval, pickers) number their options
+  # behind the prompt marker
+  { state = "waiting", pattern = "(?m)^\\s*❯ \\d+\\. " },
+  # the dialog footer below the options opens the match scope up so the
+  # numbered rows above the marker stay visible to the rules; the trust
+  # dialog spells it "↑/↓ to navigate" and the approvals "↑/↓ navigate"
+  { state = "waiting", pattern = "↑/↓ (?:to )?navigate" },
+  # the busy footer under a streaming turn: "○ Channeling…  esc to
+  # interrupt • 116m 57s • ↓ 41.1k". The esc hint can drop at narrow
+  # widths, and the tail is a duration or a duration plus a token count,
+  # never bare digits.
+  { state = "working", pattern = "(?m)^ [·○◇☆✧⌘] [^\\n]*?(?:esc to interrupt[ \\t]*•[ \\t]*[\\dhms. ]*[\\ds]| [\\dhms. ]*[\\ds])([ \\t]*•[ \\t]*[↓↑] [\\d.]+k?)?$" },
+  { state = "errored", pattern = "(?im)^\\s*(?:⚠ )?Error:" },
+]
+
+[install]
+npm = "command-code"

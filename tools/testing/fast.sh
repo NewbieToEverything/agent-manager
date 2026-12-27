@@ -31,6 +31,7 @@ unset TMUX TMUX_PANE
 
 printf '%s\n' '[1/2] pure policy, extracted UI feature, SQLite, and architecture suites'
 go test -race -count=1 \
+	./clis/... \
 	./internal/agentsession \
 	./internal/config \
 	./internal/diff/model \

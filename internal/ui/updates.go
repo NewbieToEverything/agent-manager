@@ -1,13 +1,22 @@
 package ui
 
 import (
+	uifocus "github.com/YoanWai/agent-manager/internal/ui/focus"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if key, ok := msg.(tea.KeyMsg); ok && m.routeQuit(key) == quitNow {
-		return m.requestQuit()
+		model, cmd := m.requestQuit()
+		m.prepareFrame()
+		return model, cmd
+	}
+	if m.env.colorStartup.active {
+		switch msg.(type) {
+		case tea.KeyMsg, tea.MouseMsg, uifocus.ExtendedKeyMsg:
+			return m, nil
+		}
 	}
 	if m.effects.Quitting {
 		switch msg.(type) {
@@ -18,13 +27,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	model, cmd := m.handleMsg(msg)
 	if mm, ok := model.(*Model); ok {
 		mm.flushPendingNotice()
+		// Before the paint: the choice still points into the old list.
+		catalog := mm.followChoiceEnv()
 		if !mm.layout.keepFrame {
 			mm.prepareFrame()
 		}
 		mm.layout.keepFrame = false
 		mm.focus.runtime.Pace(mm.focused())
 		mm.syncPointerShape()
-		return mm, tea.Batch(cmd, mm.syncMouseCapture(), mm.refreshSpawnBase(), mm.nextEffectCmd())
+		return mm, tea.Batch(cmd, catalog, mm.syncMouseCapture(), mm.refreshSpawnBase(), mm.nextEffectCmd())
 	}
 	m.prepareFrame()
 	m.syncPointerShape()
@@ -32,6 +43,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 var messageRoutes = []func(*Model, tea.Msg) (tea.Model, tea.Cmd, bool){
+	(*Model).routeColorMsg,
 	(*Model).routeEffectMsg,
 	(*Model).routeSpawnMsg,
 	(*Model).routeSetupMsg,

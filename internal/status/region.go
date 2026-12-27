@@ -240,47 +240,14 @@ func (tr toolRules) dialogQuestion(lines []string, inBlock []bool) string {
 	return ""
 }
 
-// blankedMarker is a row opening on one styled cell captured as a space,
-// the shape a blinking marker's off frame takes under capture-pane -e.
-var blankedMarker = regexp.MustCompile(`^((?:\x1b\[[0-9;:]*m)+) (\x1b\[39m )`)
-
-// Plain is a captured pane without its escape sequences or its scrollbar.
-// A tool whose message marker blinks gets the marker written back into the
-// cell its off frame left blank, so a running step reads the same in both
-// frames.
+// Plain is the text the rules read from a captured pane: the pane without
+// its escape sequences, or what the CLI's own reading of its screen makes of
+// it.
 func (e *Engine) Plain(tool, pane string) string {
-	tr, ok := e.tools[tool]
-	if !ok {
-		return ansi.Strip(pane)
+	if screen := e.tools[tool].screen; screen != nil {
+		return screen(pane)
 	}
-	if tr.blinkingMarker != "" {
-		lines := strings.Split(pane, "\n")
-		for i, line := range lines {
-			lines[i] = blankedMarker.ReplaceAllString(line, "${1}"+tr.blinkingMarker+"${2}")
-		}
-		pane = strings.Join(lines, "\n")
-	}
-	plain := ansi.Strip(pane)
-	if tr.scrollbar != nil {
-		plain = withoutScrollbar(plain, tr.scrollbar)
-	}
-	return plain
-}
-
-// withoutScrollbar strips the scrollbar from the rows that reach the pane's
-// right edge, the widest rows: a shorter row ending in the same glyph is text.
-func withoutScrollbar(plain string, scrollbar *regexp.Regexp) string {
-	lines := strings.Split(plain, "\n")
-	width := 0
-	for _, line := range lines {
-		width = max(width, ansi.StringWidth(line))
-	}
-	for i, line := range lines {
-		if ansi.StringWidth(line) == width {
-			lines[i] = scrollbar.ReplaceAllString(line, "")
-		}
-	}
-	return strings.Join(lines, "\n")
+	return ansi.Strip(pane)
 }
 
 // chromeBlockRows marks each chrome block up to its next blank row. Prompt

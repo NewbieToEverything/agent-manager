@@ -1,10 +1,13 @@
 package runtime
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/tmux"
+	"github.com/YoanWai/agent-manager/internal/ui/focus/watch"
 
 	"github.com/YoanWai/agent-manager/internal/testenv"
 )
@@ -98,5 +101,29 @@ func TestWriterPastesThroughItsOwnTransport(t *testing.T) {
 	}
 	if result.InputID != current.ID {
 		t.Fatalf("input id = %q, want %q", result.InputID, current.ID)
+	}
+}
+
+// A key queued while the watcher's client carried writes is not counted. When
+// the client is gone by the time the key runs, it forks, and a frame from
+// before it must not read as caught up.
+func TestWriterCountsAKeyThatFallsBackToAFork(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	bin := t.TempDir()
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\ncase \"$*\" in *has-session*) exec sleep 3;; *-V*) echo tmux 3.8;; esac\n"), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	st, current := storeWith(t)
+	driver, err := tmux.NewWithSocket(current.TmuxSocket)
+	testenv.Must(t, err)
+	watcher := NewWatcher(driver, Sink{Frame: func(watch.Frame) {}, Lost: func(error) {}, Clipboard: func(string, string) {}})
+	t.Cleanup(watcher.Close)
+	watcher.SetFocus(current.ID)
+
+	writer := Writer{Store: st, Driver: driver, Watch: watcher}
+	if _, err := writer.Run(Request{Kind: Keys, Session: current, Command: "send-keys -t s1 a"}); err != nil {
+		t.Fatalf("forked key: %v", err)
+	}
+	if watcher.CaughtUp(0) || !watcher.CaughtUp(1) {
+		t.Fatal("the forked key was not counted")
 	}
 }

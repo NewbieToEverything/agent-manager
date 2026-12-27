@@ -62,7 +62,10 @@ type Choice struct {
 	typedEffort textinput.Model
 	sugg        modelSuggest
 	recent      []string
-	saved       *Pick
+	// saved waits for the CLI's list to be placed in, and is nil from then on.
+	saved *Pick
+	// made is the pick as the user last changed it here.
+	made *Pick
 }
 
 func (ch *Choice) query() string {
@@ -104,12 +107,26 @@ func NewChoice(h ChoiceHost, toolName string) Choice {
 	typed := textinput.New()
 	typed.CharLimit = 40
 	typed.Placeholder = "default"
-	ch := Choice{filter: filter, typedEffort: typed, recent: recentModels(h, toolName)}
-	if h.ChoiceRemoteHost() == "" {
+	ch := Choice{filter: filter, typedEffort: typed}
+	ch.Restart(h, toolName)
+	return ch
+}
+
+// Restart starts the choice over on another list of the same CLI. A pick made
+// here is placed in it, else the kept one, and what is being typed stays.
+func (ch *Choice) Restart(h ChoiceHost, toolName string) {
+	ch.profile, ch.model, ch.effort = 0, "", 0
+	ch.typedEffort.SetValue("")
+	if !ch.filtering {
+		ch.filter.SetValue("")
+	}
+	ch.sugg = modelSuggest{open: ch.filtering && ch.sugg.open}
+	ch.recent = recentModels(h, toolName)
+	ch.saved = ch.made
+	if ch.saved == nil && h.ChoiceRemoteHost() == "" {
 		ch.saved = savedChoice(h, toolName)
 	}
 	ch.restore(h, toolName)
-	return ch
 }
 
 func savedChoiceKey(toolName string) string { return "choice." + toolName }
@@ -128,12 +145,18 @@ func savedChoice(h ChoiceHost, toolName string) *Pick {
 }
 
 // keep saves the choice as the CLI's own, so the next form or quick
-// prompt on it starts there. A choice made for a connection is not kept.
+// prompt on it starts there. A choice made for a connection is not kept, and
+// with no list yet there is nothing to change the waiting one to.
 func (ch *Choice) keep(h ChoiceHost, toolName string) {
+	if ch.saved != nil {
+		return
+	}
+	made := ch.current(h, toolName)
+	ch.made = &made
 	if h.ChoiceRemoteHost() != "" {
 		return
 	}
-	raw, err := json.Marshal(ch.current(h, toolName))
+	raw, err := json.Marshal(made)
 	if err != nil {
 		h.ReportErr("saving the choice: " + err.Error())
 		return
@@ -145,7 +168,16 @@ func (ch *Choice) keep(h ChoiceHost, toolName string) {
 // only what that answer still offers.
 func (ch *Choice) restore(h ChoiceHost, toolName string) {
 	state, _ := choiceAnswer(h, toolName)
-	if ch.saved == nil || state == nil || !state.Loaded {
+	if state == nil || !state.Loaded {
+		return
+	}
+	if !ModelListed(h, toolName) {
+		// The row says why there is no list, and text left in it could only
+		// hold up a spawn.
+		ch.filter.SetValue("")
+		ch.filtering = false
+	}
+	if ch.saved == nil {
 		return
 	}
 	saved := *ch.saved
@@ -157,11 +189,11 @@ func (ch *Choice) restore(h ChoiceHost, toolName string) {
 	}
 	if saved.Model != "" {
 		ch.model = choiceModelKey(saved)
-		if _, ok := ch.pickedModel(h, toolName); ok {
+		if _, ok := ch.pickedModel(h, toolName); !ok {
+			ch.model = ""
+		} else if !ch.filtering {
 			ch.filter.SetValue(ch.model)
 			ch.filter.CursorEnd()
-		} else {
-			ch.model = ""
 		}
 	}
 	if ch.effortTyped(h, toolName) {
@@ -186,7 +218,7 @@ func (ch *Choice) Refit(h ChoiceHost, toolName string) {
 // choice still waits to place it.
 func (ch *Choice) RefreshPrefs(h ChoiceHost, toolName string) {
 	ch.recent = recentModels(h, toolName)
-	if ch.saved != nil {
+	if ch.saved != nil && ch.made == nil {
 		ch.saved = savedChoice(h, toolName)
 		ch.restore(h, toolName)
 	}
@@ -323,6 +355,9 @@ func (ch *Choice) CycleProfile(h ChoiceHost, toolName string, delta int) {
 func (ch *Choice) Launch(h ChoiceHost, toolName string, typed string) (Pick, error) {
 	typed = strings.TrimSpace(typed)
 	if typed != "" && typed != ch.model {
+		if !ModelListed(h, toolName) {
+			return Pick{}, fmt.Errorf("still reading models from %s - try again in a moment", toolName)
+		}
 		if matches := catalog.Match(ch.models(h, toolName), typed); len(matches) == 1 {
 			ch.pickModel(h, toolName, matches[0].Key())
 		} else {
@@ -336,7 +371,19 @@ func choiceModelKey(c Pick) string {
 	return catalog.Model{ID: c.Model, Provider: c.Provider}.Key()
 }
 
+// standing is the pick made here while it waits for a list. It shows and
+// launches until then, which one remembered from before does not.
+func (ch *Choice) standing() (Pick, bool) {
+	if ch.saved == nil || ch.made == nil {
+		return Pick{}, false
+	}
+	return *ch.made, true
+}
+
 func (ch *Choice) current(h ChoiceHost, toolName string) Pick {
+	if made, stands := ch.standing(); stands {
+		return made
+	}
 	picked := Pick{Profile: ch.ProfileName(h, toolName), Effort: ch.EffortLevel(h, toolName)}
 	if model, ok := ch.pickedModel(h, toolName); ok {
 		picked.Model, picked.Provider = model.ID, model.Provider

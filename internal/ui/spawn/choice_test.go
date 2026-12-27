@@ -125,6 +125,28 @@ func TestPickKeepsTheStoredChoiceShape(t *testing.T) {
 	}
 }
 
+// A pick made for a connection is in no setting, so the choice itself carries
+// it to the next list, past a settings read that names this machine's own.
+func TestAPickMadeForAConnectionCarriesToTheNextList(t *testing.T) {
+	h := newFakeChoiceHost()
+	h.remote = "gpu"
+	h.settings[savedChoiceKey("claude")] = `{"Model":"haiku"}`
+	ch := NewChoice(h, "claude")
+	ch.pickModel(h, "claude", "opus")
+	h.answers["claude"] = &Answer{Loading: true}
+	ch.Restart(h, "claude")
+	ch.RefreshPrefs(h, "claude")
+	note, _ := ch.Note(h, "claude", Styles{})
+	if got := ch.current(h, "claude"); got != (Pick{Model: "opus"}) || note != "opus · reading models from claude…" {
+		t.Fatalf("while the list is read the choice is %+v, shown as %q", got, note)
+	}
+	h.answers["claude"] = &Answer{Cat: claudeAnswer, Loaded: true}
+	ch.Refit(h, "claude")
+	if got := ch.current(h, "claude"); got != (Pick{Model: "opus"}) || ch.FilterValue() != "opus" {
+		t.Fatalf("once it is in the choice is %+v, shown as %q", got, ch.FilterValue())
+	}
+}
+
 // The list leads with the CLI's default, so a kept model has a way back
 // to none from the list alone. It still opens on a model, a filter leaves
 // the row out, and an emptied filter lands on it as the form's does.

@@ -44,6 +44,11 @@ var (
 		url:     "https://raw.githubusercontent.com/YoanWai/scoop-bucket/main/bucket/agent-manager.json",
 		version: regexp.MustCompile(`"version":\s*"(\d+\.\d+\.\d+)"`),
 	}
+	// winget-pkgs keeps a folder for every version it has published.
+	wingetChannel = channel{
+		url:     "https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/y/YoanWai/AgentManager",
+		version: regexp.MustCompile(`"name":\s*"(\d+\.\d+\.\d+)"`),
+	}
 	aurChannel = channel{
 		url:     "https://aur.archlinux.org/rpc/v5/info?arg[]=agent-manager-bin",
 		version: regexp.MustCompile(`"Version":"(\d+\.\d+\.\d+)`),
@@ -203,9 +208,14 @@ func (m Manager) fetchAvailableVersion(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	match := m.channel.version.FindSubmatch(published)
-	if match == nil {
+	newest := ""
+	for _, match := range m.channel.version.FindAllSubmatch(published, -1) {
+		if version := string(match[1]); newest == "" || Newer(version, newest) {
+			newest = version
+		}
+	}
+	if newest == "" {
 		return "", errors.New("update: no version in " + m.channel.url)
 	}
-	return string(match[1]), nil
+	return newest, nil
 }

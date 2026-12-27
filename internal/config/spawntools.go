@@ -1,61 +1,55 @@
 package config
 
 import (
-	"errors"
+	"cmp"
+	"fmt"
 	"runtime"
 	"slices"
-	"sort"
 )
 
-// toolDisplayOrder fixes the order tools appear in when creating a session and
-// when cycling the quick-spawn tool. Tools outside this list follow, sorted
-// alphabetically.
-var toolDisplayOrder = []string{"claude", "opencode", "codex", "grok", "gemini", "pi"}
-
-// AgentToolNames is every configured agent CLI in picker order. The shell
-// tool is not a CLI to spawn agents with, so it is left out, as is a CLI
-// this OS cannot run.
-func (c Config) AgentToolNames() []string {
-	names := make([]string, 0, len(c.Tools))
-	for _, name := range c.ToolNames() {
-		if !c.Tools[name].Shell && checkSupported(runtime.GOOS, name) == nil {
+// CLINames is every configured agent CLI in picker order, leaving out a
+// CLI this OS cannot run.
+func (c Config) CLINames() []string {
+	names := make([]string, 0, len(c.CLIs))
+	for name, cli := range c.CLIs {
+		if cli.CheckSupported(name) == nil {
 			names = append(names, name)
 		}
 	}
-	rank := make(map[string]int, len(toolDisplayOrder))
-	for i, name := range toolDisplayOrder {
-		rank[name] = i
-	}
-	sort.Slice(names, func(i, j int) bool {
-		ri, iRanked := rank[names[i]]
-		rj, jRanked := rank[names[j]]
-		if iRanked && jRanked {
-			return ri < rj
-		}
-		if iRanked != jRanked {
-			return iRanked
-		}
-		return names[i] < names[j]
+	slices.SortFunc(names, func(a, b string) int {
+		return cmp.Or(cmp.Compare(c.CLIs[a].Order, c.CLIs[b].Order), cmp.Compare(a, b))
 	})
 	return names
 }
 
-// CheckSupported refuses a tool this OS cannot run.
-func CheckSupported(name string) error {
-	return checkSupported(runtime.GOOS, name)
+// CheckSupported refuses a CLI this OS cannot run, by the name it is
+// configured under.
+func (cli CLI) CheckSupported(name string) error {
+	return cli.checkSupported(runtime.GOOS, name)
 }
 
-func checkSupported(goos, name string) error {
-	if goos == "windows" && name == "command-code" {
-		return errors.New("command-code is not supported on Windows: its binary is named cmd, which Windows resolves to cmd.exe")
+func (cli CLI) checkSupported(goos, name string) error {
+	if goos == "windows" && cli.NotOnWindows != "" {
+		return fmt.Errorf("%s is not supported on Windows: %s", name, cli.NotOnWindows)
 	}
 	return nil
 }
 
-// EnabledAgentTools is the create-session picker: configured tools minus any
-// the user hid in settings. Existing sessions keep their tool even when hidden.
-func (c Config) EnabledAgentTools(hidden map[string]bool) []string {
-	all := c.AgentToolNames()
+// Daemons is how the arguments of each CLI's shared daemon begin.
+func (c Config) Daemons() [][]string {
+	var daemons [][]string
+	for _, cli := range c.CLIs {
+		if len(cli.Daemon) > 0 {
+			daemons = append(daemons, cli.Daemon)
+		}
+	}
+	return daemons
+}
+
+// EnabledCLIs is the create-session picker: configured CLIs minus any the
+// user hid in settings. Existing sessions keep their CLI even when hidden.
+func (c Config) EnabledCLIs(hidden map[string]bool) []string {
+	all := c.CLINames()
 	if len(hidden) == 0 {
 		return all
 	}
@@ -68,10 +62,10 @@ func (c Config) EnabledAgentTools(hidden map[string]bool) []string {
 	return out
 }
 
-// DefaultAgentTool is the CLI a new session runs when none is named: the
+// DefaultCLI is the CLI a new session runs when none is named: the
 // settings choice while it is still enabled, else the first enabled one.
-func (c Config) DefaultAgentTool(chosen string, hidden map[string]bool) string {
-	enabled := c.EnabledAgentTools(hidden)
+func (c Config) DefaultCLI(chosen string, hidden map[string]bool) string {
+	enabled := c.EnabledCLIs(hidden)
 	if len(enabled) == 0 {
 		return ""
 	}

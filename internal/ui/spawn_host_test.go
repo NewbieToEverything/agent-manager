@@ -187,14 +187,12 @@ func TestSettingsFetchOnSpawnTurnsTheFetchOff(t *testing.T) {
 	cached := testenv.GitOutput(t, clone, "rev-parse", "origin/main")
 
 	m.openSettings()
-	for m.settingsCard().State().Field != uisettings.FieldBaseFetch {
-		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
-	}
+	m.walkToSetting(t, uisettings.FieldBaseFetch)
 	if !strings.Contains(ansi.Strip(m.viewSettings()), "fetch on spawn") {
 		t.Fatalf("settings do not show the fetch row:\n%s", ansi.Strip(m.viewSettings()))
 	}
 	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyRight})
-	_, cmd := m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd := m.escSettings()
 	m.applyCmd(t, cmd)
 	if chosen, err := m.services.store.Setting(uisettings.BaseFetchSetting); err != nil || chosen != "off" {
 		t.Fatalf("want stored off, got %q err %v", chosen, err)
@@ -283,9 +281,9 @@ func TestFormRemembersPickOnlyAfterInstallRetrySucceeds(t *testing.T) {
 	submitFormSession(t, m, "first")
 
 	installCommand := fakeInstallCommand(t)
-	tool := m.services.cfg.Tools["claude"]
+	tool := m.services.cfg.CLIs["claude"]
 	tool.Command = "am-fake-cli"
-	m.services.cfg.Tools["claude"] = tool
+	m.services.cfg.CLIs["claude"] = tool
 	dir := t.TempDir()
 	initGitRepo(t, dir)
 	m.openForm()
@@ -725,7 +723,7 @@ func TestSettingsSaveOutranksAPendingPickerSave(t *testing.T) {
 
 	m.openSettings()
 	d := m.settingsCard().State()
-	d.Field = uisettings.FieldTool
+	d.Show(uisettings.FieldTool)
 	m.cycleSetting(1)
 	chosen := d.ToolNames[d.ToolIndex]
 	if chosen == "opencode" {

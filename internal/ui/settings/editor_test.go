@@ -49,3 +49,37 @@ func TestEditorRowSaysWhenAutoFindsNothing(t *testing.T) {
 		t.Fatalf("label = %q", got)
 	}
 }
+
+// Custom holds no command until ↵ keeps one. Leaving before that writes
+// nothing over the stored editor, and an empty line kept with ↵ is auto.
+func TestCustomEditorWithoutACommandKeepsTheStoredOne(t *testing.T) {
+	ctx := testContext()
+	for name, tc := range map[string]struct {
+		keys []string
+		want string
+	}{
+		"only stepped to":        {nil, "code"},
+		"still typing":           {[]string{"enter", "v", "i"}, "code"},
+		"typing cancelled":       {[]string{"enter", "v", "i", "esc"}, "code"},
+		"command kept":           {[]string{"enter", "v", "i", "enter"}, "vi"},
+		"typing over a kept one": {[]string{"enter", "v", "i", "enter", "enter", "m"}, "vi"},
+		"empty line kept":        {[]string{"enter", "enter"}, ""},
+	} {
+		s := FromSnapshot(Snapshot{Values: map[string]string{EditorSetting: "code"}, Editors: &EditorsProbe{Found: []string{"code"}}, Tools: ctx.Tools, Theme: "classic"})
+		s.MarkBaseline()
+		s.Show(FieldEditor)
+		if press(&s, ctx, "right"); !s.Editor.Custom() {
+			t.Fatalf("test setup: right from code lands on %q", s.Editor.Label())
+		}
+		press(&s, ctx, tc.keys...)
+		stored := "code"
+		for _, value := range s.ChangedValues() {
+			if value.Key == EditorSetting {
+				stored = value.Value
+			}
+		}
+		if stored != tc.want {
+			t.Errorf("%s: a save leaves the editor at %q, want %q", name, stored, tc.want)
+		}
+	}
+}

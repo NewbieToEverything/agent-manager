@@ -8,75 +8,104 @@ import (
 	"strings"
 )
 
-// ReorderSession moves a session one visible step among its group
-// siblings, reporting whether anything moved. Hidden (archived)
-// siblings are skipped when the caller's view excludes them, so a move
-// always has a visible effect. Siblings are renumbered to a dense 0..n
-// first, since fresh databases start with ties.
-func (s *Store) ReorderSession(id string, delta int, includeArchived bool) (bool, error) {
-	sess, err := s.Get(id)
-	if err != nil {
-		return false, err
-	}
-	rows, err := s.db.Query(
-		`SELECT id, archived FROM sessions WHERE group_name = ? AND parent_id = ?
-		 ORDER BY sort_order, created_at`, sess.Group, sess.ParentID)
-	if err != nil {
-		return false, err
-	}
-	defer rows.Close()
-	type sibling struct {
-		id       string
-		archived bool
-	}
-	var siblings []sibling
-	for rows.Next() {
-		var sib sibling
-		var archived int
-		if err := rows.Scan(&sib.id, &archived); err != nil {
-			return false, err
-		}
-		sib.archived = archived != 0
-		siblings = append(siblings, sib)
-	}
-	if err := rows.Err(); err != nil {
-		return false, err
-	}
+// Placement is where a reorder left a row among the unarchived rows at its
+// level, counted from 0.
+type Placement struct {
+	Position, Siblings int
+}
 
-	current, target := -1, -1
-	for i, sib := range siblings {
-		if sib.id == id {
-			current = i
-			break
+// levelRow is one row of a level, in the level's order.
+type levelRow struct {
+	key    string
+	hidden bool
+}
+
+// placeRow moves key among the rows that are not hidden, delta rows along
+// when to is negative and to position to otherwise. Hidden rows keep their
+// slots, so a move always shows.
+func placeRow(rows []levelRow, key string, delta, to int, what string) (Placement, error) {
+	var slots []int
+	var shown []levelRow
+	for slot, row := range rows {
+		if !row.hidden {
+			slots, shown = append(slots, slot), append(shown, row)
 		}
 	}
+	current := slices.IndexFunc(shown, func(row levelRow) bool { return row.key == key })
 	if current < 0 {
-		return false, fmt.Errorf("session %s not found among its siblings", id)
+		return Placement{}, errArchivedRow(what, key)
 	}
-	step := 1
-	if delta < 0 {
-		step = -1
+	target := to
+	if to < 0 {
+		target = current + delta
 	}
-	for i := current + step; i >= 0 && i < len(siblings); i += step {
-		if siblings[i].archived && !includeArchived {
-			continue
-		}
-		target = i
-		break
+	switch {
+	case to >= len(shown):
+		return Placement{}, fmt.Errorf("position %d is past the last of the %d %ss at its level; positions start at 0", to, len(shown), what)
+	case target < 0:
+		return Placement{}, fmt.Errorf("%s already at the top of its level", what)
+	case target >= len(shown):
+		return Placement{}, fmt.Errorf("%s already at the bottom of its level", what)
 	}
-	if target < 0 {
-		return false, nil
+	moved := shown[current]
+	shown = slices.Insert(slices.Delete(shown, current, current+1), target, moved)
+	for i, slot := range slots {
+		rows[slot] = shown[i]
 	}
+	return Placement{Position: target, Siblings: len(shown)}, nil
+}
 
-	siblings[current], siblings[target] = siblings[target], siblings[current]
+func errArchivedRow(what, key string) error {
+	return fmt.Errorf("%s %s is archived; restore it before reordering", what, key)
+}
+
+// ReorderSession moves a session among the unarchived sessions sharing its
+// group and parent, delta rows along when to is negative and to position to
+// otherwise, in one transaction.
+func (s *Store) ReorderSession(id string, delta, to int) (Placement, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Placement{}, err
+	}
+	defer tx.Rollback()
+	siblings, err := levelRows(tx, `SELECT sibling.id, sibling.archived FROM sessions sibling
+		JOIN sessions moved ON moved.group_name = sibling.group_name AND moved.parent_id = sibling.parent_id
+		WHERE moved.id = ? ORDER BY sibling.sort_order, sibling.created_at`, id)
+	if err != nil {
+		return Placement{}, err
+	}
+	if len(siblings) == 0 {
+		return Placement{}, fmt.Errorf("session %s: %w", id, ErrSessionGone)
+	}
+	placed, err := placeRow(siblings, id, delta, to, "session")
+	if err != nil {
+		return Placement{}, err
+	}
 	ids := make([]string, len(siblings))
 	for i, sibling := range siblings {
-		ids[i] = sibling.id
+		ids[i] = sibling.key
 	}
-	if err := s.persistSessionOrder(ids); err != nil {
-		return false, err
+	if err := writeSessionOrder(tx, ids); err != nil {
+		return Placement{}, err
 	}
-	return true, nil
+	return placed, tx.Commit()
+}
+
+func levelRows(q rowsQuerier, query string, args ...any) ([]levelRow, error) {
+	rows, err := q.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var level []levelRow
+	for rows.Next() {
+		var row levelRow
+		if err := rows.Scan(&row.key, &row.hidden); err != nil {
+			return nil, err
+		}
+		level = append(level, row)
+	}
+	return level, rows.Err()
 }
 
 // SwapSessionOrder exchanges two sessions in the same group. The caller can
@@ -192,62 +221,55 @@ func writeSessionOrder(ex executor, ids []string) error {
 	return nil
 }
 
-// ReorderGroup moves a group one step among the groups sharing its
-// parent path, reporting whether anything moved. All groups are
-// renumbered to their current global order first so sibling swaps are
-// well-defined.
-func (s *Store) ReorderGroup(path string, delta int) (bool, error) {
+// ReorderGroup moves a group among the unarchived groups sharing its parent
+// path, delta rows along when to is negative and to position to otherwise, in
+// one transaction.
+func (s *Store) ReorderGroup(path string, delta, to int) (Placement, error) {
 	if path == "" {
-		return false, fmt.Errorf("cannot reorder the root group")
+		return Placement{}, fmt.Errorf("cannot reorder the root group")
 	}
-	if err := s.ensureGroup(path); err != nil {
-		return false, err
-	}
-	groups, err := s.Groups()
+	tx, err := s.db.Begin()
 	if err != nil {
-		return false, err
+		return Placement{}, err
 	}
-	parent := ""
-	if idx := strings.LastIndex(path, "/"); idx >= 0 {
-		parent = path[:idx]
+	defer tx.Rollback()
+	groups, err := levelRows(tx, `SELECT name, archived FROM groups ORDER BY sort_order, name`)
+	if err != nil {
+		return Placement{}, err
 	}
-	isSibling := func(name string) bool {
-		if parent == "" {
-			return !strings.Contains(name, "/")
-		}
-		rest, ok := strings.CutPrefix(name, parent+"/")
-		return ok && !strings.Contains(rest, "/")
+	// A group made under an archived one carries no flag of its own.
+	archived := make(map[string]bool, len(groups))
+	for _, group := range groups {
+		archived[group.key] = group.hidden
 	}
-
-	current, target := -1, -1
-	for i, g := range groups {
-		if g.Name == path {
-			current = i
-			break
-		}
+	if EffectivelyArchived(archived, path) {
+		return Placement{}, errArchivedRow("group", path)
 	}
-	if current < 0 {
-		return false, fmt.Errorf("group %s not found", path)
-	}
-	step := 1
-	if delta < 0 {
-		step = -1
-	}
-	for i := current + step; i >= 0 && i < len(groups); i += step {
-		if isSibling(groups[i].Name) {
-			target = i
-			break
+	var slots []int
+	var siblings []levelRow
+	for slot, group := range groups {
+		if parentPath(group.key) == parentPath(path) {
+			slots, siblings = append(slots, slot), append(siblings, group)
 		}
 	}
-	if target < 0 {
-		return false, nil
+	if !slices.ContainsFunc(siblings, func(group levelRow) bool { return group.key == path }) {
+		return Placement{}, ErrGroupNotFound
 	}
-
-	groups[current], groups[target] = groups[target], groups[current]
-	if err := s.persistGroupOrder(groups); err != nil {
-		return false, err
+	placed, err := placeRow(siblings, path, delta, to, "group")
+	if err != nil {
+		return Placement{}, err
 	}
-	return true, nil
+	for i, slot := range slots {
+		groups[slot] = siblings[i]
+	}
+	names := make([]string, len(groups))
+	for i, group := range groups {
+		names[i] = group.key
+	}
+	if err := writeGroupOrder(tx, names); err != nil {
+		return Placement{}, err
+	}
+	return placed, tx.Commit()
 }
 
 // SwapGroupOrder exchanges two groups with the same parent. siblingOrder
@@ -301,10 +323,21 @@ func (s *Store) persistGroupOrder(groups []Group) error {
 		return err
 	}
 	defer tx.Rollback()
-	for i, g := range groups {
-		if _, err := tx.Exec(`UPDATE groups SET sort_order = ? WHERE name = ?`, i, g.Name); err != nil {
+	names := make([]string, len(groups))
+	for i, group := range groups {
+		names[i] = group.Name
+	}
+	if err := writeGroupOrder(tx, names); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func writeGroupOrder(ex executor, names []string) error {
+	for i, name := range names {
+		if _, err := ex.Exec(`UPDATE groups SET sort_order = ? WHERE name = ?`, i, name); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }

@@ -16,6 +16,8 @@ type Services struct {
 	Keys    KeySaver
 	Presets Presets
 	Rebind  func() error
+	// Refresh installs the stored keys on the running sessions.
+	Refresh func() error
 }
 
 func (r SaveRequest) EffectName() string { return "settings save" }
@@ -36,8 +38,16 @@ func (r SaveRequest) Run(s Services) (uieffects.Result, error) {
 
 func (r KeysRequest) EffectName() string { return "key binding save" }
 
-// Run writes the changed key tables in list-then-session order.
-func (r KeysRequest) Run(s Services) (uieffects.Result, error) { return RunKeys(r, s.Keys) }
+// Run writes the changed key tables in list-then-session order. Committed
+// session keys reach the running sessions in the same job, so a quit waits
+// for them.
+func (r KeysRequest) Run(s Services) (uieffects.Result, error) {
+	result, err := RunKeys(r, s.Keys)
+	if result.SessionCommitted {
+		result.RefreshErr = s.Refresh()
+	}
+	return result, err
+}
 
 func (r PromptRequest) EffectName() string { return "saved prompt change" }
 

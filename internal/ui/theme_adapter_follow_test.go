@@ -78,7 +78,7 @@ func TestSettingsToggleResolvesAgainstTheReportedScheme(t *testing.T) {
 	m := followModel(t, "off", "catppuccin mocha")
 	report(m, true)
 	m.applyTestMsg(t, m.openSettings()())
-	m.settingsCard().State().Field = uisettings.FieldThemeAuto
+	m.settingsCard().State().Show(uisettings.FieldThemeAuto)
 	m.cycleSetting(1)
 	if got := uitheme.Current().Name; got != "catppuccin latte" {
 		t.Fatalf("theme = %q, want catppuccin latte", got)

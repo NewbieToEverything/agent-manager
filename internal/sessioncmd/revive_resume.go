@@ -22,7 +22,7 @@ type resumeOverride struct {
 // checkReviveResume admits a conversation the target's tool can resume by
 // id, saved where the target runs, and held by no other row of that tool.
 // The target's own conversation passes.
-func checkReviveResume(st *store.Store, sess store.Session, tool config.Tool, resume string) (resumeOverride, error) {
+func checkReviveResume(st *store.Store, sess store.Session, tool config.CLI, resume string) (resumeOverride, error) {
 	resume = strings.TrimSpace(resume)
 	if resume == "" {
 		return resumeOverride{}, nil
@@ -36,12 +36,11 @@ func checkReviveResume(st *store.Store, sess store.Session, tool config.Tool, re
 	if err := st.ConversationFreeExcept(sess.Tool, resume, sess.ID); err != nil {
 		return resumeOverride{}, err
 	}
-	profile, err := st.LaunchEnv(sess.Environment)
+	started, err := launch.Of(st, sess, tool)
 	if err != nil {
 		return resumeOverride{}, err
 	}
-	env := agentsession.Env(launch.Variables(profile, tool))
-	saved, err := agentsession.Saved(tool.SessionStore, tool.SessionReport, resume, agentsession.Launch{Cwd: sess.Cwd, Env: env, Profile: sess.Choice.Profile})
+	saved, err := tool.HasSaved(sess.Tool, resume, started)
 	if err != nil && !errors.Is(err, agentsession.ErrNoStore) {
 		return resumeOverride{}, fmt.Errorf("cannot check conversation %s: %w", resume, err)
 	}

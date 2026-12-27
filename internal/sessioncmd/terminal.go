@@ -9,7 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
@@ -68,7 +68,7 @@ func NewTerminalsWithBackend(backend *Backend, words Vocabulary) *Terminals {
 }
 
 func newTerminals(configDir string, words Vocabulary, newDriver func() (*tmux.Driver, error)) *Terminals {
-	return &Terminals{commands: commands{configDir: configDir, words: words, newDriver: newDriver, loadConfig: config.Default}}
+	return &Terminals{commands: commands{configDir: configDir, words: words, newDriver: newDriver, loadConfig: clis.Default}}
 }
 
 func (r *runtime) terminal(id string) (store.Session, error) {
@@ -83,7 +83,7 @@ func (r *runtime) terminal(id string) (store.Session, error) {
 	if err != nil {
 		return store.Session{}, err
 	}
-	if !r.cfg.Tools[sess.Tool].Shell {
+	if !r.cfg.IsTool(sess.Tool) {
 		return store.Session{}, fmt.Errorf("session %s is an agent, not a terminal", id)
 	}
 	if sess.Archived {
@@ -182,7 +182,7 @@ func (t *Terminals) List(sessionID string) ([]Terminal, error) {
 	}
 	terminals := make([]Terminal, 0)
 	for _, sess := range sessions {
-		if !runtime.cfg.Tools[sess.Tool].Shell {
+		if !runtime.cfg.IsTool(sess.Tool) {
 			continue
 		}
 		pane, running := panes[sess.ID]
@@ -205,7 +205,7 @@ func (t *Terminals) Create(sessionID string, opts CreateTerminalOptions) (Termin
 	if err != nil {
 		return Terminal{}, err
 	}
-	toolName, tool := runtime.cfg.ShellTool()
+	toolName, tool := runtime.cfg.Terminal()
 	nest := caller.ID != ""
 	if opts.Nest != nil {
 		nest = *opts.Nest
@@ -222,7 +222,7 @@ func (t *Terminals) Create(sessionID string, opts CreateTerminalOptions) (Termin
 	}
 	// A shell caller is a terminal itself, and nesting is one level, so the
 	// new shell joins it as a sibling instead of hanging under it.
-	callerIsShell := runtime.cfg.Tools[caller.Tool].Shell
+	callerIsShell := runtime.cfg.IsTool(caller.Tool)
 	parentID := ""
 	if nest {
 		parentID = caller.ID
@@ -268,7 +268,7 @@ func (t *Terminals) Create(sessionID string, opts CreateTerminalOptions) (Termin
 	}
 	launched, err := lifecycle.Launch(LaunchRequest{
 		Session:         sess,
-		Tool:            tool,
+		Tool:            tool.AsCLI(),
 		BaseCommand:     tool.Command,
 		BesideSessionID: besideID,
 	})
@@ -304,7 +304,7 @@ func (r *runtime) shellName(toolName, parentID string) (string, error) {
 // ShellName names a terminal after the session it hangs under, so a row
 // says which session opened it rather than four random digits. A terminal
 // with no session over it falls back to those digits, and one joining
-// terminals already named for that session counts up. Both the list's T
+// terminals already named for that session counts up. Both the list's t
 // and the terminal tools name through here, so a shell reads the same
 // whichever opened it.
 func ShellName(toolName, parentID, fallbackSuffix string, sessions []store.Session) string {

@@ -31,9 +31,9 @@ type spawnHost struct{ m *Model }
 func (m *Model) spawnHost() spawnHost { return spawnHost{m: m} }
 
 func (h spawnHost) ChoiceCaps(toolName string) spawn.Caps {
-	tool := h.m.services.cfg.Tools[toolName]
+	tool := h.m.services.cfg.CLIs[toolName]
 	return spawn.Caps{
-		Catalog:  tool.Catalog != "",
+		Catalog:  tool.Models != nil,
 		Profiles: tool.ProfileArgs != "",
 		Models:   tool.ModelArgs != "" || tool.ModelEnv != "",
 		Efforts:  tool.EffortArgs != "",
@@ -41,9 +41,10 @@ func (h spawnHost) ChoiceCaps(toolName string) spawn.Caps {
 }
 
 // ChoiceAnswer hands the choice a copy, so only the root's catalog
-// handlers change what the CLI answered.
+// handlers change what the CLI answered. It is the one for the environment
+// the session would launch under.
 func (h spawnHost) ChoiceAnswer(toolName string) *spawn.Answer {
-	answer := h.m.ledger.spawner.Answer(toolName)
+	answer := h.m.ledger.spawner.Answer(uilaunch.CatalogKey{Tool: toolName, Env: h.m.choiceEnv()})
 	if answer == nil {
 		return nil
 	}
@@ -110,7 +111,7 @@ func (p promptBox) ChipKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	return p.c.ChipKey(p.host, p.target, msg)
 }
 
-func (p promptBox) Type(msg tea.KeyMsg) tea.Cmd { return p.c.TypeKey(msg) }
+func (p promptBox) Type(msg tea.KeyMsg) tea.Cmd { return p.c.TypeKeyOn(p.host, msg) }
 
 func (p promptBox) Release() { p.c.Release() }
 
@@ -140,7 +141,7 @@ const formPromptMaxRows = 4
 // the form on the stack.
 func promptField() composer.Composer {
 	in := textarea.New()
-	in.CharLimit = 2000
+	in.CharLimit = 0
 	in.Placeholder = "first task (optional)"
 	in.ShowLineNumbers = false
 	in.SetPromptFunc(2, func(lineIndex int) string {
@@ -151,7 +152,7 @@ func promptField() composer.Composer {
 	})
 	in.FocusedStyle.CursorLine = lipgloss.NewStyle()
 	composer.HoldOpen(&in)
-	return composer.Composer{Input: in, MaxRows: formPromptMaxRows}
+	return composer.Composer{Input: in, CharLimit: composer.DefaultCharLimit, MaxRows: formPromptMaxRows}
 }
 
 // spawnDefaults are the root's launch inputs for a spawn into a group, read
@@ -213,7 +214,7 @@ func (m *Model) cachedSpawnWorktreeDefault(group string) bool {
 }
 
 func (m *Model) cachedEnabledToolNames() []string {
-	return m.services.cfg.EnabledAgentTools(m.cachedHiddenTools())
+	return m.services.cfg.EnabledCLIs(m.cachedHiddenTools())
 }
 
 // groupBase is the ref a spawn into group branches from: the nearest ancestor
@@ -392,8 +393,7 @@ func (m *Model) applyCachedFormDefaults() tea.Cmd {
 	if toolName == before || toolName == "" {
 		return nil
 	}
-	f.RestartChoice(m.spawnHost())
-	m.syncFormFieldWidths()
+	*f.Choice() = spawn.NewChoice(m.spawnHost(), toolName)
 	return m.ensureCatalog(toolName)
 }
 
@@ -438,7 +438,7 @@ func (m *Model) applyChoiceSave(request uilaunch.ChoiceSaveRequest, result uilau
 }
 
 func (m *Model) choiceSettingKeys() []string {
-	return choiceSettingKeys(slices.Sorted(maps.Keys(m.services.cfg.Tools)))
+	return choiceSettingKeys(slices.Sorted(maps.Keys(m.services.cfg.CLIs)))
 }
 
 // directoryPreflight is the read-only filesystem and repository seam a spawn

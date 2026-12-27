@@ -22,10 +22,10 @@ var followDuringPoll = func(p *Runner, sess *store.Session, agentAlive, paneGone
 // conversation only as it closes is read as well. paneGone says the
 // session's pane no longer exists.
 func (p *Runner) followConversation(sess *store.Session, agentAlive, paneGone bool) error {
-	style := p.reportStyles[sess.Tool]
-	followed, err := sessioncmd.FollowConversation(p.store, p.hooks, &p.conversations, *sess, style)
+	cli := p.clis[sess.Tool]
+	followed, err := sessioncmd.FollowConversation(p.store, p.hooks, &p.conversations, *sess, cli)
 	if err == nil && !agentAlive {
-		followed, err = sessioncmd.SettleConversation(p.store, p.hooks, followed, style, paneGone, 0)
+		followed, err = sessioncmd.SettleConversation(p.store, p.hooks, followed, cli, paneGone, 0)
 	}
 	if err != nil {
 		return ignoreDeletedSession(err)

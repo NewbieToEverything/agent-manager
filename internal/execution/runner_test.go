@@ -3,11 +3,12 @@ package execution
 import (
 	"context"
 	"errors"
-	"github.com/YoanWai/agent-manager/internal/store"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/store"
 )
 
 func TestRunCancellationClosesResults(t *testing.T) {
@@ -156,5 +157,60 @@ func TestBlockedSubscriberRetainsAnErrorUntilObserved(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("runtime did not resume snapshots")
+	}
+}
+
+func TestBlockedSubscriberRetainsSnapshotDeliveryErr(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	runner := New(Dependencies{}, Options{Interval: time.Hour})
+	started := make(chan struct{})
+	steps := make(chan Result)
+	results := runner.run(ctx, func() Result {
+		select {
+		case started <- struct{}{}:
+		case <-ctx.Done():
+			return Result{}
+		}
+		select {
+		case result := <-steps:
+			return result
+		case <-ctx.Done():
+			return Result{}
+		}
+	})
+	defer func() {
+		cancel()
+		for range results {
+		}
+	}()
+	firstErr := errors.New("first delivery failed")
+	secondErr := errors.New("second delivery failed")
+	for _, result := range []Result{
+		{Snapshot: Snapshot{Agents: AgentStats{Count: 1}, DeliveryErr: firstErr}},
+		{Snapshot: Snapshot{Agents: AgentStats{Count: 2}}},
+		{Snapshot: Snapshot{Agents: AgentStats{Count: 3}, DeliveryErr: secondErr}},
+	} {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("runtime stopped stepping")
+		}
+		steps <- result
+		runner.RequestRefresh()
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("runtime stopped stepping")
+	}
+	result := <-results
+	if result.Err != nil {
+		t.Fatalf("unexpected fatal err: %v", result.Err)
+	}
+	if result.Snapshot.Agents.Count != 3 {
+		t.Fatalf("snapshot count = %d, want newest snapshot (3)", result.Snapshot.Agents.Count)
+	}
+	if !errors.Is(result.Snapshot.DeliveryErr, firstErr) || !errors.Is(result.Snapshot.DeliveryErr, secondErr) {
+		t.Fatalf("DeliveryErr = %v, want both %v and %v", result.Snapshot.DeliveryErr, firstErr, secondErr)
 	}
 }

@@ -21,7 +21,7 @@ func TestSessionsCreatePresetPreservesLiteralInstructions(t *testing.T) {
 			t.Run(mode+"/"+strings.TrimSpace(task), func(t *testing.T) {
 				h := newSessionHarness(t)
 				if mode == "send" {
-					h.sessions.loadConfig = testConfigLoader(t, sessionConfig+"\n[tools.sender]\ncommand = \"cat\"\nprompt_mode = \"send\"\n")
+					h.sessions.loadConfig = testConfigLoader(t, sessionConfig+"\n[clis.sender]\ncommand = \"cat\"\nprompt_mode = \"send\"\n")
 				}
 				instructions := "- keep literal 界 ⇥␍\r\n\t  indented\n\n "
 				testenv.Must(t, h.store.SaveSessionPreset("", store.SessionPreset{Name: "project/reviewer", Instructions: instructions}))
@@ -114,7 +114,7 @@ func TestSessionsCreatePresetCatalogFailureDoesNotFallBack(t *testing.T) {
 
 func TestSessionsCreatePresetReadsFreshWithoutRewritingQueuedPrompt(t *testing.T) {
 	h := newSessionHarness(t)
-	h.sessions.loadConfig = testConfigLoader(t, sessionConfig+"\n[tools.sender]\ncommand = \"cat\"\nprompt_mode = \"send\"\nrevive_command = \"cat\"\n")
+	h.sessions.loadConfig = testConfigLoader(t, sessionConfig+"\n[clis.sender]\ncommand = \"cat\"\nprompt_mode = \"send\"\nrevive_command = \"cat\"\n")
 	preset := store.SessionPreset{Name: "project/reviewer", Instructions: "  old instructions\n"}
 	testenv.Must(t, h.store.SaveSessionPreset("", preset))
 	opts := CreateSessionOptions{Name: "old", Tool: "sender", Preset: preset.Name, Prompt: " \t task \n"}

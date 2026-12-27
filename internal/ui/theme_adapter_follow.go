@@ -17,12 +17,19 @@ func (m *Model) followColorScheme(msg uiterminal.SchemeMsg) tea.Cmd {
 	if msg.Light {
 		m.env.scheme = systheme.SchemeLight
 	}
+	if m.env.colorStartup.active {
+		return nil
+	}
+	return m.applyFollowedScheme(m.env.scheme)
+}
+
+func (m *Model) applyFollowedScheme(scheme systheme.Scheme) tea.Cmd {
 	if card, ok := surfaceOf[*uisettings.Surface](m); ok {
 		d := card.State()
 		if !d.ThemeAuto {
 			return nil
 		}
-		d.ShowTheme(uitheme.AutoName(d.ManualTheme, msg.Light))
+		d.ShowTheme(uitheme.Auto(d.ManualTheme, scheme))
 		return m.showPalette(uitheme.Palettes[d.ThemeIndex].Name)
 	}
 	if m.setupOpen() {
@@ -33,17 +40,25 @@ func (m *Model) followColorScheme(msg uiterminal.SchemeMsg) tea.Cmd {
 		return nil
 	}
 	stored := uitheme.Palettes[uitheme.Index(cache.Value(uisettings.ThemeSetting))].Name
-	return m.showPalette(uitheme.AutoName(stored, msg.Light))
+	return m.showPalette(uitheme.Auto(stored, scheme))
 }
 
-// liveScheme is the scheme the terminal last reported, or detect's answer
-// before any report arrives: once the terminal has spoken, a detection made
-// earlier or from the colors the manager set itself is stale.
+// resolveAutoScheme prefers a live report over desktop and sampled fallbacks.
+func (m *Model) resolveAutoScheme() systheme.Scheme {
+	return m.liveScheme(systheme.DetectOS)
+}
+
 func (m *Model) liveScheme(detect func() systheme.Scheme) systheme.Scheme {
 	if m.env.scheme != systheme.SchemeUnknown {
 		return m.env.scheme
 	}
-	return detect()
+	if scheme := detect(); scheme != systheme.SchemeUnknown {
+		return scheme
+	}
+	if m.env.hostScheme != systheme.SchemeUnknown {
+		return m.env.hostScheme
+	}
+	return systheme.DetectEnv()
 }
 
 // showPalette repaints the manager, the terminal and the agent panes in a
@@ -53,6 +68,6 @@ func (m *Model) showPalette(name string) tea.Cmd {
 		return nil
 	}
 	applyTheme(uitheme.Palettes[uitheme.Index(name)])
-	SyncTerminalColors()
+	m.syncTerminalColors()
 	return m.syncPaneTheme()
 }

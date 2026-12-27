@@ -1,15 +1,13 @@
-// Package hooks wires Claude Code hook events into status files: each
-// managed session gets AGENT_MANAGER_STATUS_FILE in its environment, and
-// the generated settings file makes Claude Code write its lifecycle state
-// there. The poller reads these files as a tier-1 status source, ahead of
-// the pane-regex heuristics.
+// Package hooks owns the manager's own directory of per-session files, the
+// status file above all: each session whose CLI has lifecycle hooks gets
+// AGENT_MANAGER_STATUS_FILE in its environment, and the CLI's hooks write its
+// state there. The poller reads these files as a tier-1 status source, ahead
+// of the pane-regex heuristics.
 package hooks
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -37,10 +35,6 @@ const EnvLaunch = "AGENT_MANAGER_LAUNCH"
 // runs under it, while its children and teammates inherit the value.
 const EnvAgentPID = "AGENT_MANAGER_AGENT_PID"
 
-// StatusSourceClaude is the status_source config value that enables this
-// package for a tool.
-const StatusSourceClaude = "claude-hooks"
-
 // Submitted is what a prompt going in reports. A hook of the user's can
 // still turn that prompt away, and nothing fires after one it turned away,
 // so only a later event shows a turn running on it.
@@ -58,84 +52,6 @@ func NewManager(configDir string) *Manager {
 // artifacts, like MCP registration configs.
 func (h *Manager) Dir() string {
 	return h.dir
-}
-
-type hookCommand struct {
-	Type    string `json:"type"`
-	Command string `json:"command"`
-}
-
-type hookMatcher struct {
-	Matcher string        `json:"matcher,omitempty"`
-	Hooks   []hookCommand `json:"hooks"`
-}
-
-type settingsFile struct {
-	Env   map[string]string        `json:"env"`
-	Hooks map[string][]hookMatcher `json:"hooks"`
-}
-
-// blockingNotifications are the Notification types that leave the turn
-// stuck on the user. The event also fires for the idle reminder, for
-// authentication and for background agents finishing, none of which
-// block, so the matcher names the two that do.
-const blockingNotifications = "permission_prompt|elicitation_dialog"
-
-func settingsContent(sessionID, launch, statusFile, trackCommand string) ([]byte, error) {
-	hook := func(matcher, command string) []hookMatcher {
-		return []hookMatcher{{Matcher: matcher, Hooks: []hookCommand{{Type: "command", Command: command}}}}
-	}
-	report := func(matcher, state string) []hookMatcher { return hook(matcher, statusCommand(state)) }
-	content := settingsFile{
-		// /background and the agent view rerun the conversation in Claude Code's daemon, under another session's environment.
-		Env: map[string]string{EnvSessionID: sessionID, EnvLaunch: launch, EnvStatusFile: statusFile},
-		Hooks: map[string][]hookMatcher{
-			"UserPromptSubmit": report("", Submitted),
-			// a background agent's tool use runs behind a dialog it did not open
-			"PreToolUse":  hook("*", toolCommand()),
-			"PostToolUse": hook("*", toolCommand()),
-			// fires as a question, permission or plan prompt opens; Notification only seconds later, and without the agent
-			"PermissionRequest": hook("*", askCommand()),
-			"Notification":      hook(blockingNotifications, noticeCommand()),
-			"Stop":              report("", status.Finished),
-			// every error type ends the turn without Stop: a usage limit, a signed-out or unpaid account, a failed request
-			"StopFailure": report("", status.Errored),
-			// compact fires SessionStart in the middle of an active turn
-			"SessionStart": report("startup|resume|clear", status.Idle),
-			"SessionEnd":   {{Hooks: []hookCommand{{Type: "command", Command: sessionEndCommand()}}}},
-		},
-	}
-	if trackCommand != "" {
-		content.Hooks["SessionStart"] = append(content.Hooks["SessionStart"],
-			hookMatcher{Hooks: []hookCommand{{Type: "command", Command: trackCommand}}})
-	}
-	return json.MarshalIndent(content, "", "  ")
-}
-
-// WriteSettings writes a session's hook settings file, refreshing it when
-// the wanted content changed (e.g. after an upgrade or a relaunch), and
-// returns its path. A trackCommand runs on every SessionStart to report the
-// conversation the session moved to.
-func (m *Manager) WriteSettings(id, launch, trackCommand string) (string, error) {
-	if err := os.MkdirAll(m.dir, 0o755); err != nil {
-		return "", err
-	}
-	wanted, err := settingsContent(id, launch, m.StatusFile(id), trackCommand)
-	if err != nil {
-		return "", err
-	}
-	path := m.SettingsFile(id)
-	existing, err := os.ReadFile(path)
-	if err == nil && bytes.Equal(existing, wanted) {
-		return path, nil
-	}
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", err
-	}
-	if err := os.WriteFile(path, wanted, 0o644); err != nil {
-		return "", err
-	}
-	return path, nil
 }
 
 func (m *Manager) SettingsFile(id string) string {

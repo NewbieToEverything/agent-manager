@@ -1,2 +1,5 @@
 # Fixtures are pane captures and golden frames compared byte for byte.
 **/testdata/** -text
+# Embedded in the binary, and the scripts written out for a CLI to load.
+clis/**/*.toml text eol=lf
+clis/**/*.ts text eol=lf

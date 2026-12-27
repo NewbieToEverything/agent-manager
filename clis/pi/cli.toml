@@ -1,0 +1,46 @@
+label = "Pi"
+command = "pi"
+icon = "\uE22C"
+# 0.84.3 is the first pi whose set_model stays in the session. Earlier
+# releases save every model the catalog asks about as the user's default.
+minimum_version = "0.84.3"
+session_id_flag = "--session-id"
+resume_by_id_command = "pi --session {id}"
+fork_command = "pi --fork {id} --session-id {new_id}"
+resume_picker_command = "pi --resume"
+revive_command = "pi --continue"
+catalog_command = "pi --mode rpc --no-session"
+model_args = "--model {model}"
+effort_args = "--thinking {effort}"
+# Pi shows a spinner for active work. A resting pane is a finished turn until
+# the user acknowledges it; a resumed conversation is already acknowledged.
+default_status = "finished"
+# The composer is a bare blank row between rules with no marker of its own;
+# pi draws its block cursor as a reverse-video space there and parks the
+# terminal caret on that cell. Zero width on purpose: any caret position on
+# the row is the prompt head, and text before the caret is what rules a
+# draft out.
+input_prefix = "^"
+# Start the activity region at the pane origin. Pane reflow then cannot look
+# like streaming output when Agent Manager attaches or detaches. The rows
+# that bound the composer are the plain rule and, since pi 0.85, the top
+# one with the spinner drawn inside it ("── ⠹ Working ───"); the arrow-step
+# head check reads either as the input box's edge rather than a draft.
+activity_cutoff = "(?ms)\\A.*^(?:─+[ \\t]+[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏][ \\t]+[^\\n]*?[ \\t]+)?─{8,}[ \\t]*$"
+chrome_line = "^[ \\t]*─{8,}[ \\t]*$"
+rules = [
+  { state = "idle", pattern = "(?ms)^[ \\t]*Resumed session[ \\t]*\\n[ \\t]*\\n─{8,}[ \\t]*\\n(?:[ \\t]*\\n)*─{8,}[ \\t]*(?:\\n[^\\n]*){2,5}[ \\t]*(?:\\n[ \\t]*)*\\z" },
+  { state = "waiting", pattern = "(?ms)^[ \\t]*Project trust[ \\t]*\\n.*\\n─{8,}[ \\t]*(?:\\n[ \\t]*)*\\z" },
+  { state = "errored", pattern = "(?ms)^[ \\t]*Error:[^\\n]*(?:\\n[ \\t]+[^ \\t\\n][^\\n]*){0,8}\\n[ \\t]*\\n─{8,}[ \\t]*\\n(?:[ \\t]*\\n)*─{8,}[ \\t]*(?:\\n[^\\n]*){2,5}[ \\t]*(?:\\n[ \\t]*)*\\z" },
+  { state = "errored", pattern = "(?ms)^[ \\t]*[^\\n]*rate limit reached[^\\n]*\\n[ \\t]*\\n─{8,}[ \\t]*\\n(?:[ \\t]*\\n)*─{8,}[ \\t]*(?:\\n[^\\n]*){2,5}[ \\t]*(?:\\n[ \\t]*)*\\z" },
+  { state = "waiting", pattern = "(?ms)\\?[ \\t]*\\n[ \\t]*\\n─{8,}[ \\t]*\\n(?:[ \\t]*\\n)*─{8,}[ \\t]*(?:\\n[^\\n]*){2,5}[ \\t]*(?:\\n[ \\t]*)*\\z" },
+  # The spinner sits on a line of its own above the composer, or since pi
+  # 0.85 inside the composer's top border ("── ⠹ Working ───"); custom
+  # editors keep the standalone shape, so both are live. The composer may
+  # hold a draft typed mid-turn.
+  { state = "working", pattern = "(?ms)^[ \\t]*(?:[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏][ \\t]+(?:Working|Running|Retrying|Compacting context|Auto-compacting|Context overflow detected, Auto-compacting|Summarizing branch)\\b[^\\n]*\\n[ \\t]*\\n─{8,}[ \\t]*|─+[ \\t]+[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏][ \\t]+(?:Working|Running|Retrying|Compacting context|Auto-compacting|Context overflow detected, Auto-compacting|Summarizing branch)\\b[^\\n]*)\\n(?:(?:[^─\\n][^\\n]*)?\\n)*─{8,}[ \\t]*(?:\\n[^\\n]*){2,5}[ \\t]*(?:\\n[ \\t]*)*\\z" },
+]
+
+[install]
+unix = "curl -fsSL https://pi.dev/install.sh | sh"
+windows_npm = "--ignore-scripts @earendil-works/pi-coding-agent"

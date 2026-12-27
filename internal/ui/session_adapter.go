@@ -422,16 +422,20 @@ func (m *Model) attachSelected() (tea.Model, tea.Cmd) {
 	return m, m.attachCmd(sess.ID)
 }
 
-// acknowledgeSelected marks the selected finished session idle and acked
-// without entering it.
+// acknowledgeSelected marks the selected finished or waiting session idle and
+// acked without entering it, and flags an idle one to come back to.
 func (m *Model) acknowledgeSelected() (tea.Model, tea.Cmd) {
 	sess, ok := m.selected()
 	id, apply := uilifecycle.Acknowledge(sess, ok)
+	flag := false
 	if !apply {
+		id, flag = uilifecycle.Flag(sess, m.isShell(sess.Tool), ok)
+	}
+	if !apply && !flag {
 		return m, nil
 	}
 	m.clearErr()
-	m.enqueueEffect(focusruntime.AckRequest{SessionID: id}, 0, false)
+	m.enqueueEffect(focusruntime.AckRequest{SessionID: id, Flag: flag}, 0, false)
 	return m, m.nextEffectCmd()
 }
 
@@ -537,7 +541,7 @@ func (m *Model) attachDone(msg attachDoneMsg) tea.Cmd {
 	// An agent that repainted the terminal background for itself leaves it on
 	// ours; the resume's WindowSizeMsg skips its own sync when the size is
 	// unchanged, so the detach restores the theme's here.
-	SyncTerminalColors()
+	m.syncTerminalColors()
 	// The attach client sized the window to the full terminal and tmux keeps
 	// that size on detach; pin it back to the current layout's box so the
 	// capture is not clipped on the right.
@@ -626,7 +630,7 @@ func (m *Model) handleDiffFileChecked(msg editorFileCheckedMsg) (tea.Model, tea.
 
 func (m *Model) launchEditor(editor uisession.Launch, returnTo editorReturnTarget) (tea.Model, tea.Cmd) {
 	if editor.Command == nil {
-		m.reportErr("no editor found: pick one in Settings > editor")
+		m.reportErr("no editor found: pick one in Settings > Sessions > editor")
 		return m, nil
 	}
 	m.clearErr()
@@ -665,7 +669,7 @@ func (m *Model) routeEditorMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			// The terminal comes back from an editor the way it comes back
 			// from an attach: painted in the editor's background, and
 			// without the mouse reporting focus mode armed on the way in.
-			SyncTerminalColors()
+			m.syncTerminalColors()
 			if m.focused() {
 				resume = tea.EnableMouseAllMotion
 			}
@@ -696,7 +700,7 @@ type launchOptions struct {
 	rollbackWorktree bool
 }
 
-func (m *Model) launchNewSession(sess store.Session, tool config.Tool, baseCommand string, opts launchOptions) error {
+func (m *Model) launchNewSession(sess store.Session, tool config.CLI, baseCommand string, opts launchOptions) error {
 	paneWidth, paneHeight := m.paneTargetSize()
 	launched, err := m.services.lifecycle.Launch(sessioncmd.LaunchRequest{
 		Session:          sess,

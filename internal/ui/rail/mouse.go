@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	multiClickWindow = 400 * time.Millisecond
+	MultiClickWindow = 400 * time.Millisecond
 	autoscrollEvery  = 90 * time.Millisecond
 )
 
@@ -33,11 +33,12 @@ func (m *Model) Mouse(msg tea.MouseMsg, frame Frame, ctx MouseContext) Decision 
 	case tea.MouseActionPress:
 		return m.mousePress(msg, frame, ctx)
 	case tea.MouseActionMotion:
-		if m.clickFocusKey != "" {
-			selection, ok := m.Hit(frame, msg, ctx)
-			if !ok || selection.key() != m.clickFocusKey {
-				m.clickFocusKey = ""
-			}
+		selection, ok := m.Hit(frame, msg, ctx)
+		if m.clickFocusKey != "" && (!ok || selection.key() != m.clickFocusKey) {
+			m.clickFocusKey = ""
+		}
+		if m.pressKey != "" && !m.searching && msg.Button == tea.MouseButtonLeft && ok && selection.key() != m.pressKey {
+			return m.liftPressedRow(msg, frame, ctx)
 		}
 		return Decision{Consumed: true}
 	case tea.MouseActionRelease:
@@ -48,7 +49,7 @@ func (m *Model) Mouse(msg tea.MouseMsg, frame Frame, ctx MouseContext) Decision 
 }
 
 func (m *Model) mousePress(msg tea.MouseMsg, frame Frame, ctx MouseContext) Decision {
-	m.clickFocusKey = ""
+	m.clickFocusKey, m.pressKey, m.doubleKey = "", "", ""
 	if msg.Button == tea.MouseButtonRight {
 		selection, ok := m.Hit(frame, msg, ctx)
 		if !ok || m.searching {
@@ -78,7 +79,7 @@ func (m *Model) mousePress(msg tea.MouseMsg, frame Frame, ctx MouseContext) Deci
 		now = time.Now()
 	}
 	key := selection.key()
-	double := !m.listClickAt.IsZero() && m.listClickKey == key && now.Sub(m.listClickAt) < multiClickWindow
+	double := !m.listClickAt.IsZero() && m.listClickKey == key && now.Sub(m.listClickAt) < MultiClickWindow
 	m.listClickAt, m.listClickKey = now, key
 	localY := msg.Y - ctx.BodyOriginY
 	if m.onHandle(msg.X, localY, selection, frame) {
@@ -94,6 +95,11 @@ func (m *Model) mousePress(msg tea.MouseMsg, frame Frame, ctx MouseContext) Deci
 	m.cursor = index
 	row := m.rows[index]
 	decision := previewSelectionDecision(previous != index, selection)
+	// Only a row that paints a handle can be dragged, so a press on the
+	// rest of it lifts the same rows the handle does.
+	if _, draggable := frame.Handles[key]; draggable {
+		m.pressKey = key
+	}
 	// A remote row's focus is an SSH attach that takes the terminal, which
 	// a single click should not start.
 	if !ctx.FullLayout && row.kind == SessionRow && row.host == "" {
@@ -106,6 +112,16 @@ func (m *Model) mousePress(msg tea.MouseMsg, frame Frame, ctx MouseContext) Deci
 		return decision
 	}
 	m.listClickAt = time.Time{}
+	if m.pressKey != "" {
+		// The second press may start a drag, so the double click waits for
+		// the release.
+		m.doubleKey = key
+		return decision
+	}
+	return m.doubleClick(row, selection, decision)
+}
+
+func (m *Model) doubleClick(row treeRow, selection Selection, decision Decision) Decision {
 	if row.folds() {
 		collapse := m.toggleCollapse()
 		collapse.SelectionChanged = decision.SelectionChanged
@@ -121,8 +137,11 @@ func (m *Model) mousePress(msg tea.MouseMsg, frame Frame, ctx MouseContext) Deci
 }
 
 func (m *Model) mouseRelease(msg tea.MouseMsg, frame Frame, ctx MouseContext) Decision {
-	key := m.clickFocusKey
-	m.clickFocusKey = ""
+	key, double := m.clickFocusKey, m.doubleKey
+	m.clickFocusKey, m.pressKey, m.doubleKey = "", "", ""
+	if double != "" {
+		key = double
+	}
 	if key == "" || m.searching {
 		return Decision{Consumed: true}
 	}
@@ -137,7 +156,41 @@ func (m *Model) mouseRelease(msg tea.MouseMsg, frame Frame, ctx MouseContext) De
 	previous := m.cursor
 	m.cursor = index
 	decision := previewSelectionDecision(previous != index, selection)
+	if double != "" {
+		return m.doubleClick(m.rows[index], selection, decision)
+	}
 	decision.Intent = Intent{Kind: Focus, Target: selection}
+	return decision
+}
+
+// ForgetPress drops a press whose release went to another surface, so a
+// later press the rail never sees cannot drag or click the old row.
+func (m *Model) ForgetPress() {
+	m.pressKey, m.clickFocusKey, m.doubleKey = "", "", ""
+}
+
+// liftPressedRow starts a drag of the row a press landed on once the
+// pointer reaches another row, so a click that wobbles inside its own row
+// still selects and focuses.
+func (m *Model) liftPressedRow(msg tea.MouseMsg, frame Frame, ctx MouseContext) Decision {
+	key := m.pressKey
+	m.pressKey, m.clickFocusKey, m.doubleKey, m.listClickAt = "", "", "", time.Time{}
+	index := m.rowIndex(key)
+	if index < 0 {
+		return Decision{Consumed: true}
+	}
+	// The wheel may have moved the cursor while the button was held, so the
+	// preview follows the row coming back under it.
+	previous, selection := m.cursor, m.rows[index].selection()
+	m.cursor = index
+	m.enterReorder(key)
+	m.reorder.fromBody = true
+	decision := m.reorderMouse(msg, frame, ctx)
+	if previous != index {
+		decision.SelectionChanged = true
+		decision.SelectionEffect = SelectionEffectPreview
+		decision.Selection = selection
+	}
 	return decision
 }
 
@@ -213,8 +266,9 @@ func (m Model) menuItemAt(x, y int, frame Frame) (int, bool) {
 	if x <= menu.Left || x >= menu.Left+menu.Width-1 {
 		return 0, false
 	}
-	index := y - menu.Top - 1
-	return index, index >= 0 && index < len(m.menu.items) && m.menu.items[index].label != ""
+	row := y - menu.Top - 1
+	index := row + frame.MenuFirst
+	return index, row >= 0 && row < menu.Height-2 && index < len(m.menu.items) && m.menu.items[index].label != ""
 }
 
 func (m *Model) reorderMouse(msg tea.MouseMsg, frame Frame, ctx MouseContext) Decision {
@@ -256,7 +310,7 @@ func (m *Model) reorderMouse(msg tea.MouseMsg, frame Frame, ctx MouseContext) De
 				return Decision{Consumed: true}
 			}
 			return Decision{Consumed: true, Mutations: []Mutation{request}}
-		case m.reorder.moved:
+		case m.reorder.moved || m.reorder.fromBody:
 			m.finishReorder()
 		default:
 			m.reorder.autoscroll.anchored = false
@@ -266,6 +320,11 @@ func (m *Model) reorderMouse(msg tea.MouseMsg, frame Frame, ctx MouseContext) De
 		selection, onRail := m.Hit(frame, msg, ctx)
 		if onRail && msg.Button == tea.MouseButtonLeft && selection.key() == m.reorder.key &&
 			m.onHandle(msg.X, msg.Y-ctx.BodyOriginY, selection, frame) {
+			if m.reorder.drop != nil {
+				// The last drop is still saving; its reply must not end this drag.
+				m.enterReorder(m.reorder.key)
+				return Decision{Consumed: true}
+			}
 			m.reorder.dragging = true
 			return Decision{Consumed: true}
 		}

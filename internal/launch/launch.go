@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/agentsession"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/mcpreg"
@@ -46,8 +47,8 @@ const ProactiveCoordinationNote = `Other agent sessions may be running beside yo
 
 const OnRequestCoordinationNote = `Other agent sessions may be running beside you in Agent Manager. Work with them only when the user asks: on your own, do not list, message, spawn or wait on sessions, or claim tasks from the shared list. When the user does ask, run "agent-manager help" in your shell for the subcommands.`
 
-func coordinationNote(toolName string, tool config.Tool, proactive bool) string {
-	if mcpreg.Style(toolName, tool.MCP) != mcpreg.StyleNone {
+func coordinationNote(tool config.CLI, proactive bool) string {
+	if tool.MCP != nil {
 		return ""
 	}
 	if proactive {
@@ -99,7 +100,7 @@ func Prompt(note, prompt string, autoNamed bool) string {
 // WithPrompt appends the first prompt to a tool's command, using the
 // tool's prompt flag when it has one. Tools that take their prompt as
 // typed input instead keep the bare command.
-func WithPrompt(tool config.Tool, command, prompt string) string {
+func WithPrompt(tool config.CLI, command, prompt string) string {
 	if prompt == "" || tool.PromptMode == "send" {
 		return command
 	}
@@ -130,8 +131,8 @@ type Plan struct {
 // session id launch with one, so a later revive resumes this exact
 // conversation rather than the directory's most recent one; tools without
 // the flag mint their own id, captured after launch by the poller.
-func Assemble(toolName string, tool config.Tool, rawPrompt string, autoNamed, proactive bool) Plan {
-	note := coordinationNote(toolName, tool, proactive)
+func Assemble(tool config.CLI, rawPrompt string, autoNamed, proactive bool) Plan {
+	note := coordinationNote(tool, proactive)
 	prompt := Prompt(note, rawPrompt, autoNamed)
 	plan := Plan{Command: WithPrompt(tool, tool.Command, prompt)}
 	if tool.PromptMode != "send" {
@@ -149,12 +150,12 @@ func Assemble(toolName string, tool config.Tool, rawPrompt string, autoNamed, pr
 }
 
 // AssembleResume opens conversation resumeID and types any prompt in once it is up.
-func AssembleResume(toolName string, tool config.Tool, rawPrompt, resumeID string, autoNamed, proactive bool) Plan {
+func AssembleResume(tool config.CLI, rawPrompt, resumeID string, autoNamed, proactive bool) Plan {
 	plan := Plan{Command: ReviveCommand(tool, resumeID), AgentSessionID: resumeID}
 	if rawPrompt == "" {
 		return plan
 	}
-	note := coordinationNote(toolName, tool, proactive)
+	note := coordinationNote(tool, proactive)
 	plan.PendingInputs = append([]string{Prompt(note, rawPrompt, autoNamed)}, notesAfter(rawPrompt, note, autoNamed)...)
 	return plan
 }
@@ -180,7 +181,7 @@ func notesAfter(rawPrompt, note string, autoNamed bool) []string {
 // would be the wrong conversation whenever sessions share a cwd. The id is
 // read from the agent CLI's own store rather than minted here, so it is
 // quoted for the shell the way a fork's {id} already is.
-func ReviveCommand(tool config.Tool, agentSessionID string) string {
+func ReviveCommand(tool config.CLI, agentSessionID string) string {
 	if agentSessionID != "" && tool.ResumeByIDCommand != "" {
 		return strings.ReplaceAll(tool.ResumeByIDCommand, "{id}", tmux.ShellQuote(agentSessionID))
 	}
@@ -193,14 +194,34 @@ func ReviveCommand(tool config.Tool, agentSessionID string) string {
 	return tool.Command
 }
 
-// Variables is the profile with the tool's own variables over it.
-func Variables(profile map[string]string, tool config.Tool) map[string]string {
+// Variables is the profile with the tool's own variables over it. Those carry
+// JSON config, which joins what the user keeps in the same variable.
+func Variables(profile map[string]string, tool config.CLI) (map[string]string, error) {
 	env := maps.Clone(profile)
 	if env == nil {
 		env = map[string]string{}
 	}
-	maps.Copy(env, tool.Env)
-	return env
+	for name, value := range tool.Env {
+		if err := mcpreg.MergeConfig(env, name, []byte(value)); err != nil {
+			return nil, err
+		}
+	}
+	return env, nil
+}
+
+// Of is where and how sess launches: its directory, its profile and the
+// variables it gets over the manager's own, which decide where its CLI keeps
+// its conversations.
+func Of(st *store.Store, sess store.Session, tool config.CLI) (agentsession.Launch, error) {
+	profile, err := st.LaunchEnv(sess.Environment)
+	if err != nil {
+		return agentsession.Launch{}, err
+	}
+	env, err := Variables(profile, tool)
+	if err != nil {
+		return agentsession.Launch{}, err
+	}
+	return agentsession.Launch{Cwd: sess.Cwd, Env: env, Profile: sess.Choice.Profile}, nil
 }
 
 // Environment resolves the shell command and environment a session
@@ -217,12 +238,12 @@ func Variables(profile map[string]string, tool config.Tool) map[string]string {
 // manager's own variables so it cannot unhook the session. The warning is
 // empty unless the tool's MCP registration timed out; the session then
 // starts without the agent-manager tools.
-func Environment(manager *hooks.Manager, toolName string, tool config.Tool, baseCommand, id, cwd string, launchedAt time.Time, profile map[string]string) (string, map[string]string, string, error) {
+func Environment(manager *hooks.Manager, toolName string, tool config.CLI, baseCommand, id, cwd string, launchedAt time.Time, profile map[string]string) (string, map[string]string, string, error) {
 	var warning string
-	if err := config.CheckSupported(toolName); err != nil {
+	if err := tool.CheckSupported(toolName); err != nil {
 		return "", nil, "", err
 	}
-	if err := config.CheckInstalled(baseCommand); err != nil {
+	if err := tool.CheckInstalled(baseCommand); err != nil {
 		return "", nil, "", err
 	}
 	if err := config.CheckVersion(tool); err != nil {
@@ -236,15 +257,17 @@ func Environment(manager *hooks.Manager, toolName string, tool config.Tool, base
 	}
 	stamp := store.LaunchStamp(launchedAt)
 	launch := strconv.FormatInt(stamp, 10)
-	env := Variables(profile, tool)
+	env, err := Variables(profile, tool)
+	if err != nil {
+		return "", nil, "", err
+	}
 	env[hooks.EnvSessionID], env[hooks.EnvLaunch] = id, launch
-	if toolName == "grok" {
-		// Grok's terminal theme leaves row backgrounds unpainted, and only its config file selects it.
-		if err := ensureGrokTerminalTheme(); err != nil {
+	if tool.Prepare != nil {
+		prepared, err := tool.Prepare(baseCommand)
+		if err != nil {
 			return "", nil, "", err
 		}
-		// A shared leader runs every session's shell under the environment of the session that started it.
-		baseCommand += " --no-leader"
+		baseCommand = prepared
 	}
 	if baseCommand == "" {
 		// Exporting into a shell launch replaces tmux's login shell with a
@@ -257,42 +280,45 @@ func Environment(manager *hooks.Manager, toolName string, tool config.Tool, base
 	if err := os.MkdirAll(manager.Dir(), 0o755); err != nil {
 		return "", nil, "", err
 	}
-	command, err := mcpreg.Apply(mcpreg.Style(toolName, tool.MCP), Executable(), manager.Dir(), agentCommand(baseCommand), env)
-	var timedOut *mcpreg.TimeoutError
-	if errors.As(err, &timedOut) {
-		// A CLI that stops answering must not keep the session from
-		// starting. It starts without the agent-manager tools, and no marker
-		// was written, so the next launch registers again.
-		command, err = agentCommand(baseCommand), nil
-		warning = timedOut.Error() + ": started without the agent-manager tools, will try again next time"
-	}
-	if err != nil {
-		return "", nil, "", err
-	}
-	if tracksConversations {
-		target := sessionreport.Target{Exe: Executable(), HooksDir: manager.Dir(), TelemetryFile: manager.TelemetryFile(id, stamp), Cwd: cwd}
-		command, err = sessionreport.Apply(tool.SessionReport, target, command, env)
+	command := agentCommand(baseCommand)
+	if tool.MCP != nil {
+		registered, err := mcpreg.Apply(tool.MCP, Executable(), manager.Dir(), command, env)
+		var timedOut *mcpreg.TimeoutError
+		if errors.As(err, &timedOut) {
+			// A CLI that stops answering must not keep the session from
+			// starting. It starts without the agent-manager tools, and no marker
+			// was written, so the next launch registers again.
+			registered, err = command, nil
+			warning = timedOut.Error() + ": started without the agent-manager tools, will try again next time"
+		}
 		if err != nil {
 			return "", nil, "", err
 		}
+		command = registered
 	}
-	agentFile := manager.AgentFile(id)
-	if tool.StatusSource != hooks.StatusSourceClaude {
-		return asAgentProcess(agentFile, stamp, command), env, warning, nil
+	target := sessionreport.Target{
+		CLI: toolName, Exe: Executable(), HooksDir: manager.Dir(), Cwd: cwd,
+		SettingsFile: manager.SettingsFile(id), StatusFile: manager.StatusFile(id), TelemetryFile: manager.TelemetryFile(id, stamp),
+		SessionID: id, Launch: launch, Tracks: tracksConversations,
 	}
-	trackCommand := ""
-	if tracksConversations && tool.SessionReport == sessionreport.StyleClaude {
-		trackCommand = sessionreport.HookCommand(Executable(), sessionreport.StyleClaude, "session_id") + " --source source"
+	if tool.Report != nil && tracksConversations {
+		reporting, err := tool.Report(target, command, env)
+		if err != nil {
+			return "", nil, "", err
+		}
+		command = reporting
 	}
-	settingsPath, err := manager.WriteSettings(id, launch, trackCommand)
-	if err != nil {
-		return "", nil, "", err
+	if tool.StatusHooks != nil {
+		hooked, err := tool.StatusHooks(target, command)
+		if err != nil {
+			return "", nil, "", err
+		}
+		if err := manager.Remove(id); err != nil {
+			return "", nil, "", err
+		}
+		command, env[hooks.EnvStatusFile] = hooked, target.StatusFile
 	}
-	if err := manager.Remove(id); err != nil {
-		return "", nil, "", err
-	}
-	env[hooks.EnvStatusFile] = manager.StatusFile(id)
-	return asAgentProcess(agentFile, stamp, command+" --settings "+tmux.ShellQuote(settingsPath)), env, warning, nil
+	return asAgentProcess(manager.AgentFile(id), stamp, command), env, warning, nil
 }
 
 // executablePath is settled as the process starts, while the binary it

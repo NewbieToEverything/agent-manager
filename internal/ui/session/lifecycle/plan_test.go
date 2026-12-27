@@ -114,6 +114,22 @@ func TestAcknowledgeKeepsAnArchivedRowsPreservedStatus(t *testing.T) {
 	}
 }
 
+func TestFlagTakesAnIdleAgentOnly(t *testing.T) {
+	t.Parallel()
+	idle := store.Session{ID: "a", Status: "idle"}
+	if id, ok := Flag(idle, false, true); !ok || id != "a" {
+		t.Fatalf("flag idle = %q %v, want the row", id, ok)
+	}
+	if _, ok := Flag(idle, true, true); ok {
+		t.Fatal("a shell has no turn to end a flag")
+	}
+	for _, sess := range []store.Session{{ID: "a", Status: "idle", Archived: true}, {ID: "a", Status: "dead"}, {ID: "a", Status: "working"}} {
+		if _, ok := Flag(sess, false, true); ok {
+			t.Fatalf("%+v should not be flagged", sess)
+		}
+	}
+}
+
 func TestSubgroupsListsOnlyThePathBelow(t *testing.T) {
 	t.Parallel()
 	groups := []string{"work", "work/api", "work/api/v2", "worker"}

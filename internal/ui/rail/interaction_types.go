@@ -35,6 +35,7 @@ type reorderState struct {
 	lift            int
 	key             string
 	dragging        bool
+	fromBody        bool
 	moved           bool
 	offset          int
 	connectionSwaps []Mutation
@@ -105,6 +106,8 @@ const (
 	NewConnection
 	CopyMenu
 	CopyValue
+	MoveUp
+	MoveDown
 )
 
 type Intent struct {
@@ -151,7 +154,9 @@ type Mutation struct {
 	Lift          int
 	OffsetDelta   int
 	Refresh       bool
-	FinishReorder bool
+	// FinishLift is the lift this request puts down, so a reply that lands
+	// after a new lift, even of the same row, leaves that lift alone.
+	FinishLift int
 }
 
 type AutoScrollRequest struct {

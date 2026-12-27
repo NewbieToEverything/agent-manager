@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/execution"
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/hooks"
@@ -34,7 +34,7 @@ func OpenLocal(profileDir, version string, driver *tmux.Driver) (*Local, error) 
 	if driver == nil {
 		return nil, errors.New("local application requires an explicit tmux driver")
 	}
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	if err != nil {
 		return nil, err
 	}

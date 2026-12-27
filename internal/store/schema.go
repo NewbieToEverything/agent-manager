@@ -165,6 +165,7 @@ CREATE TABLE IF NOT EXISTS settings (
 		`ALTER TABLE session_inbox ADD COLUMN unsubmitted_at INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE file_reservations ADD COLUMN glob TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE session_inbox ADD COLUMN submitted_at INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE sessions ADD COLUMN flagged INTEGER NOT NULL DEFAULT 0`,
 	}
 	for _, migration := range migrations {
 		if _, err := s.db.Exec(migration); err != nil {

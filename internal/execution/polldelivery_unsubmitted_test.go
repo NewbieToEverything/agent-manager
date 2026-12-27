@@ -139,9 +139,9 @@ func TestInboxRecordsAPasteLeftAtTheDeadlineAsUnsubmitted(t *testing.T) {
 func TestInboxHoldsTheQueueBehindALaunchInputLeftAtTheDeadline(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	m := buildModel(t)
-	sendMode := m.cfg.Tools["claude-stranded"]
+	sendMode := m.cfg.CLIs["claude-stranded"]
 	sendMode.PromptMode = "send"
-	m.cfg.Tools["claude-stranded"] = sendMode
+	m.cfg.CLIs["claude-stranded"] = sendMode
 	if err := m.spawnSession("claude-stranded", "worker", t.TempDir(), "", "rebase on main\n\nthen run the suite", false, false); err != nil {
 		t.Fatalf("spawn: %v", err)
 	}

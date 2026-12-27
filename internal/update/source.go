@@ -61,6 +61,10 @@ func DetectManager(execPath string) Manager {
 	case scoopManaged(slashPath):
 		// Scoop refuses to update an app while its binary is running.
 		return Manager{Name: "Scoop", channel: scoopChannel, Advice: "installed with Scoop. Close agent-manager, then run scoop update, then scoop update agent-manager. For a global install, add --global to the second command in an elevated PowerShell."}
+	case wingetManaged(execPath), wingetManaged(slashPath):
+		// winget deletes the old binary, and Windows refuses that while the
+		// manager or a live session's MCP server runs from it.
+		return Manager{Name: "winget", channel: wingetChannel, Advice: "installed with winget. Kill every live session, close agent-manager, then run winget upgrade --id YoanWai.AgentManager -e. For a machine-wide install, run it in an elevated PowerShell."}
 	case homebrewTree(slashPath) == "Caskroom":
 		return Manager{Name: "Homebrew", Command: []string{"brew", "upgrade", "--cask", "yoanwai/tap/agent-manager"}, env: brewRefreshEnv, channel: caskChannel}
 	case buildSource == "Homebrew" || homebrewTree(slashPath) != "":
@@ -112,6 +116,19 @@ func scoopLayout(path string) bool {
 		}
 	}
 	return false
+}
+
+// wingetPackage is the folder winget unpacks the package into, named after the
+// package and its source. winget download names a folder after the package and
+// version instead, and winget does not manage that copy.
+const wingetPackage = "yoanwai.agentmanager_microsoft.winget.source_8wekyb3d8bbwe"
+
+// wingetManaged matches that folder under any package root, and the alias
+// winget links to the binary, which is the path Windows reports for a process
+// started through it. An install made with --location has only the alias.
+func wingetManaged(path string) bool {
+	path = strings.ToLower(strings.ReplaceAll(path, `\`, "/"))
+	return strings.Contains(path, "/"+wingetPackage+"/") || strings.HasSuffix(path, "/winget/links/agent-manager.exe")
 }
 
 // homebrewTree reports which Homebrew install tree the path sits in:

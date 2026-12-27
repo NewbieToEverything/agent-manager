@@ -5,6 +5,15 @@ invariants live in [AGENTS.md](../AGENTS.md).
 
 ## Packages
 
+`clis/` holds one folder per agent CLI, and everything particular to that CLI is in it:
+
+- `cli.toml`: its commands, status rules and install lines.
+- `cli.go`: returns the definition with the steps the CLI has code for, filled into `config.Adapter`.
+- `conversation.go`, `models.go`, `mcp.go`, `launch.go`, `screen.go`: those steps, and only the ones the CLI needs. A script the CLI loads sits beside them (`clis/pi/extension.ts`).
+- `testdata/`: captures of its screens and answers.
+
+`clis/clis.go` lists the folders in picker order. The code under `internal/` holds a `config.CLI` value and asks it for a step by its field: a nil field is a step that CLI does not have. `clis/clis_names_test.go` fails when code there names a CLI, and lists the few files that may, such as help text. So another CLI is a folder and a line in the list. A comment may name the CLI that a shared rule was measured on.
+
 Under `internal/`:
 
 - `app`: assembles the local services and owns their lifetime.
@@ -27,7 +36,7 @@ Under `internal/`:
 - `ui/onboarding`: first-run setup, feature-owned surface, live preview, and saved-conversation import.
 - `ui/notices`: the messages panel, its notice list and release-note rendering.
 - `ui/notices/release`: the panel's runtime: release and feed checks, the what's-new greeting recorded in settings, and the self-update.
-- `ui/focus/watch`: the focused pane's watcher: control-mode client, polled fallback, pushed frames.
+- `ui/focus/watch`: the focused pane's watcher: control-mode client, polled fallback where a psmux client fails to open, pushed frames.
 - Runtime packages. Each holds one feature's state and the store, tmux, git and network work behind it. It answers a narrow `Root` the root adapts, and never imports `ui`:
   - `ui/settings/persist`: the cached stored values, the writes a save hands the effect lane, and the read-back a partial failure reconciles from.
   - `ui/launchhint/install`: the copy a refused launch shows, and the installer the setup-step card types into a shell tab, the status that shell records, and the launch retried once the binary is on PATH.
@@ -43,22 +52,22 @@ Under `internal/`:
 - `ui/presentation`: pure text helpers shared by `ui` and its feature packages.
 - `ui/surface`: the surface stack's contract, a leaf a feature package implements to put its own screen on the root's stack. `ui/help`, `ui/review`, `ui/notices`, `ui/onboarding`, `ui/connections`, `ui/settings`, `ui/dialogs`, `ui/geometry`, `ui/focus`, `ui/spawn` and `ui/quick` do. See [Decisions](#decisions).
 - `store`: SQLite state: sessions, groups, settings, inbox, tasks, reservations.
-- `sqliteuri` builds read-only file URIs for both the profile and agent session databases.
+- `sqliteuri` opens existing databases read-only, the profile's and the ones agent CLIs keep.
 - `tmux`: the `Driver` on the dedicated socket, the control-mode client, bindings, attach.
 - `status`: classifies pane output into agent states.
-- `config`: built-in tool definitions and CLI install.
+- `config`: the form a CLI folder fills (`CLI`, `Adapter`), the built-in tools, and the install and version checks.
 - `catalog`: asks each agent CLI for its models, efforts and profiles. `catalog/value`: what it answered.
 - `launch`: builds the shell command and environment for a managed session.
-- `agentsession`, `conversation`, `sessionreport`: find and track the conversation an agent is on.
-- `hooks`: Claude Code hook events written to status files.
-- `mcpreg`: registers the MCP server in spawned sessions.
+- `agentsession`, `conversation`, `sessionreport`: what the CLI folders share to find and track the conversation an agent is on.
+- `hooks`: the manager's directory of per-session files, such as the status a CLI's lifecycle hooks write.
+- `mcpreg`: runs a CLI's registration of the MCP server, once and within a time limit.
 - `git`: git subprocesses and filesystem discovery. `git/value`: pure scope, repo and file values.
 - `diff`: loads changed files through `git`. `diff/model`: pure diff and line models.
 - `keybind`: key names and their spellings per surface.
 - `clipboard`, `notify`, `termseq`, `systheme`, `sysstat`: clipboard, notifications, terminal escapes, OS theme, host stats.
 - `update`, `feed`, `report`: release checks, message feed, bug and feature reports.
-- `atomicfile`, `deps`, `pwsh`, `proctree`, `wsl`: small helpers for file writes, install hints, PowerShell, Windows processes, WSL detection.
-- `testenv`, `testfixture`: test helpers.
+- `atomicfile`, `deps`, `jsonc`, `pwsh`, `proctree`, `wsl`: small helpers for file writes, install hints, JSON with comments, PowerShell, Windows processes, WSL detection.
+- `testenv`, `testfixture`, `clitest`: test helpers, the last one for the CLI folders.
 
 ## Rules CI enforces
 

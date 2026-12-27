@@ -36,12 +36,19 @@ func (r ProbeRequest) Run(s Services) (uieffects.Result, error) {
 	return nil, s.prober().Probe(r.SessionID)
 }
 
-// AckRequest clears the unread mark a finished session left.
-type AckRequest struct{ SessionID string }
+// AckRequest clears the unread mark a finished session left, or with Flag
+// marks an idle one to come back to.
+type AckRequest struct {
+	SessionID string
+	Flag      bool
+}
 
 func (AckRequest) EffectName() string { return "focus or attach" }
 
 func (r AckRequest) Run(s Services) (uieffects.Result, error) {
+	if r.Flag {
+		return nil, s.prober().Flag(r.SessionID)
+	}
 	return nil, s.prober().Ack(r.SessionID)
 }
 

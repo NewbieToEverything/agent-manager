@@ -1,0 +1,110 @@
+label = "Claude Code"
+command = "claude"
+# Claude Code names the conversation in this variable for Bash, hooks and MCP
+# servers, and an MCP server keeps the one it was started with.
+conversation_env = "CLAUDE_CODE_SESSION_ID"
+# /background, `claude --bg` and the agent view start this one process, which
+# serves every session's background conversations.
+daemon = ["claude", "daemon", "run"]
+icon = "\uEC82"
+# revive (v) launches a new session with this id, so it can later resume
+# that exact conversation regardless of what else ran in the directory
+session_id_flag = "--session-id"
+resume_by_id_command = "claude --resume {id}"
+resume_picker_command = "claude --resume"
+fork_command = "claude --resume {id} --fork-session --session-id {new_id} --name {name}"
+# fallback when a session predates id tracking: resumes the last conversation there
+revive_command = "claude --continue"
+# safe mode keeps hooks and MCP servers out of the probe
+catalog_command = "claude -p --input-format stream-json --output-format stream-json --verbose --safe-mode --no-session-persistence"
+model_args = "--model {model}"
+effort_args = "--effort {effort}"
+# hooks report status events directly; the pane rules below stay as fallback
+default_status = "idle"
+activity_cutoff = "(?m)^❯"
+turn_end = "^[✻✳✶✽✢·✦✧+*] \\S+ for \\d.*$"
+# the effort badge sits right-aligned above the composer while a prompt is typed
+chrome_line = "^\\s*[─q]{4,}.*$|^[\\s─q]*$|^\\s*✔ Update installed · .*$|^\\s*tmux focus-events off · .*$|^\\s*new task\\? /clear to save .*$|^\\s*(?:[○◐●◉◈]|effort:) \\S+ · /effort$|^\\s*(?:✦|effort:) ultracode · "
+# a prompt echo or queued message owns its wrapped rows and the send-now
+# hint; the spinner owns the tip, effort badge and notices drawn under it;
+# the welcome logo owns the version, model and directory beside it
+chrome_block = "^❯ |^[✻✳✶✽✢·✦✧+*] (?:\\S+…|\\S[^…]*… \\()|^\\s*▐▛███▛█ "
+# Esc cuts a turn short with the interrupt banner, or on a question dialog
+# with the decline; neither fires a hook
+blocked_line = "Interrupted ·|^[●⏺] (?:User declined to answer questions|Declined to answer Claude's questions)"
+# recap blocks ("※ recap: …") and notices ("∷ Remote Control doesn’t show …")
+# render below the turn-end summary
+trailing_note = "^[※∷]"
+# a question dialog draws its selected option on the composer's own row
+# ("❯ 1. Spaces"), where a numbered draft would sit; this footer under it
+# is what tells the two apart; on the free-text row vim mode leads it with
+# the editor mode ("-- INSERT -- · Enter to select")
+dialog_footer = "(?m)^(?:.* · )?Enter to select\\b"
+# the composer is a ❯ row at the left edge right under its top border; every
+# dialog, the transcript view and the startup screens draw something else
+# there, and so does shell mode (!), which would run a message as a command
+input_box = "(?m)^[─q]{4,}.*\\n❯"
+# a permission ask replaces the composer and indents its selected option
+# one column, so the prompt echo stays the newest cutoff and the question
+# sits below it; the trust dialog asks before any composer exists and
+# runs its question into a parenthetical on the same row
+dialog_question = "(?m)^ (?:Quick safety check: )?((?:Do you want|Is this a project)[^?\\n]*\\?)"
+# work that outlives its turn and reports back, drawn in the shape of a
+# turn-end summary: background agents and dynamic workflows ("✻ Waiting for
+# 2 background agents and 1 dynamic workflow to finish") and a slow MCP call
+# moved to the background ("· 1 MCP task still running"). Shells and
+# monitors can outlive their use, so they do not count, and neither does a
+# mixed "· 2 background tasks still running", which names no kind.
+# The groups count agents and workflows, which each print a line when they
+# end ("● Agent "Run tests" finished · 9s", "⏺ Dynamic workflow "…" completed");
+# the line is redrawn only when the count changes, so an agent whose report
+# woke the main agent can end after that turn with no newer summary below.
+busy_line = "^[✻✳✶✽✢·✦✧+*] (?:Waiting for (\\d+) (?:background agents?(?: and (\\d+) dynamic workflows?)?|dynamic workflows?) to finish|.* · \\d+ MCP tasks? still running)"
+busy_done = "^[●⏺] (?:Agent|Dynamic workflow) \""
+# a usage/rate-limit banner sits above the turn-end summary
+limit_line = "(?m)You've hit your .+limit"
+# every message and tool call opens on a bullet at the left edge; the
+# glyph is ⏺ on current Claude Code and ● on older releases
+message_start = "^[●⏺] "
+# a tool call's result is drawn under this glyph, Claude Code's alone:
+# the box-drawing characters a table is built from open content rows too
+tool_result = "^\\s*⎿"
+# a submitted prompt echoes into the transcript on its own ❯ line
+user_echo = "^❯ "
+# the composer's placeholder while messages sit queued, and the example a
+# new session opens on; without it the wording reads back as a typed draft
+# where no faint pen marks it, as under NO_COLOR
+input_placeholder = "^(?:Press up to (?:edit queued messages|select a queued message)|Try \"[^\"]+\"$)"
+rules = [
+  # selection dialogs (trust prompt, permission asks, questions) block on the user;
+  # a live dialog indents at most one column, while a message quoting one sits
+  # under its bullet at two or more
+  # 2.1.341 put the key hints in lower case
+  { state = "waiting", pattern = "(?m)^[ \\x{A0}]?[Ee]nter to confirm" },
+  { state = "waiting", pattern = "(?m)^[ \\x{A0}]?❯[ \\x{A0}]+\\d+\\." },
+  # a multi-select or multi-question dialog keeps this tab bar on every
+  # screen, its Submit row and review screen included, which carry neither
+  # a numbered selected option nor always a footer
+  { state = "waiting", pattern = "(?m)^←  .*✔ Submit  →" },
+  # an MCP server's elicitation dialogs (a form, a URL to open) start their
+  # title this way, and a narrow pane wraps or cuts the rest; they indent two
+  # columns like a quote, so the top border at column 0, which no message
+  # draws, marks one live
+  { state = "waiting", pattern = "(?m)^[─q]{4,}.*\\n  MCP server\\s+“" },
+  # since 2.1.339 a question dialog indents like a quote too, under a title
+  # row ("Ask · Pet", or a tab per question) that plan mode puts below the
+  # plan's path
+  { state = "waiting", pattern = "(?m)^[─q]{4,}.*\\n(?:  Planning: (?:.+\\n)+\\s*\\n)?  Ask(?: · |  )" },
+  # the fullscreen renderer's plan approval, under a top border of its own
+  { state = "waiting", pattern = "(?m)^▔{4,}.*\\n   Ready to code\\?" },
+  # spinner row of an active turn, any duration format:
+  # "✳ Drizzling… (6s · thinking)" / "✽ Zigzagging… (3m 18s · ↓ 1.4k tokens)"
+  # "✽ Compacting conversation… (23s · ↓ 1.6k tokens)"
+  { state = "working", pattern = "(?m)^[✻✳✶✽✢·✦✧+*] \\S[^…\\n]*… \\(" },
+  { state = "working", pattern = "esc to interrupt" },
+  { state = "errored", pattern = "(?im)^\\s*error:" },
+]
+
+[install]
+unix = "curl -fsSL https://claude.ai/install.sh | bash"
+windows = "irm https://claude.ai/install.ps1 | iex"

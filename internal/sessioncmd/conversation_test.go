@@ -116,12 +116,12 @@ func TestConversationOwnerNamesTheSessionThatReportedIt(t *testing.T) {
 		"hand-started": "",
 		"":             "",
 	} {
-		t.Setenv(EnvConversation, conversation)
+		t.Setenv(shippedCLI(t, "claude").ConversationEnv, conversation)
 		if got := ConversationOwner(configDir); got != want {
 			t.Errorf("owner of %q = %q, want %q", conversation, got, want)
 		}
 	}
-	t.Setenv(EnvConversation, "conv-one")
+	t.Setenv(shippedCLI(t, "claude").ConversationEnv, "conv-one")
 	if got := ConversationOwner(filepath.Join(t.TempDir(), "no-state")); got != "" {
 		t.Fatalf("owner without a state database = %q, want none", got)
 	}
@@ -204,7 +204,7 @@ func TestTrackConversationOutsideThePaneOwnsTheConversation(t *testing.T) {
 		t.Fatalf("row is on %q, want it untouched", got)
 	}
 	for conversation, want := range map[string]string{"background": "abcd1234", "before-revive": "abcd1234", "other-tool": ""} {
-		t.Setenv(EnvConversation, conversation)
+		t.Setenv(shippedCLI(t, "claude").ConversationEnv, conversation)
 		if got := ConversationOwner(configDir); got != want {
 			t.Errorf("owner of %q = %q, want %q", conversation, got, want)
 		}
@@ -243,7 +243,7 @@ func TestTrackConversationOutsideThePaneFollowsAClear(t *testing.T) {
 		t.Fatalf("a /clear from a replaced launch moved the row onto %q", got)
 	}
 	for _, conversation := range []string{"forked", "cleared", "cleared-before-revive"} {
-		t.Setenv(EnvConversation, conversation)
+		t.Setenv(shippedCLI(t, "claude").ConversationEnv, conversation)
 		if got := ConversationOwner(configDir); got != "abcd1234" {
 			t.Errorf("owner of %q = %q, want abcd1234", conversation, got)
 		}
@@ -331,12 +331,12 @@ func TestSettleConversationIgnoresAHermesTypedIntoThePaneAfterTheAgent(t *testin
 	ended := time.Now().Add(time.Minute)
 	testenv.Must(t, os.Chtimes(agentFile, ended, ended))
 	writeHermesCrumb(t, hermesHome, sess.Cwd, "20261008_024330_09db2f", ended.Add(30*time.Second))
-	settled, err := SettleConversation(st, manager, sess, "hermes", false, 0)
+	settled, err := SettleConversation(st, manager, sess, shippedCLI(t, "hermes"), false, 0)
 	if err != nil || settled.AgentSessionID != "20261008_005433_0c8868" || storedConversation(t, st, sess.ID) != "20261008_005433_0c8868" {
 		t.Fatalf("hand-typed hermes = %q, %v; want the row left alone", settled.AgentSessionID, err)
 	}
 	writeHermesCrumb(t, hermesHome, sess.Cwd, "20261008_005341_0d388a", ended.Add(-100*time.Millisecond))
-	settled, err = SettleConversation(st, manager, sess, "hermes", false, 0)
+	settled, err = SettleConversation(st, manager, sess, shippedCLI(t, "hermes"), false, 0)
 	if err != nil || settled.AgentSessionID != "20261008_005341_0d388a" {
 		t.Fatalf("the agent's own close = %q, %v; want its conversation", settled.AgentSessionID, err)
 	}

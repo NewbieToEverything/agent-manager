@@ -39,6 +39,21 @@ func ModelNote(h ChoiceHost, toolName string, st Styles) (string, bool) {
 	return "", true
 }
 
+// Note is ModelNote, led by the pick that stands until the list is in.
+func (ch *Choice) Note(h ChoiceHost, toolName string, st Styles) (string, bool) {
+	note, listed := ModelNote(h, toolName, st)
+	made, stands := ch.standing()
+	if listed || !stands {
+		return note, listed
+	}
+	for _, value := range []string{made.Profile, made.Effort, choiceModelKey(made)} {
+		if value != "" {
+			note = st.Value.Render(value) + st.Subtle.Render(" · ") + note
+		}
+	}
+	return note, false
+}
+
 func (ch *Choice) EffortRow(h ChoiceHost, toolName string, st Styles) (value string, shown, active bool) {
 	chrome := presentation.ChromeFor(st.GlyphMode)
 	state, supported := choiceAnswer(h, toolName)

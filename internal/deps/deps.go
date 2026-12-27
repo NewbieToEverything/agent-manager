@@ -1,7 +1,8 @@
 // Package deps reports how to install the external tools agent-manager runs,
 // so a missing binary names the command that fixes it instead of a bare
-// "not found in PATH". Agent CLIs use the vendor's portable installer;
-// tmux and git use the package manager on this machine.
+// "not found in PATH". Agent CLIs use the vendor's portable installer, which
+// their own folder names; tmux and git use the package manager on this
+// machine.
 package deps
 
 import (
@@ -47,95 +48,99 @@ var windowsPackages = map[string]string{
 	"pwsh": "winget install --id Microsoft.PowerShell -e",
 }
 
-// official is the vendor installer for a built-in agent CLI. It is the same
-// command on macOS, Linux, and WSL, and it wins over a package manager
-// that would guess `brew install claude`.
-var official = map[string]string{
-	"claude":       "curl -fsSL https://claude.ai/install.sh | bash",
-	"cmd":          unixNpm("cmd", "command-code"),
-	"codex":        "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
-	"muse":         "curl -fsSL https://dev.meta.ai/install.sh | bash",
-	"omp":          "curl -fsSL https://omp.sh/install | sh",
-	"grok":         "curl -fsSL https://x.ai/cli/install.sh | bash",
-	"gemini":       unixNpm("gemini", "@google/gemini-cli"),
-	"agy":          "curl -fsSL https://antigravity.google/cli/install.sh | bash",
-	"opencode":     unixOpencode(),
-	"cursor-agent": "curl https://cursor.com/install -fsS | bash",
-	"kiro-cli":     "curl -fsSL https://cli.kiro.dev/install | bash",
-	"copilot":      "curl -fsSL https://gh.io/copilot-install | bash",
-	"hermes":       "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash",
-	"pi":           "curl -fsSL https://pi.dev/install.sh | sh",
+// windowsPrograms are the vendor installers for what the manager itself runs
+// on native Windows.
+var windowsPrograms = map[string]string{
+	"psmux": "winget install --id marlocarlo.psmux -e",
 }
 
-// windowsOfficial replaces official on native Windows, where the curl
-// installers do not run. A tool missing here has no Windows recipe.
-var windowsOfficial = map[string]string{
-	"claude":       "irm https://claude.ai/install.ps1 | iex",
-	"cmd":          windowsNpm("command-code"),
-	"codex":        "& ([scriptblock]::Create((irm https://chatgpt.com/codex/install.ps1)))",
-	"gemini":       windowsNpm("@google/gemini-cli"),
-	"agy":          "irm https://antigravity.google/cli/install.ps1 | iex",
-	"grok":         "irm https://x.ai/cli/install.ps1 | iex",
-	"hermes":       "& ([scriptblock]::Create((irm https://hermes-agent.nousresearch.com/install.ps1))) -NonInteractive -Branch main",
-	"muse":         "irm https://dev.meta.ai/install.ps1 | iex",
-	"omp":          "irm https://omp.sh/install.ps1 | iex",
-	"opencode":     windowsNpm("@opencode/cli"),
-	"pi":           windowsNpm("--ignore-scripts @earendil-works/pi-coding-agent"),
-	"psmux":        "winget install --id marlocarlo.psmux -e",
-	"cursor-agent": "irm 'https://cursor.com/install?win32=true' | iex",
-	"kiro-cli":     "irm 'https://cli.kiro.dev/install.ps1' | iex",
-	"copilot":      "winget install --id GitHub.Copilot -e",
-}
-
-// shown is the one line the setup dialog prints and copies for a recipe
-// that runs as a script, which would fill the card with shell.
-var shown = map[string]string{
-	"cmd":      "npm install -g command-code",
-	"gemini":   "npm install -g @google/gemini-cli",
-	"opencode": "curl -fsSL https://opencode.ai/v2/install | bash",
-}
-
-func installers(goos string) map[string]string {
-	if goos == "windows" {
-		return windowsOfficial
-	}
-	return official
-}
-
-func Hint(tool string) string {
-	return hint(runtime.GOOS, tool)
+// Recipe is how a program's vendor has it installed. It wins over a package
+// manager, which would guess at a package sharing the program's name.
+type Recipe struct {
+	// Unix is the vendor's one line. It is the same command on macOS, Linux,
+	// and WSL.
+	Unix string `toml:"unix"`
+	// UnixRun stands in for Unix when its installer leaves the program at
+	// UnixLeaves, off the PATH: the script runs it and links the program on.
+	UnixRun    string `toml:"unix_run"`
+	UnixLeaves string `toml:"unix_leaves"`
+	// Windows is the vendor's line for PowerShell, where the curl installers
+	// do not run.
+	Windows string `toml:"windows"`
+	// NPM is the package to install where the vendor has no line above, and
+	// WindowsNPM the package with its flags on Windows alone.
+	NPM        string `toml:"npm"`
+	WindowsNPM string `toml:"windows_npm"`
 }
 
 // Command is the install command the setup dialog offers to run, empty
-// when there is none to offer. Only the agent CLIs with a vendor
-// installer have one: a package-manager line is built from the tool's
-// own command name, so for a custom tool it would install whatever
-// package happens to share that name. Those stay a suggestion to read.
-func Command(tool string) string {
-	return installers(runtime.GOOS)[tool]
+// when there is none to offer. Only a program with a vendor installer has
+// one: a package-manager line is built from the program's own command name,
+// so for a custom CLI it would install whatever package happens to share
+// that name. Those stay a suggestion to read.
+func (r Recipe) Command(binary string) string {
+	return r.command(runtime.GOOS, binary)
+}
+
+func (r Recipe) command(goos, binary string) string {
+	if goos == "windows" {
+		switch {
+		case r.Windows != "":
+			return r.Windows
+		case r.WindowsNPM != "":
+			return windowsNpm(r.WindowsNPM)
+		case r.NPM != "":
+			return windowsNpm(r.NPM)
+		}
+		return windowsPrograms[binary]
+	}
+	switch {
+	case r.UnixRun != "":
+		return unixPublish(r.UnixRun, r.UnixLeaves, binary)
+	case r.Unix != "":
+		return r.Unix
+	case r.NPM != "":
+		return unixNpm(binary, r.NPM)
+	}
+	return ""
 }
 
 // Shown is the install command as the dialog prints and copies it: the
-// vendor's one line, where Command may be the script that carries it out.
-func Shown(tool string) string {
-	return shownCommand(runtime.GOOS, tool)
+// vendor's one line, where Command may be the script that carries it out,
+// which would fill the card with shell.
+func (r Recipe) Shown(binary string) string {
+	return r.shown(runtime.GOOS, binary)
 }
 
-func shownCommand(goos, tool string) string {
-	if goos != "windows" && shown[tool] != "" {
-		return shown[tool]
+func (r Recipe) shown(goos, binary string) string {
+	switch {
+	case goos != "windows" && r.Unix != "":
+		return r.Unix
+	case goos != "windows" && r.NPM != "":
+		return "npm install -g " + r.NPM
 	}
-	return installers(goos)[tool]
+	return r.command(goos, binary)
 }
 
-func hint(goos, tool string) string {
-	if command := shownCommand(goos, tool); command != "" {
+// Hint names the command that installs binary, or the package manager that
+// would.
+func (r Recipe) Hint(binary string) string {
+	return r.hint(runtime.GOOS, binary)
+}
+
+func (r Recipe) hint(goos, binary string) string {
+	if command := r.shown(goos, binary); command != "" {
 		return "install it with: " + command
 	}
-	if command := installCommand(goos, tool); command != "" {
+	if command := installCommand(goos, binary); command != "" {
 		return "install it with: " + command
 	}
-	return "install " + tool + " with your package manager"
+	return "install " + binary + " with your package manager"
+}
+
+// Hint is Recipe.Hint for a program no CLI folder describes.
+func Hint(tool string) string {
+	return Recipe{}.Hint(tool)
 }
 
 func installCommand(goos, tool string) string {

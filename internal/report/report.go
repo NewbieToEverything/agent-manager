@@ -6,6 +6,7 @@
 package report
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -21,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
@@ -284,15 +286,15 @@ func (r *Reporter) gather(sessionID string) (Context, error) {
 	if err != nil {
 		return Context{}, err
 	}
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	if err != nil {
 		return Context{}, err
 	}
-	tool := cfg.Tools[toolName]
-	if tool.Shell {
+	if cfg.IsTool(toolName) {
 		return gathered, nil
 	}
-	gathered.Tool = toolLabel(toolName)
+	tool := cfg.CLIs[toolName]
+	gathered.Tool = toolLabel(tool)
 	// A CLI that will not name its version is context missing, not a failure.
 	if fields := strings.Fields(tool.Command); len(fields) > 0 {
 		if probed, err := runCommand(commandBudget, fields[0], "--version"); err == nil {
@@ -318,29 +320,10 @@ func (r *Reporter) sessionTool(sessionID string) (string, error) {
 	return sess.Tool, nil
 }
 
-// toolLabel spells a configured tool the way the bug form's dropdown does,
+// toolLabel spells a configured CLI the way the bug form's dropdown does,
 // so a prefilled form lands on the right option.
-func toolLabel(toolName string) string {
-	labels := map[string]string{
-		"claude":       "Claude Code",
-		"codex":        "Codex",
-		"opencode":     "OpenCode",
-		"grok":         "Grok Build",
-		"gemini":       "Gemini CLI",
-		"antigravity":  "Antigravity CLI",
-		"pi":           "Pi",
-		"hermes":       "Hermes Agent",
-		"command-code": "Command Code",
-		"muse":         "Muse Code",
-		"omp":          "Oh My Pi",
-		"cursor":       "Cursor CLI",
-		"kiro":         "Kiro CLI",
-		"copilot":      "GitHub Copilot CLI",
-	}
-	if label, known := labels[toolName]; known {
-		return label
-	}
-	return "Not tool specific"
+func toolLabel(tool config.CLI) string {
+	return cmp.Or(tool.Label, "Not tool specific")
 }
 
 // operatingSystem spells the platform the way the bug form's dropdown does.

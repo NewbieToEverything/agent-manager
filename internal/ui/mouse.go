@@ -6,6 +6,7 @@ import (
 	uigeometry "github.com/YoanWai/agent-manager/internal/ui/geometry"
 	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
+	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -17,7 +18,7 @@ import (
 // An open row menu asks for every motion, pressed or not, so hovering an
 // entry can light it up, and so does focus, so hovering a link shows the hand.
 func (m *Model) syncMouseCapture() tea.Cmd {
-	release := m.prefs.mouseDisabled && !m.focused()
+	release := m.env.colorStartup.active || (m.prefs.mouseDisabled && !m.focused())
 	hover := !release && (m.focused() || m.base == baseList && m.rail.MenuOpen())
 	if release == m.mouse.released && hover == m.mouse.hover {
 		return nil
@@ -58,6 +59,13 @@ func (m *Model) routeMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	target, onTarget := m.clickTargetAt(msg)
 	switch {
 	case msg.Action == tea.MouseActionPress:
+		if !tea.MouseEvent(msg).IsWheel() {
+			m.rail.ForgetPress()
+		}
+		if m.repeatsOpeningClick(msg) {
+			target = clickTarget{}
+		}
+		m.mouse.opened = openingClick{}
 		m.mouse.pressed = target
 		if onTarget {
 			return m, nil
@@ -66,7 +74,12 @@ func (m *Model) routeMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		pressed := m.mouse.pressed
 		m.mouse.pressed = clickTarget{}
 		if onTarget && target == pressed {
-			return m.click(msg, target)
+			depth := m.settingsDepth()
+			model, cmd := m.click(msg, target)
+			if m.settingsDepth() > depth {
+				m.mouse.opened = openingClick{at: m.services.now(), row: msg.Y}
+			}
+			return model, cmd
 		}
 	}
 	top, _ := m.top()
@@ -79,6 +92,24 @@ func (m *Model) routeMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m.reviewMouse(msg)
 	}
 	return m.listMouse(msg)
+}
+
+type openingClick struct {
+	at  time.Time
+	row int
+}
+
+// repeatsOpeningClick is a double click's second press, aimed before the page it lands on was up.
+func (m *Model) repeatsOpeningClick(msg tea.MouseMsg) bool {
+	first := m.mouse.opened
+	return !first.at.IsZero() && msg.Y == first.row && m.services.now().Sub(first.at) < uirail.MultiClickWindow
+}
+
+func (m *Model) settingsDepth() int {
+	if card, ok := surfaceOf[*uisettings.Surface](m); ok {
+		return card.State().Depth()
+	}
+	return 0
 }
 
 // clickTarget is what a left press or release landed on: a painted key,
@@ -135,6 +166,9 @@ func (m *Model) click(msg tea.MouseMsg, target clickTarget) (tea.Model, tea.Cmd)
 		return m.clickCard(col, line)
 	case targetBackdrop:
 		if m.closesOnBackdrop() {
+			if card, ok := surfaceOf[*uisettings.Surface](m); ok {
+				card.State().LeaveSection()
+			}
 			return m.handleKey(tea.KeyMsg{Type: tea.KeyEsc})
 		}
 	}

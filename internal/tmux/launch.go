@@ -2,7 +2,9 @@ package tmux
 
 import (
 	"os"
+	"slices"
 	"sort"
+	"strings"
 )
 
 // afterCreateThemeLoad runs between Create loading the pane theme and writing
@@ -61,6 +63,32 @@ const relaunchHint = "agent-manager: agent exited - revive it in Agent Manager t
 // envKeysVar lists the keys a launch exported into the pane's shell, so the
 // next launch in that pane can unset the ones its environment dropped.
 const envKeysVar = "AGENT_MANAGER_ENV_KEYS"
+
+// userEnvPrefix names the copy of a user's own value that a launch exports
+// beside the variable itself.
+const userEnvPrefix = "AGENT_MANAGER_USER_"
+
+// UserEnv is name as the user set it for this process. What a launch exported
+// is for the session this process runs in, so it reads as unset here unless
+// CarryUserEnv put it there.
+func UserEnv(name string) string {
+	if slices.Contains(strings.Fields(os.Getenv(envKeysVar)), name) {
+		name = userEnvPrefix + name
+	}
+	return os.Getenv(name)
+}
+
+// CarryUserEnv exports the user's own value of name in a launch that has none
+// from its profile. A pane inherits what its tmux server was started with,
+// which can be older than the shell the user is in now.
+func CarryUserEnv(env map[string]string, name string) {
+	if _, set := env[name]; set {
+		return
+	}
+	if theirs := UserEnv(name); theirs != "" {
+		env[name], env[userEnvPrefix+name] = theirs, theirs
+	}
+}
 
 func sortedKeys(env map[string]string) []string {
 	keys := make([]string, 0, len(env))

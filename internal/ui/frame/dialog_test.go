@@ -38,10 +38,10 @@ func TestCardInnerWidthDropsChromeAndPadding(t *testing.T) {
 }
 
 func TestChromeRowsCountsTheStatusBlock(t *testing.T) {
-	if got := ChromeRows(1, false); got != 6 {
+	if got := ChromeRows(1, 0); got != 6 {
 		t.Fatalf("chrome rows = %d, want 6", got)
 	}
-	if got := ChromeRows(2, true); got != 9 {
+	if got := ChromeRows(2, 1); got != 9 {
 		t.Fatalf("chrome rows with a status = %d, want 9", got)
 	}
 }

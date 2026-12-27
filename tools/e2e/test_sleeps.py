@@ -2,7 +2,8 @@ import ast
 from pathlib import Path
 import unittest
 
-SCRIPTS = ('smoke.py', 'scenarios.py', 'failure_scenarios.py', 'blocked_scenarios.py', 'ssh_scenarios.py')
+SCRIPTS = ('smoke.py', 'scenarios.py', 'failure_scenarios.py', 'blocked_scenarios.py', 'ssh_scenarios.py',
+           'upgrade_scenario.py')
 
 # The poll cadence inside a bounded observation loop is the only pause a
 # scenario may take. Two of them exist: Sandbox.wait, whose argument widens

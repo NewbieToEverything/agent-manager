@@ -75,9 +75,9 @@ func TestEmitSessionStateAddsANotificationOnlyOnATrigger(t *testing.T) {
 func TestNotificationHooksFollowTheBannerTriggerWhateverTheBannerSetting(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	m := buildModel(t)
-	hooked := m.cfg.Tools["claude-hooked"]
+	hooked := m.cfg.CLIs["claude-hooked"]
 	hooked.Command = `sh -c 'exec cat' --`
-	m.cfg.Tools["claude-hooked"] = hooked
+	m.cfg.CLIs["claude-hooked"] = hooked
 	createSessionOn(t, m, "needy", "claude-hooked", t.TempDir())
 	sess := m.sessionRows()[0]
 	waitForPane(t, m, sess.ID, "Enter to confirm")
@@ -282,12 +282,12 @@ func TestNotifyTransitionSilencedBySetting(t *testing.T) {
 // that stays waiting across polls never re-fires.
 func TestRefreshNotifiesWaitingTransitionOnce(t *testing.T) {
 	m := buildModel(t)
-	hooked := m.cfg.Tools["claude-hooked"]
+	hooked := m.cfg.CLIs["claude-hooked"]
 	// Windows' stand-in already ignores the --settings the launch appends.
 	if runtime.GOOS != "windows" {
 		hooked.Command = `sh -c 'exec cat' --`
 	}
-	m.cfg.Tools["claude-hooked"] = hooked
+	m.cfg.CLIs["claude-hooked"] = hooked
 	testenv.Must(t, m.spawnSession("claude-hooked", "needy", t.TempDir(), "", "boot-marker", false, false))
 	m.applyCmd(t, nil)
 	sess := m.sessionRows()[0]
@@ -325,9 +325,9 @@ func TestRefreshNotifiesWaitingTransitionOnce(t *testing.T) {
 // store's to settle, and its tests cover it.
 func TestSessionStateEmitsOnceAcrossManagers(t *testing.T) {
 	m := buildModel(t)
-	hooked := m.cfg.Tools["claude-hooked"]
+	hooked := m.cfg.CLIs["claude-hooked"]
 	hooked.Command = `sh -c 'exec cat' --`
-	m.cfg.Tools["claude-hooked"] = hooked
+	m.cfg.CLIs["claude-hooked"] = hooked
 	createSessionOn(t, m, "needy", "claude-hooked", t.TempDir())
 	sess := m.sessionRows()[0]
 	waitForPane(t, m, sess.ID, "Enter to confirm")
@@ -387,13 +387,13 @@ func TestRefreshQuotesTheConversationFollowedThisPass(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	m := buildModel(t)
-	m.poller.reportStyles["claude-hooked"] = "claude"
 	testenv.Must(t, m.store.SetSetting(notifyFinishedSetting, "on"))
-	hooked := m.cfg.Tools["claude-hooked"]
+	hooked := m.cfg.CLIs["claude-hooked"]
+	hooked.Transcript = builtinCLIs(t)["claude"].Transcript
 	if runtime.GOOS != "windows" {
 		hooked.Command = `sh -c 'exec cat' --`
 	}
-	m.cfg.Tools["claude-hooked"] = hooked
+	m.cfg.CLIs["claude-hooked"] = hooked
 	testenv.Must(t, m.spawnSession("claude-hooked", "needy", t.TempDir(), "", "boot-marker", false, false))
 	m.applyCmd(t, nil)
 	sess := m.sessionRows()[0]
@@ -402,7 +402,7 @@ func TestRefreshQuotesTheConversationFollowedThisPass(t *testing.T) {
 	testenv.Must(t, m.store.SetAgentSessionID(sess.ID, "old-conv"))
 	write := func(id, prompt string) {
 		t.Helper()
-		path, err := agentsession.ClaudeTranscriptPath(sess.Cwd, id)
+		path, err := hooked.Transcript.Path(agentsession.Launch{Cwd: sess.Cwd}, id)
 		testenv.Must(t, err)
 		testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 		line := `{"type":"user","message":{"content":[{"type":"text","text":"` + prompt + `"}]}}` + "\n"

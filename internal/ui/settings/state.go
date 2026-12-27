@@ -100,11 +100,17 @@ const (
 // State is the open dialog: the choice on every row, the sub-pickers, and
 // the baseline a save compares against.
 type State struct {
-	GlyphMode       presentation.GlyphMode
-	ToolNames       []string
-	ToolIndex       int
-	ThemeIndex      int
-	Field           int
+	GlyphMode  presentation.GlyphMode
+	ToolNames  []string
+	ToolIndex  int
+	ThemeIndex int
+	// Section is the cursor on the section list. SectionOpen says its page
+	// is up, where Field is the cursor.
+	Section     int
+	SectionOpen bool
+	Field       int
+	// Explain paints what the selected row does under the rows.
+	Explain         bool
 	LayoutSplit     bool
 	ReviewScope     string
 	ScrollStep      string
@@ -141,9 +147,9 @@ type State struct {
 	KeyCapture bool
 	KeyAppend  bool
 	KeyReset   bool
-	// lines is what each painted body line shows, for clicks: a field, a
-	// CLI, or a key picker row. first and keyFirst are the rows the main
-	// and key picker windows start at. glyphWidth is how far the symbols
+	// lines is what each painted body line shows, for clicks: a section, a
+	// field, a CLI, or a key picker row. first and keyFirst are the rows the
+	// main and key picker windows start at. glyphWidth is how far the symbols
 	// row reaches. envsHidden says the last frame left the environments
 	// row off, there being no profile to list.
 	lines           presentation.Lines[int]

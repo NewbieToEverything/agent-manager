@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/hooks"
@@ -117,7 +118,7 @@ func (b *Backend) resolve() (Runtime, error) {
 }
 
 func openRuntime(configDir, version string, show func(command string)) (Runtime, error) {
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	if err != nil {
 		return Runtime{}, err
 	}

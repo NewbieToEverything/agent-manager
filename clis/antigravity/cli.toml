@@ -1,0 +1,46 @@
+# Google's successor to Gemini CLI
+label = "Antigravity CLI"
+command = "agy"
+icon = "\U000F0C50"
+# 1.3.4 is the first agy that takes a model's base id without --effort.
+minimum_version = "1.3.4"
+# agy reads a startup prompt only from -p, which exits after one turn, or -i
+prompt_flag = "-i"
+# agy mints its own conversation id; capture it after launch and resume it
+resume_by_id_command = "agy --conversation {id}"
+# agy -i /resume hands "/resume" to the model as a prompt; typed at the
+# composer it opens the conversation picker
+resume_picker_command = "agy"
+resume_picker_keys = "/resume"
+revive_command = "agy -c"
+catalog_command = "agy models"
+model_args = "--model {model}"
+effort_args = "--effort {effort}"
+default_status = "idle"
+# the composer row: ">" at rest, "!" in bash mode
+activity_cutoff = "(?m)^[>!]"
+# blanks, rules, and the logo rows with the account and model beside them
+chrome_line = "^\\s*─*\\s*$|^\\s*[▄▀]{2}"
+# a thinking summary and a queued message both open on ▸ and own the rows
+# drawn under them
+chrome_block = "^▸ "
+# accept-edits and plan modes name themselves inside the empty composer
+input_placeholder = "^\\S+ mode: .+ \\(shift\\+tab to cycle\\)$"
+# a submitted prompt echoes into the transcript on its own ">" row; replies
+# carry no marker of their own
+user_echo = "^> "
+rules = [
+  # dialogs, the slash-command menu and the /resume picker draw this hint in
+  # their footer, which the resting composer never does; anchoring it to the
+  # pane's tail keeps a reply quoting it from reading as a dialog
+  { state = "waiting", pattern = "(?m)^[ \\t]*(?:Keyboard: )?↑/↓ Navigate\\b[^\\n]*(?:\\n[^\\n]*){0,3}(?:\\n[ \\t]*)*\\z" },
+  # the spinner row of a running turn ("⣻  Generating..."), which stays up
+  # while a queued message swaps the footer below for its own hint
+  { state = "working", pattern = "(?m)^[\\x{2800}-\\x{28FF}][ \\t]+\\S" },
+  # the footer of a running turn; bash mode's footer indents the same words
+  { state = "working", pattern = "(?m)^esc to cancel\\b" },
+]
+
+[install]
+unix = "curl -fsSL https://antigravity.google/cli/install.sh | bash"
+windows = "irm https://antigravity.google/cli/install.ps1 | iex"

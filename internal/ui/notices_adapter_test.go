@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/execution"
 	"github.com/YoanWai/agent-manager/internal/feed"
@@ -915,7 +916,7 @@ func TestNewerReleaseOpensNoticesModal(t *testing.T) {
 
 func TestFeedArrivingDuringSetupWaitsForTheList(t *testing.T) {
 	m := footModel(t)
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	testenv.Must(t, err)
 	m.services.cfg = cfg
 	m.layout.width, m.layout.height = 100, 34
@@ -1203,6 +1204,50 @@ func TestUpdateWithoutRunnableManagerSurfacesAdvice(t *testing.T) {
 	if !ok || msg.Err == nil || msg.Err.Error() != advice {
 		t.Fatalf("want the advice as the error, got %#v", cmd())
 	}
+}
+
+func TestUpdateOnAWingetInstallShowsItsUpgradeCommand(t *testing.T) {
+	origDetect, origApply := uirelease.DetectManager, uirelease.ApplyUpdate
+	defer func() { uirelease.DetectManager, uirelease.ApplyUpdate = origDetect, origApply }()
+	uirelease.DetectManager = func(string) update.Manager {
+		return origDetect(`C:\Users\Jane\AppData\Local\Microsoft\WinGet\Links\agent-manager.exe`)
+	}
+	uirelease.ApplyUpdate = func(context.Context, string, string) error {
+		t.Error("the update replaced the binary winget tracks")
+		return nil
+	}
+	assertShown := func(t *testing.T, m *Model, cmd tea.Cmd) {
+		t.Helper()
+		updated, _ := m.Update(cmd().(uirelease.AppliedMsg))
+		m = updated.(*Model)
+		if m.RestartPath() != "" {
+			t.Fatal("advice must not restart the manager")
+		}
+		view := ansi.Strip(preparedView(m))
+		if text := strings.Join(strings.Fields(strings.ReplaceAll(view, "│", " ")), " "); !strings.Contains(text, "run winget upgrade --id YoanWai.AgentManager -e.") {
+			t.Fatalf("the upgrade command is cut short:\n%s", view)
+		}
+	}
+
+	t.Run("u in the messages panel", func(t *testing.T) {
+		m := noticeModel(noticeStore(t), "v0.2.0")
+		m.layout.width, m.layout.height = 120, 30
+		m.release.Latest = "v0.3.0"
+		m.openNotices("update-v0.3.0")
+		_, cmd := m.handleKey(key("u"))
+		assertShown(t, m, cmd)
+	})
+	t.Run("enter on the version row in Settings", func(t *testing.T) {
+		m := footModel(t)
+		m.services.cfg = config.Config{CLIs: map[string]config.CLI{"claude": {Command: "cat"}}}
+		m.layout.width, m.layout.height = 120, 30
+		m.release.Version, m.release.Latest = "v0.2.0", "v0.3.0"
+		m.openSettings()
+		m.settingsCard().State().Show(uisettings.FieldUpdate)
+		_, save := m.handleSettingsKey(key("enter"))
+		updated, cmd := m.Update(save().(uieffects.Completed))
+		assertShown(t, updated.(*Model), cmd)
+	})
 }
 
 func TestEmptyNoticesPanelStillOpensAndOffersRefresh(t *testing.T) {

@@ -36,9 +36,17 @@ func TestTableCoversEveryRow(t *testing.T) {
 	s.GlyphMode = presentation.GlyphModeNerd
 	view := viewContext()
 	view.Envs = []Env{{Name: "work"}}
-	lines := strings.Split(s.View(view).Body, "\n")
-	if len(lines) != FieldCount {
-		t.Fatalf("the dialog paints %d lines for %d fields", len(lines), FieldCount)
+	lines := map[int]string{}
+	painted := 0
+	for _, sec := range sections {
+		s.Show(sec.fields[0])
+		for i, line := range strings.Split(s.View(view).Body, "\n") {
+			painted++
+			lines[sec.fields[i]] = line
+		}
+	}
+	if painted != FieldCount || len(lines) != FieldCount {
+		t.Fatalf("the pages paint %d lines, %d of them distinct rows, for %d fields", painted, len(lines), FieldCount)
 	}
 	written := map[string]bool{}
 	for _, value := range s.Values() {
@@ -97,9 +105,12 @@ func TestScrollStepRowUsesTheSingularForOneLine(t *testing.T) {
 		s := openState(testContext())
 		s.ScrollStep = stored
 		s.GlyphMode = presentation.GlyphModeNerd
-		lines := strings.Split(s.View(viewContext()).Body, "\n")
-		if !strings.Contains(lines[FieldScrollStep], want) || strings.Contains(lines[FieldScrollStep], want+"s") {
-			t.Errorf("scroll step %q paints %q, want %q", stored, lines[FieldScrollStep], want)
+		s.Show(FieldScrollStep)
+		view := viewContext()
+		_, at := paintedAt(t, &s, view, "scroll step")
+		line := strings.Split(s.View(view).Body, "\n")[at]
+		if !strings.Contains(line, want) || strings.Contains(line, want+"s") {
+			t.Errorf("scroll step %q paints %q, want %q", stored, line, want)
 		}
 	}
 }
@@ -108,9 +119,10 @@ func TestAgentIconsRowWaitsForNerdFontSymbols(t *testing.T) {
 	ctx := testContext()
 	s := openState(ctx)
 	for mode, want := range map[presentation.GlyphMode]int{
-		presentation.GlyphModeBasic: FieldDensity, presentation.GlyphModeAdvanced: FieldDensity, presentation.GlyphModeNerd: FieldAgentIcons,
+		presentation.GlyphModeBasic: FieldBackground, presentation.GlyphModeAdvanced: FieldBackground, presentation.GlyphModeNerd: FieldAgentIcons,
 	} {
-		s.GlyphMode, s.Field = mode, FieldGlyphs
+		s.GlyphMode = mode
+		s.Show(FieldGlyphs)
 		shown := strings.Contains(s.View(viewContext()).Body, "agent icons")
 		if s.Key(key("down"), ctx); s.Field != want || shown != (want == FieldAgentIcons) {
 			t.Errorf("%s: row shown %v, down from symbols landed on %d, want %d", mode, shown, s.Field, want)
@@ -120,7 +132,8 @@ func TestAgentIconsRowWaitsForNerdFontSymbols(t *testing.T) {
 
 func TestSymbolsRowTakesTheCursorFromAHiddenAgentIconsRow(t *testing.T) {
 	s := openState(testContext())
-	s.GlyphMode, s.Field = presentation.GlyphModeAdvanced, FieldAgentIcons
+	s.GlyphMode = presentation.GlyphModeAdvanced
+	s.Show(FieldAgentIcons)
 	view := viewContext()
 	view.InnerWidth = 80
 	body := s.View(view).Body

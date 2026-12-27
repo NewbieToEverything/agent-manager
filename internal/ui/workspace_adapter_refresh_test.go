@@ -526,7 +526,7 @@ func TestPollRetypesARowOntoTheCLIItsPaneRuns(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		tail = filepath.Join(testfixture.Dir, "tail.exe") + " -f NUL"
 	}
-	m.services.cfg.Tools["tail-tool"] = config.Tool{Command: tail, DefaultStatus: status.Idle}
+	m.services.cfg.CLIs["tail-tool"] = config.CLI{Command: tail, DefaultStatus: status.Idle}
 	engine, err := status.NewEngine(m.services.cfg)
 	if err != nil {
 		t.Fatalf("engine: %v", err)
@@ -534,7 +534,6 @@ func TestPollRetypesARowOntoTheCLIItsPaneRuns(t *testing.T) {
 	m.services.engine = engine
 	m.poller.dependencies.Engine = engine
 	m.poller.options.Binaries = execution.NewToolBinaries(m.services.cfg)
-	m.poller.options.StatusSources["tail-tool"] = ""
 
 	resetExecution(m)
 	createSessionOn(t, m, "swapped", "quietchat", t.TempDir())

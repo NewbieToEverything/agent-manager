@@ -295,6 +295,68 @@ func TestDetectScoopCustomRootFollowsSymlink(t *testing.T) {
 	}
 }
 
+func TestDetectWingetManager(t *testing.T) {
+	stubSourceSeams(t, nil, false)
+	cases := []struct {
+		label string
+		path  string
+		want  bool
+	}{
+		{label: "user package", path: `C:\Users\Jane\AppData\Local\Microsoft\WinGet\Packages\YoanWai.AgentManager_Microsoft.Winget.Source_8wekyb3d8bbwe\agent-manager.exe`, want: true},
+		{label: "machine package", path: `C:\Program Files\WinGet\Packages\YoanWai.AgentManager_Microsoft.Winget.Source_8wekyb3d8bbwe\agent-manager.exe`, want: true},
+		{label: "custom package root", path: `D:\My Tools\YoanWai.AgentManager_Microsoft.Winget.Source_8wekyb3d8bbwe\agent-manager.exe`, want: true},
+		{label: "package in lower case", path: `c:\users\jane\appdata\local\microsoft\winget\packages\yoanwai.agentmanager_microsoft.winget.source_8wekyb3d8bbwe\agent-manager.exe`, want: true},
+		{label: "package in upper case", path: `C:\USERS\JANE\APPDATA\LOCAL\MICROSOFT\WINGET\PACKAGES\YOANWAI.AGENTMANAGER_MICROSOFT.WINGET.SOURCE_8WEKYB3D8BBWE\AGENT-MANAGER.EXE`, want: true},
+		{label: "package with forward slashes", path: "C:/Users/Jane/AppData/Local/Microsoft/WinGet/Packages/YoanWai.AgentManager_Microsoft.Winget.Source_8wekyb3d8bbwe/agent-manager.exe", want: true},
+		{label: "user alias", path: `C:\Users\Jane\AppData\Local\Microsoft\WinGet\Links\agent-manager.exe`, want: true},
+		{label: "machine alias", path: `C:\Program Files\WinGet\Links\agent-manager.exe`, want: true},
+		{label: "alias in mixed case", path: `c:\users\jane\appdata\local\microsoft\winget\LINKS\Agent-Manager.EXE`, want: true},
+		{label: "other package", path: `C:\Users\Jane\AppData\Local\Microsoft\WinGet\Packages\Another.App_Microsoft.Winget.Source_8wekyb3d8bbwe\agent-manager.exe`},
+		{label: "package prefix", path: `C:\Users\Jane\AppData\Local\Microsoft\WinGet\Packages\YoanWai.AgentManager.Copy_Microsoft.Winget.Source_8wekyb3d8bbwe\agent-manager.exe`},
+		{label: "package suffix", path: `C:\Users\Jane\AppData\Local\Microsoft\WinGet\Packages\Not.YoanWai.AgentManager_Microsoft.Winget.Source_8wekyb3d8bbwe\agent-manager.exe`},
+		{label: "winget download", path: `C:\Users\Jane\Downloads\YoanWai.AgentManager_0.51.0\agent-manager.exe`},
+		{label: "links folder outside winget", path: `C:\Users\Jane\Links\agent-manager.exe`},
+		{label: "manual install", path: `C:\Users\Jane\AppData\Local\Programs\agent-manager\agent-manager.exe`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.label, func(t *testing.T) {
+			manager := DetectManager(tc.path)
+			if !tc.want {
+				if manager.Name != "" || manager.Advice != "" || manager.Delegated() {
+					t.Fatalf("direct install detected as %+v", manager)
+				}
+				return
+			}
+			if manager.Name != "winget" || manager.Delegated() {
+				t.Fatalf("winget install must block the in-place update, got %+v", manager)
+			}
+			if manager.Advice != "installed with winget. Kill every live session, close agent-manager, then run winget upgrade --id YoanWai.AgentManager -e. For a machine-wide install, run it in an elevated PowerShell." {
+				t.Fatalf("winget advice = %q", manager.Advice)
+			}
+		})
+	}
+}
+
+func TestDetectWingetManagerThroughSymlink(t *testing.T) {
+	stubSourceSeams(t, nil, false)
+	for _, tc := range []struct{ label, link, target string }{
+		{"link into the package", "bin/agent-manager.exe", "Packages/YoanWai.AgentManager_Microsoft.Winget.Source_8wekyb3d8bbwe/agent-manager.exe"},
+		{"alias to an install made with --location", "WinGet/Links/agent-manager.exe", "Tools/agent-manager.exe"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			dir := t.TempDir()
+			link, target := filepath.Join(dir, tc.link), filepath.Join(dir, tc.target)
+			testenv.Must(t, os.MkdirAll(filepath.Dir(link), 0o755))
+			testenv.Must(t, os.MkdirAll(filepath.Dir(target), 0o755))
+			testenv.Must(t, os.WriteFile(target, []byte("winget build"), 0o755))
+			testenv.Must(t, os.Symlink(target, link))
+			if manager := DetectManager(link); manager.Name != "winget" || manager.Advice == "" || manager.Delegated() {
+				t.Fatalf("symlink to a winget install got %+v", manager)
+			}
+		})
+	}
+}
+
 func TestPacmanOwnsOffLinux(t *testing.T) {
 	if runtime.GOOS == "linux" {
 		t.Skip("exercises the non-linux short circuit")

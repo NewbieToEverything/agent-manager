@@ -34,6 +34,8 @@ func (p Prober) Probe(sessionID string) error {
 
 func (p Prober) Ack(sessionID string) error { return p.Store.Acknowledge(sessionID) }
 
+func (p Prober) Flag(sessionID string) error { return p.Store.Flag(sessionID) }
+
 type Detach struct {
 	// Request is the marker the session wrote, empty when it wrote none.
 	Request string

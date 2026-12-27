@@ -3,7 +3,6 @@ package execution
 import (
 	"database/sql"
 	"fmt"
-	"github.com/YoanWai/agent-manager/internal/testenv"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/launch"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+	"github.com/YoanWai/agent-manager/internal/testenv"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 
 	"github.com/google/uuid"
@@ -37,7 +37,7 @@ type twoManagers struct {
 func pair(t *testing.T, sameSocket bool) *twoManagers {
 	t.Helper()
 	cfg := config.Config{
-		Tools: map[string]config.Tool{
+		CLIs: map[string]config.CLI{
 			"ready-tool": {
 				Command:        `sh -c 'printf "❯ "; while IFS= read -r line; do printf "\n❯ "; done'`,
 				DefaultStatus:  status.Idle,
@@ -97,8 +97,8 @@ func (p *twoManagers) ageHeartbeat(t *testing.T, to time.Time) {
 func (p *twoManagers) spawnReady(t *testing.T) store.Session {
 	t.Helper()
 	id := uuid.NewString()[:8]
-	tool := p.cfg.Tools["ready-tool"]
-	plan := launch.Assemble("ready-tool", tool, "", false, false)
+	tool := p.cfg.CLIs["ready-tool"]
+	plan := launch.Assemble(tool, "", false, false)
 	cwd := t.TempDir()
 	command, env, _, err := launch.Environment(p.hooks, "ready-tool", tool, plan.Command, id, cwd, time.Time{}, nil)
 	testenv.Must(t, err)
@@ -187,11 +187,14 @@ func TestStaleClaimFromABlockedManagerIsRetiredNotRedelivered(t *testing.T) {
 	// B delivers only once a poll reads the agent idle, which a slow psmux
 	// pane can take a few ticks to show.
 	deadline := time.Now().Add(10 * time.Second)
-	for res = p.runnerB.Step(); res.Err == nil && time.Now().Before(deadline); res = p.runnerB.Step() {
+	for res = p.runnerB.Step(); res.Err == nil && res.Snapshot.DeliveryErr == nil && time.Now().Before(deadline); res = p.runnerB.Step() {
 		time.Sleep(100 * time.Millisecond)
 	}
-	if res.Err == nil || !strings.Contains(res.Err.Error(), "dropped an unconfirmed message") {
-		t.Fatalf("B step = %v, want the stale claim retired with a drop report", res.Err)
+	if res.Err != nil {
+		t.Fatalf("B step returned fatal err: %v", res.Err)
+	}
+	if res.Snapshot.DeliveryErr == nil || !strings.Contains(res.Snapshot.DeliveryErr.Error(), "dropped an unconfirmed message") {
+		t.Fatalf("B step DeliveryErr = %v, want the stale claim retired with a drop report", res.Snapshot.DeliveryErr)
 	}
 	state, err := p.store.Message(id, "sender01")
 	testenv.Must(t, err)

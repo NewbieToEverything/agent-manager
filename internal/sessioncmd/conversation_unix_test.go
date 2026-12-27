@@ -39,18 +39,18 @@ func TestSettleConversationReadsHermesOnceItHasClosed(t *testing.T) {
 	testenv.Must(t, os.WriteFile(agentFile, []byte(strconv.Itoa(agentPID)+" 0 /dev/ttys029\n"), 0o644))
 	writeHermesCrumb(t, hermesHome, sess.Cwd, "20261008_005341_0d388a", time.Now())
 
-	settled, err := SettleConversation(st, manager, sess, "hermes", false, 0)
+	settled, err := SettleConversation(st, manager, sess, shippedCLI(t, "hermes"), false, 0)
 	if err != nil || settled.AgentSessionID != "20261008_005433_0c8868" {
 		t.Fatalf("while the agent runs = %q, %v; want the row left alone", settled.AgentSessionID, err)
 	}
-	if settled, err := SettleConversation(st, manager, sess, "grok", false, 0); err != nil || settled.AgentSessionID != sess.AgentSessionID {
+	if settled, err := SettleConversation(st, manager, sess, shippedCLI(t, "grok"), false, 0); err != nil || settled.AgentSessionID != sess.AgentSessionID {
 		t.Fatalf("another style = %q, %v", settled.AgentSessionID, err)
 	}
 	go func() {
 		time.Sleep(200 * time.Millisecond)
 		syscall.Kill(agentPID, syscall.SIGKILL)
 	}()
-	settled, err = SettleConversation(st, manager, sess, "hermes", false, closingAgentWait)
+	settled, err = SettleConversation(st, manager, sess, shippedCLI(t, "hermes"), false, closingAgentWait)
 	if err != nil || settled.AgentSessionID != "20261008_005341_0d388a" || storedConversation(t, st, "abcd1234") != "20261008_005341_0d388a" {
 		t.Fatalf("once closed = %q, %v; want the conversation it closed on", settled.AgentSessionID, err)
 	}

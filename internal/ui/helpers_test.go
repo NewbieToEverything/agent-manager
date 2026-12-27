@@ -9,9 +9,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 	uirelease "github.com/YoanWai/agent-manager/internal/ui/notices/release"
 	uilifecycle "github.com/YoanWai/agent-manager/internal/ui/session/lifecycle"
@@ -100,14 +102,28 @@ func openTestStore(t *testing.T, path string) *store.Store {
 	return st
 }
 
+var shippedConfig = sync.OnceValues(clis.Default)
+
+func shippedCLI(t *testing.T, name string) config.CLI {
+	t.Helper()
+	cfg, err := shippedConfig()
+	testenv.Must(t, err)
+	cli, ok := cfg.CLIs[name]
+	if !ok {
+		t.Fatalf("no built-in CLI named %q", name)
+	}
+	return cli
+}
+
 func buildModelWithStorePath(t *testing.T, dbPath string) *Model {
 	t.Helper()
 	if _, err := exec.LookPath(tmux.Binary); err != nil {
 		t.Skip(tmux.Binary + " not installed")
 	}
+	claude := shippedCLI(t, "claude")
 	cfg := config.Config{
-		Tools: map[string]config.Tool{
-			"claude": {Command: "cat", DefaultStatus: status.Idle},
+		CLIs: map[string]config.CLI{
+			"claude": {Command: "cat", DefaultStatus: status.Idle, Adapter: config.Adapter{MCP: claude.MCP}},
 			// Parks the terminal cursor below its footer and paints the
 			// composer's caret itself, so the arrow step reads the
 			// placeholder instead of the cursor cell.
@@ -119,7 +135,7 @@ func buildModelWithStorePath(t *testing.T, dbPath string) *Model {
 			},
 			"claude-hooked": {
 				Command:        `sh -c 'exec cat' --`,
-				StatusSource:   "claude-hooks",
+				Adapter:        config.Adapter{StatusHooks: claude.StatusHooks},
 				DefaultStatus:  status.Idle,
 				ActivityCutoff: "(?m)^❯",
 				TurnEnd:        `^[✻✳✶✽✢·✦✧+*] \S+ for \d.*$`,
@@ -129,13 +145,6 @@ func buildModelWithStorePath(t *testing.T, dbPath string) *Model {
 					{State: status.Waiting, Pattern: "Enter to confirm"},
 					{State: status.Errored, Pattern: `(?im)^\s*error:`},
 				},
-			},
-			// The terminal tab, carrying no command and the shell flag, the
-			// way the generated config ships it.
-			"terminal": {
-				Shell:         true,
-				DefaultStatus: status.Idle,
-				InputPrefix:   `(?m)^\s*(?:(?:\S+\s+){0,3}[❯>$#›»→%➜]|PS [^\n>]*>)\s`,
 			},
 			// Shows every control character it is sent as ^X, with the tty
 			// flow and line-editing keys turned off so ctrl+q and ctrl+r
@@ -215,16 +224,23 @@ func buildModelWithStorePath(t *testing.T, dbPath string) *Model {
 				DefaultStatus: status.Idle,
 			},
 		},
+		// The terminal tab, carrying no command, the way the binary ships it.
+		Tools: map[string]config.Tool{
+			"terminal": {
+				DefaultStatus: status.Idle,
+				InputPrefix:   `(?m)^\s*(?:(?:\S+\s+){0,3}[❯>$#›»→%➜]|PS [^\n>]*>)\s`,
+			},
+		},
 	}
 	// Windows has no cat or sh: the tools run the test binary's stand-ins.
 	if runtime.GOOS == "windows" {
 		for _, name := range testfixture.Tools() {
-			tool, ok := cfg.Tools[name]
+			tool, ok := cfg.CLIs[name]
 			if !ok {
 				continue
 			}
 			tool.Command = testfixture.Command(name)
-			cfg.Tools[name] = tool
+			cfg.CLIs[name] = tool
 		}
 	}
 	st := openTestStore(t, dbPath)
@@ -621,7 +637,7 @@ func createSessionOn(t *testing.T, m *Model, name, tool, dir string) {
 	m.form().SetName(name)
 	m.form().SetDir(dir)
 	picked := false
-	for i, candidate := range m.services.cfg.AgentToolNames() {
+	for i, candidate := range m.services.cfg.CLINames() {
 		if candidate == tool {
 			setFormTool(m, i)
 			picked = true
@@ -720,9 +736,9 @@ func readyCat(t *testing.T, m *Model, tool string, catArgs ...string) (wait func
 		}
 	}
 	ready := filepath.Join(t.TempDir(), "ready")
-	definition := m.services.cfg.Tools[tool]
+	definition := m.services.cfg.CLIs[tool]
 	definition.Command = strings.Join(append([]string{testfixture.ModeCommand("cat-ready"), tmux.ShellQuote(ready)}, catArgs...), " ")
-	m.services.cfg.Tools[tool] = definition
+	m.services.cfg.CLIs[tool] = definition
 	return func(string) {
 		t.Helper()
 		testfixture.WaitForReady(t, ready)

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/store"
-
 	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
@@ -476,6 +476,8 @@ func TestTheOperatingSystemIsSpelledLikeTheFormDropdown(t *testing.T) {
 }
 
 func TestToolLabelsMatchTheFormDropdown(t *testing.T) {
+	cfg, err := clis.Default()
+	testenv.Must(t, err)
 	for tool, want := range map[string]string{
 		"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode", "grok": "Grok Build",
 		"gemini": "Gemini CLI", "antigravity": "Antigravity CLI", "pi": "Pi", "hermes": "Hermes Agent", "command-code": "Command Code", "muse": "Muse Code",
@@ -485,7 +487,7 @@ func TestToolLabelsMatchTheFormDropdown(t *testing.T) {
 		"copilot":  "GitHub Copilot CLI",
 		"my-agent": "Not tool specific",
 	} {
-		if got := toolLabel(tool); got != want {
+		if got := toolLabel(cfg.CLIs[tool]); got != want {
 			t.Errorf("toolLabel(%q) = %q, want %q", tool, got, want)
 		}
 	}
@@ -493,7 +495,11 @@ func TestToolLabelsMatchTheFormDropdown(t *testing.T) {
 	testenv.Must(t, err)
 	// A Windows checkout with core.autocrlf holds the form with CRLF endings.
 	options := strings.ReplaceAll(string(form), "\r\n", "\n")
-	for _, label := range []string{"Claude Code", "Codex", "OpenCode", "Grok Build", "Gemini CLI", "Antigravity CLI", "Pi", "Hermes Agent", "Command Code", "Cursor CLI", "Kiro CLI", "GitHub Copilot CLI", "Not tool specific"} {
+	labels := []string{"Not tool specific"}
+	for _, cli := range cfg.CLIs {
+		labels = append(labels, cli.Label)
+	}
+	for _, label := range labels {
 		if !strings.Contains(options, "- "+label+"\n") {
 			t.Errorf("the bug form's dropdown has no %q option", label)
 		}

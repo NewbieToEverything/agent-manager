@@ -79,7 +79,7 @@ func (reporter *Reporter) Capture() {
 	})
 }
 
-var appFunction = regexp.MustCompile(`^(main|github\.com/YoanWai/agent-manager/internal/[a-z/]+)\.[A-Za-z0-9_.*()]+$`)
+var appFunction = regexp.MustCompile(`^(main|github\.com/YoanWai/agent-manager/(?:clis|internal)(?:/[a-z-]+)*)\.[A-Za-z0-9_.*()]+$`)
 
 func (reporter *Reporter) environment() string {
 	if update.IsRelease(reporter.release) {

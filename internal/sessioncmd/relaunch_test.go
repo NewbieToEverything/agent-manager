@@ -19,7 +19,7 @@ import (
 
 func TestSnapshotRelaunchClearsUnavailableAndSkipsKnownIDs(t *testing.T) {
 	h := newSessionHarness(t)
-	tool := config.Tool{SessionStore: "codex"}
+	tool := shippedCLI(t, "codex")
 	testenv.Must(t, h.store.SetRelaunchSnapshot(h.caller.ID, map[string]int64{"stale": 1}))
 	t.Setenv("CODEX_HOME", t.TempDir())
 	testenv.Must(t, SnapshotRelaunch(h.store, h.caller, tool, ""))
@@ -40,7 +40,7 @@ func TestSnapshotRelaunchClearsUnavailableAndSkipsKnownIDs(t *testing.T) {
 
 func TestInjectPickerKeysStopsOnInvalidInputAndPaneDisappearance(t *testing.T) {
 	h := newSessionHarness(t)
-	InjectPickerKeys(h.driver, h.caller.ID, config.Tool{InputPrefix: "[", ResumePickerKeys: "DO-NOT-SEND"})
+	InjectPickerKeys(h.driver, h.caller.ID, config.CLI{InputPrefix: "[", ResumePickerKeys: "DO-NOT-SEND"})
 	time.Sleep(100 * time.Millisecond)
 	pane, err := h.driver.CapturePane(h.caller.ID)
 	testenv.Must(t, err)
@@ -50,7 +50,7 @@ func TestInjectPickerKeysStopsOnInvalidInputAndPaneDisappearance(t *testing.T) {
 
 	goneID := "gonepane"
 	testenv.Must(t, h.driver.Create(goneID, filepath.Dir(h.caller.Cwd), "cat", nil, 80, 24))
-	InjectPickerKeys(h.driver, goneID, config.Tool{InputPrefix: "NEVER-APPEARS", ResumePickerKeys: "/sessions"})
+	InjectPickerKeys(h.driver, goneID, config.CLI{InputPrefix: "NEVER-APPEARS", ResumePickerKeys: "/sessions"})
 	time.Sleep(50 * time.Millisecond)
 	testenv.Must(t, h.driver.Kill(goneID))
 	if !testenv.WaitFor(5*time.Second, func() bool { return !h.driver.Exists(goneID) }) {
@@ -94,7 +94,7 @@ IFS= read -r -t 2 picked && printf 'PICKED TOP ROW\n'
 printf 'picker still open\n'
 sleep 30
 `)
-	InjectPickerKeys(h.driver, id, config.Tool{ActivityCutoff: "(?m)^[>!]", ResumePickerKeys: "/resume"})
+	InjectPickerKeys(h.driver, id, config.CLI{ActivityCutoff: "(?m)^[>!]", ResumePickerKeys: "/resume"})
 	pane := waitForPaneText(t, h.driver, id, "picker still open")
 	if strings.Contains(pane, "EARLY") {
 		t.Fatalf("keys went to a stale composer:\n%s", pane)
@@ -118,7 +118,7 @@ IFS= read -r -t 3 picked && printf 'PICKED TOP ROW\n'
 printf 'picker still open\n'
 sleep 30
 `)
-	InjectPickerKeys(h.driver, id, config.Tool{ActivityCutoff: "(?m)^[>!]", ResumePickerKeys: "/resume"})
+	InjectPickerKeys(h.driver, id, config.CLI{ActivityCutoff: "(?m)^[>!]", ResumePickerKeys: "/resume"})
 	if pane := waitForPaneText(t, h.driver, id, "picker still open"); strings.Contains(pane, "PICKED TOP ROW") {
 		t.Fatalf("an extra Enter picked the top row of a picker that drew late:\n%s", pane)
 	}
@@ -132,7 +132,7 @@ printf '> %s' "$keys"
 IFS= read -r -t 3 again && printf '\nOPENED %s\n' "$keys"
 sleep 30
 `)
-	InjectPickerKeys(h.driver, id, config.Tool{InputPrefix: "^>", ResumePickerKeys: "/sessions"})
+	InjectPickerKeys(h.driver, id, config.CLI{InputPrefix: "^>", ResumePickerKeys: "/sessions"})
 	waitForPaneText(t, h.driver, id, "OPENED /sessions")
 }
 
@@ -182,9 +182,9 @@ func TestRelaunchInPaneResumesTheStoredConversationUnderItsStampedLaunch(t *test
 	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, fmt.Sprintf("resumed conv-switched launch=%d", store.LaunchStamp(stored.AgentLaunchedAt)))
 }
 
-func testConfigTool(t *testing.T, name string) config.Tool {
+func testConfigTool(t *testing.T, name string) config.CLI {
 	t.Helper()
 	cfg, err := testConfigLoader(t, sessionConfig)()
 	testenv.Must(t, err)
-	return cfg.Tools[name]
+	return cfg.CLIs[name]
 }

@@ -98,6 +98,60 @@ func TestPendingEndMenuOffersCancelOnLiveAndDeadRows(t *testing.T) {
 	}
 }
 
+func TestRowMenuMarksWhatTheKeyMarks(t *testing.T) {
+	for _, tc := range []struct {
+		sess Session
+		want string
+	}{
+		{Session{Status: "idle"}, "Mark waiting"},
+		{Session{Status: "waiting"}, "Mark idle"},
+		{Session{Status: "finished"}, "Mark idle"},
+		{Session{Status: "working"}, ""},
+		{Session{Status: "dead"}, ""},
+		{Session{Status: "idle", IsShell: true}, ""},
+	} {
+		tc.sess.ID, tc.sess.Name = "agent", "agent"
+		model := New(nil)
+		model.Reconcile(Snapshot{Sessions: []Session{tc.sess}})
+		selection := Selection{Kind: SessionRow, SessionID: "agent"}
+		model.Focus(selection)
+		model.openMenu(selection, 0, 0, false)
+		got := ""
+		for _, item := range model.menu.items {
+			if item.action == MarkIdle {
+				got = item.label
+			}
+		}
+		if got != tc.want {
+			t.Fatalf("%+v menu offers %q, want %q", tc.sess, got, tc.want)
+		}
+	}
+}
+
+func TestOpenMenuNeverMarksTheOppositeOfItsLabel(t *testing.T) {
+	selection := Selection{Kind: SessionRow, SessionID: "agent"}
+	for _, tc := range []struct {
+		opened, now string
+		want        ActionKind
+	}{
+		{"finished", "idle", NoAction},
+		{"idle", "finished", NoAction},
+		{"finished", "waiting", MarkIdle},
+	} {
+		model := New(nil)
+		show := func(state string) {
+			model.Reconcile(Snapshot{Sessions: []Session{{ID: "agent", Name: "agent", Status: state}}})
+		}
+		show(tc.opened)
+		model.openMenu(selection, 0, 0, false)
+		index := slices.IndexFunc(model.menu.items, func(item menuItem) bool { return item.action == MarkIdle })
+		show(tc.now)
+		if decision := model.runMenuItem(index); decision.Intent.Kind != tc.want || model.MenuOpen() {
+			t.Fatalf("opened %s, now %s: decision = %+v, want %v", tc.opened, tc.now, decision, tc.want)
+		}
+	}
+}
+
 func TestCancelEndKeyReturnsTypedIntent(t *testing.T) {
 	model := New(nil)
 	model.Reconcile(Snapshot{Sessions: []Session{{ID: "agent", Name: "agent", AfterTurn: "archive"}}})
@@ -300,5 +354,35 @@ func TestStepInFollowsTheArrowStepValue(t *testing.T) {
 		if !slices.Contains(legend.Pairs, [2]string{"→", tc.label}) {
 			t.Errorf("attaches = %v: the legend lacks → %s: %v", tc.attaches, tc.label, legend.Pairs)
 		}
+	}
+}
+
+func TestRowMenuOffersTheReorderStepsTheRowCanTake(t *testing.T) {
+	model := New(nil)
+	model.Reconcile(Snapshot{Sessions: []Session{{ID: "one", Name: "one"}, {ID: "two", Name: "two"}, {ID: "three", Name: "three"}}})
+	moves := func(id string) map[ActionKind]int {
+		model.openMenu(Selection{Kind: SessionRow, SessionID: id}, 4, 5, false)
+		found := map[ActionKind]int{}
+		for index, item := range model.menu.items {
+			if item.action == MoveUp || item.action == MoveDown {
+				found[item.action] = index
+			}
+		}
+		return found
+	}
+	if got := moves("one"); len(got) != 1 || got[MoveDown] == 0 {
+		t.Fatalf("first row offers %v, want only move down", got)
+	}
+	if got := moves("three"); len(got) != 1 || got[MoveUp] == 0 {
+		t.Fatalf("last row offers %v, want only move up", got)
+	}
+	got := moves("two")
+	if len(got) != 2 {
+		t.Fatalf("middle row offers %v, want both", got)
+	}
+	decision := model.runMenuItem(got[MoveUp])
+	if model.menu.active || len(decision.Mutations) != 1 || decision.Mutations[0].Kind != SwapSession ||
+		decision.Mutations[0].SessionID != "two" || decision.Mutations[0].TargetID != "one" {
+		t.Fatalf("move up ran %+v", decision)
 	}
 }

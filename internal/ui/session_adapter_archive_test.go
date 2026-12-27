@@ -301,7 +301,7 @@ func TestRestoreArchivedGroupRecoversLegacyHiddenRowsWithoutRevivingDead(t *test
 	for _, sess := range []store.Session{live, dead, stash} {
 		testenv.Must(t, m.services.store.CreateSession(sess))
 	}
-	testenv.Must(t, m.services.tmux.Create(live.ID, dir, m.services.cfg.Tools[live.Tool].Command, nil, 80, 24))
+	testenv.Must(t, m.services.tmux.Create(live.ID, dir, m.services.cfg.CLIs[live.Tool].Command, nil, 80, 24))
 	m.applyCmd(t, m.refreshCmd())
 	if m.focusSession(live.ID) || m.focusSession(dead.ID) {
 		t.Fatal("legacy hidden rows unexpectedly listed in active view")
@@ -338,7 +338,7 @@ func TestNestedGroupRestoreIsVisibleAcrossPolls(t *testing.T) {
 		testenv.Must(t, m.services.store.CreateSession(sess))
 	}
 	testenv.Must(t, m.services.store.SetGroupArchived("a", true))
-	testenv.Must(t, m.services.tmux.Create(live.ID, live.Cwd, m.services.cfg.Tools[live.Tool].Command, nil, 80, 24))
+	testenv.Must(t, m.services.tmux.Create(live.ID, live.Cwd, m.services.cfg.CLIs[live.Tool].Command, nil, 80, 24))
 	beforePID, err := m.services.tmux.PanePID(live.ID)
 	testenv.Must(t, err)
 	m.rail.SetArchived(true)
@@ -495,8 +495,8 @@ func TestGroupRestoreRetryKeepsScopeAndRollsBackFailedLaunches(t *testing.T) {
 			m := buildModel(t)
 			seedGroups(t, m, "zone", "zone/nested")
 			missingTool := "codex"
-			m.services.cfg.Tools["claude"] = config.Tool{Command: testfixture.Cat(), DefaultStatus: status.Idle}
-			m.services.cfg.Tools[missingTool] = config.Tool{Command: "am-missing-cli-564", DefaultStatus: status.Idle}
+			m.services.cfg.CLIs["claude"] = config.CLI{Command: testfixture.Cat(), DefaultStatus: status.Idle}
+			m.services.cfg.CLIs[missingTool] = config.CLI{Command: "am-missing-cli-564", DefaultStatus: status.Idle}
 			first := store.Session{ID: newID(), Name: "first", Group: "zone", Tool: "claude", Cwd: t.TempDir(), Status: status.Dead, Archived: true}
 			second := store.Session{ID: newID(), Name: "second", Group: "zone/nested", Tool: missingTool, Cwd: t.TempDir(), Status: status.Dead, Archived: true}
 			if failFirst {
@@ -532,7 +532,7 @@ func TestGroupRestoreRetryKeepsScopeAndRollsBackFailedLaunches(t *testing.T) {
 				retry := fix.Retry
 				m.Pop()
 				if attempt == 1 {
-					m.services.cfg.Tools[missingTool] = config.Tool{Command: testfixture.Cat(), DefaultStatus: status.Idle}
+					m.services.cfg.CLIs[missingTool] = config.CLI{Command: testfixture.Cat(), DefaultStatus: status.Idle}
 				}
 				m.enqueueEffect(retry, 0, false)
 				m.drainEffects(t)
@@ -567,7 +567,7 @@ func TestNestedRestoreAncestorFailureRollsBackAndRetries(t *testing.T) {
 		testenv.Must(t, m.services.store.CreateSession(sess))
 	}
 	testenv.Must(t, m.services.store.SetGroupArchived("a", true))
-	testenv.Must(t, m.services.tmux.Create(live.ID, live.Cwd, m.services.cfg.Tools[live.Tool].Command, nil, 80, 24))
+	testenv.Must(t, m.services.tmux.Create(live.ID, live.Cwd, m.services.cfg.CLIs[live.Tool].Command, nil, 80, 24))
 	pid, err := m.services.tmux.PanePID(live.ID)
 	testenv.Must(t, err)
 	db, err := sql.Open("sqlite", path)
@@ -621,7 +621,7 @@ func TestNestedRestoreInstallCompletesCapturedGroup(t *testing.T) {
 			for _, sess := range []store.Session{first, second, sleeper} {
 				testenv.Must(t, m.services.store.CreateSession(sess))
 			}
-			m.services.cfg.Tools[installRetryTool] = config.Tool{Command: "am-fake-cli", DefaultStatus: status.Idle}
+			m.services.cfg.CLIs[installRetryTool] = config.CLI{Command: "am-fake-cli", DefaultStatus: status.Idle}
 			m.rail.SetArchived(true)
 			m.applyCmd(t, m.refreshCmd())
 			m.selectGroupRow(t, "a/b")

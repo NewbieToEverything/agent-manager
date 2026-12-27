@@ -27,7 +27,7 @@ func Update(root Root, msg tea.Msg) (tea.Cmd, bool) {
 		return root.ComposerFor(msg.Target).AcceptImage(root, msg, root.ComposerOpen(msg.Target)), true
 
 	case PasteTextMsg:
-		return root.ComposerFor(msg.Target).AcceptText(msg, root.ComposerOpen(msg.Target)), true
+		return root.ComposerFor(msg.Target).AcceptTextOn(root, msg, root.ComposerOpen(msg.Target)), true
 	}
 	return nil, false
 }

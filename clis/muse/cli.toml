@@ -1,0 +1,30 @@
+label = "Muse Code"
+command = "muse"
+icon = "\U000F0F49"
+resume_by_id_command = "muse resume {id}"
+resume_picker_command = "muse resume"
+revive_command = "muse resume --last"
+catalog_command = "muse serve --no-session-log"
+model_args = "--model {model}"
+effort_args = "--reasoning-effort {effort}"
+# A second process cannot open a running session, so the fork is made inside
+# the source by /fork and opens in its own pane by id.
+fork_keys = "/fork"
+fork_command = "muse resume {new_id}"
+default_status = "idle"
+activity_cutoff = "(?m)^❯"
+chrome_line = "^\\s*─+(?: .*)?$|^\\s*$"
+message_start = "^◆ "
+input_placeholder = "^Type @ to search and insert workspace file paths$"
+user_echo = "^❯ "
+rules = [
+  { state = "waiting", pattern = "(?m)^\\s*Resume a previous session\\s*$" },
+  { state = "waiting", pattern = "(?m)^Do you trust this workspace\\?$" },
+  { state = "waiting", pattern = "(?m)^> \\d+  " },
+  { state = "working", pattern = "(?m)^[◇◈◆] [^\\n]*\\([\\dhms. ]+ · esc to interrupt\\)\\s*$" },
+  { state = "errored", pattern = "(?m)^retained session not found: session [^\\n]+ has no saved log(?:\\n[ \\t]*)*\\z" },
+]
+
+[install]
+unix = "curl -fsSL https://dev.meta.ai/install.sh | bash"
+windows = "irm https://dev.meta.ai/install.ps1 | iex"

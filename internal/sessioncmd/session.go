@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/catalog"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/git"
+	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/charmbracelet/x/ansi"
@@ -34,7 +36,7 @@ type Session struct {
 
 type SessionScreen struct {
 	Session Session `json:"session"`
-	Output  string  `json:"output" jsonschema:"plain text currently visible in the session pane"`
+	Output  string  `json:"output" jsonschema:"plain text currently visible in the session pane, less the hint a CLI draws into its empty prompt"`
 }
 
 // screenOutput is a captured pane without its trailing line breaks, and
@@ -51,7 +53,7 @@ type Sessions struct {
 	newGit       func() (*git.Driver, error)
 	archiveOwner ArchiveOwner
 	// loadCatalog is swapped in tests.
-	loadCatalog func(configDir, toolName string, tool config.Tool) (catalog.Catalog, error)
+	loadCatalog func(configDir, toolName string, tool config.CLI, env store.EnvProfile) (catalog.Catalog, error)
 }
 
 func NewSessions(configDir string, words Vocabulary) *Sessions {
@@ -71,7 +73,7 @@ func NewSessionsWithBackend(backend *Backend, words Vocabulary) *Sessions {
 
 func newSessions(configDir string, words Vocabulary, newDriver func() (*tmux.Driver, error), newGit func() (*git.Driver, error)) *Sessions {
 	return &Sessions{
-		commands:    commands{configDir: configDir, words: words, newDriver: newDriver, loadConfig: config.Default},
+		commands:    commands{configDir: configDir, words: words, newDriver: newDriver, loadConfig: clis.Default},
 		newGit:      newGit,
 		loadCatalog: loadCatalog,
 	}
@@ -91,7 +93,7 @@ func (r *runtime) agent(id string) (store.Session, error) {
 	if err != nil {
 		return store.Session{}, err
 	}
-	if r.cfg.Tools[sess.Tool].Shell {
+	if r.cfg.IsTool(sess.Tool) {
 		return store.Session{}, fmt.Errorf("session %s is a terminal, not an agent; use the terminal tools for it", id)
 	}
 	return sess, nil
@@ -146,7 +148,7 @@ func (s *Sessions) List(sessionID string) ([]Session, error) {
 	}
 	sessions := make([]Session, 0)
 	for _, sess := range stored {
-		if runtime.cfg.Tools[sess.Tool].Shell {
+		if runtime.cfg.IsTool(sess.Tool) {
 			continue
 		}
 		pane, running := panes[sess.ID]
@@ -178,25 +180,32 @@ func (s *Sessions) read(sessionID, targetID string, styled bool) (SessionScreen,
 	if err != nil {
 		return SessionScreen{}, err
 	}
-	if !runtime.driver.Exists(target.ID) {
-		snapshot, err := runtime.store.Snapshot(target.ID)
-		if err != nil {
-			return SessionScreen{}, err
-		}
-		if snapshot == "" {
-			return SessionScreen{}, fmt.Errorf("session %s is not running and has no captured screen", target.ID)
-		}
-		return SessionScreen{
-			Session: runtime.sessionInfo(target, false, target.ID == sessionID),
-			Output:  screenOutput(snapshot, styled),
-		}, nil
+	running := runtime.driver.Exists(target.ID)
+	var pane string
+	var caretY int
+	if running {
+		pane, _, caretY, err = runtime.driver.CaretFrame(target.ID)
+	} else {
+		pane, err = runtime.store.Snapshot(target.ID)
+		// A snapshot keeps no caret, so its composer is looked for from
+		// below its last row.
+		caretY = strings.Count(pane, "\n") + 1
 	}
-	output, err := runtime.driver.CapturePane(target.ID)
 	if err != nil {
 		return SessionScreen{}, err
 	}
+	if !running && pane == "" {
+		return SessionScreen{}, fmt.Errorf("session %s is not running and has no captured screen", target.ID)
+	}
+	if !styled {
+		engine, err := status.NewEngine(runtime.cfg)
+		if err != nil {
+			return SessionScreen{}, err
+		}
+		pane = status.WithoutComposerHint(engine, target.Tool, pane, caretY)
+	}
 	return SessionScreen{
-		Session: runtime.sessionInfo(target, true, target.ID == sessionID),
-		Output:  screenOutput(output, styled),
+		Session: runtime.sessionInfo(target, running, target.ID == sessionID),
+		Output:  screenOutput(pane, styled),
 	}, nil
 }

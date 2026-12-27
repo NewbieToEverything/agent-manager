@@ -36,17 +36,6 @@ func OutdatedText(outdated Tool, command string) string {
 	return head + "\n\nUpdate it the way you installed it, then spawn again."
 }
 
-// HermesText opens on what a Hermes session carries, then the line that adds
-// the package it cannot load.
-func HermesText(pipCommand string) string {
-	if pipCommand == "" {
-		return "Hermes sessions carry the agent-manager MCP tools, and this Hermes cannot load them: its MCP SDK is not installed.\n\n" +
-			"Install the mcp package into the Python that runs Hermes, then spawn again."
-	}
-	return "Hermes sessions carry the agent-manager MCP tools, and this Hermes cannot load them: its MCP SDK is not installed.\n\n" +
-		"Run `" + pipCommand + "` to add the mcp package to the Python that runs Hermes, then spawn again."
-}
-
 type SettleState uint8
 
 const (

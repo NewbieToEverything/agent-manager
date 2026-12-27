@@ -2,7 +2,6 @@ package ui
 
 import (
 	"errors"
-	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,11 +11,12 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/catalog"
 	"github.com/YoanWai/agent-manager/internal/config"
-	"github.com/YoanWai/agent-manager/internal/deps"
+	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/testenv"
 	"github.com/YoanWai/agent-manager/internal/ui/composer"
 	uiinstall "github.com/YoanWai/agent-manager/internal/ui/launchhint/install"
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
+	uilaunch "github.com/YoanWai/agent-manager/internal/ui/spawn/launch"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -26,13 +26,13 @@ func TestCatalogIsReadFromTheKeptAnswer(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	m.services.configDir = t.TempDir()
-	tool := m.services.cfg.Tools["claude"]
-	tool.Catalog, tool.CatalogCommand, tool.ModelArgs = "claude", "sh", "--model {model}"
-	m.services.cfg.Tools["claude"] = tool
+	tool := m.services.cfg.CLIs["claude"]
+	tool.Models, tool.CatalogCommand, tool.ModelArgs = shippedCLI(t, "claude").Models, "sh", "--model {model}"
+	m.services.cfg.CLIs["claude"] = tool
 	if _, err := os.Stat(filepath.Join(m.services.configDir, "catalogs")); err == nil {
 		t.Fatal("a fresh config dir holds catalogs")
 	}
-	testenv.Must(t, catalog.Keep(m.services.configDir, "claude", tool, claudeAnswer))
+	testenv.Must(t, catalog.Keep(m.services.configDir, "claude", tool, store.EnvProfile{}, claudeAnswer))
 	cmd := m.ensureCatalog("claude")
 	if cmd == nil || m.ensureCatalog("claude") != nil {
 		t.Fatal("the answer should be asked once")
@@ -50,10 +50,10 @@ func TestQuickTabReadsTheModelsOfTheCLIItLandsOn(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	m.services.configDir = t.TempDir()
-	tool := m.services.cfg.Tools["claude-hooked"]
-	tool.Catalog, tool.CatalogCommand, tool.ModelArgs = "claude", "sh", "--model {model}"
-	m.services.cfg.Tools["claude-hooked"] = tool
-	testenv.Must(t, catalog.Keep(m.services.configDir, "claude-hooked", tool, claudeAnswer))
+	tool := m.services.cfg.CLIs["claude-hooked"]
+	tool.Models, tool.CatalogCommand, tool.ModelArgs = shippedCLI(t, "claude").Models, "sh", "--model {model}"
+	m.services.cfg.CLIs["claude-hooked"] = tool
+	testenv.Must(t, catalog.Keep(m.services.configDir, "claude-hooked", tool, store.EnvProfile{}, claudeAnswer))
 	m.openQuickMode()
 	_, cmd := m.handleQuickKey(tea.KeyMsg{Type: tea.KeyTab})
 	if m.quickTool() != "claude-hooked" {
@@ -73,7 +73,7 @@ func TestQuickTabReadsTheModelsOfTheCLIItLandsOn(t *testing.T) {
 func TestFormLaunchesOnDefaultsWhenTheCLIFailsToAnswer(t *testing.T) {
 	m := buildModel(t)
 	answered(m, claudeLike, catalog.Catalog{})
-	m.ledger.spawner.Catalogs["claude"].Err = errors.New("app-server exited (status 1)")
+	m.ledger.spawner.Catalogs[uilaunch.CatalogKey{Tool: "claude"}].Err = errors.New("app-server exited (status 1)")
 	openFormOnClaude(t, m)
 	if body := formBody(m); !strings.Contains(body, "couldn't read models from claude: app-") || !strings.Contains(body, "exited (status 1)") {
 		t.Fatalf("form:\n%s", body)
@@ -93,7 +93,7 @@ func TestAFailedCatalogIsRetriedAfterAWait(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 	answered(m, claudeLike, catalog.Catalog{})
-	state := m.ledger.spawner.Catalogs["claude"]
+	state := m.ledger.spawner.Catalogs[uilaunch.CatalogKey{Tool: "claude"}]
 	state.Err, state.CheckedAt = errors.New("not logged in"), time.Now()
 	if m.ensureCatalog("claude") != nil {
 		t.Fatal("a failure just now was asked again")
@@ -113,25 +113,27 @@ func TestAnOlderCLIOpensTheUpdateDialogInsteadOfListingModels(t *testing.T) {
 	bin := t.TempDir()
 	testenv.Must(t, os.WriteFile(filepath.Join(bin, "pi"), []byte("#!/bin/sh\necho 0.84.2\n"), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	tool := config.Tool{
+	pi := shippedCLI(t, "pi")
+	tool := config.CLI{
 		Command:        "pi",
-		Catalog:        "pi",
+		Install:        pi.Install,
 		CatalogCommand: "pi --mode rpc --no-session",
 		MinimumVersion: "0.84.3",
+		Adapter:        config.Adapter{Models: pi.Models},
 	}
-	m.services.cfg.Tools["pi"] = tool
-	testenv.Must(t, catalog.Keep(m.services.configDir, "pi", tool, catalog.Catalog{Models: []catalog.Model{{ID: "kept"}}}))
+	m.services.cfg.CLIs["pi"] = tool
+	testenv.Must(t, catalog.Keep(m.services.configDir, "pi", tool, store.EnvProfile{}, catalog.Catalog{Models: []catalog.Model{{ID: "kept"}}}))
 	m.openForm()
 	m.form().Form = spawn.NewForm(m.spawnHost(), []string{"pi"}, 0)
 	m.formPromptFor().Attachments = []composer.Attachment{{ID: 7}}
 
 	m.applyCmd(t, m.ensureCatalog("pi"))
 
-	if !hintOpen(m) || !hintFix(m).Update || hintFix(m).Command != deps.Command("pi") {
-		t.Fatalf("mode %v fix %+v catalog %+v", m.screenID(), hintFix(m), m.ledger.spawner.Catalogs["pi"])
+	if !hintOpen(m) || !hintFix(m).Update || hintFix(m).Command != pi.Install.Command("pi") {
+		t.Fatalf("mode %v fix %+v catalog %+v", m.screenID(), hintFix(m), m.ledger.spawner.Catalogs[uilaunch.CatalogKey{Tool: "pi"}])
 	}
-	if len(m.ledger.spawner.Catalogs["pi"].Cat.Models) != 0 {
-		t.Fatalf("models = %+v, want the kept answer withheld", m.ledger.spawner.Catalogs["pi"].Cat.Models)
+	if len(m.ledger.spawner.Catalogs[uilaunch.CatalogKey{Tool: "pi"}].Cat.Models) != 0 {
+		t.Fatalf("models = %+v, want the kept answer withheld", m.ledger.spawner.Catalogs[uilaunch.CatalogKey{Tool: "pi"}].Cat.Models)
 	}
 	if len(m.formPromptFor().Attachments) != 1 || len(hintFix(m).Images) != 0 {
 		t.Fatalf("draft images moved: form %v dialog %v", m.formPromptFor().Attachments, hintFix(m).Images)
@@ -148,15 +150,17 @@ func TestAnUpdatedCLIIsAskedAgainRightAway(t *testing.T) {
 	script := filepath.Join(bin, "pi")
 	testenv.Must(t, os.WriteFile(script, []byte("#!/bin/sh\necho 0.84.2\n"), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	tool := config.Tool{
+	pi := shippedCLI(t, "pi")
+	tool := config.CLI{
 		Command:        "pi",
-		Catalog:        "pi",
+		Install:        pi.Install,
 		CatalogCommand: "pi --mode rpc --no-session",
 		MinimumVersion: "0.84.3",
+		Adapter:        config.Adapter{Models: pi.Models},
 	}
-	m.services.cfg.Tools["pi"] = tool
+	m.services.cfg.CLIs["pi"] = tool
 	kept := catalog.Catalog{Models: []catalog.Model{{ID: "kept"}}}
-	testenv.Must(t, catalog.Keep(m.services.configDir, "pi", tool, kept))
+	testenv.Must(t, catalog.Keep(m.services.configDir, "pi", tool, store.EnvProfile{}, kept))
 	m.openForm()
 	m.form().Form = spawn.NewForm(m.spawnHost(), []string{"pi"}, 0)
 	cmd := m.ensureCatalog("pi")
@@ -175,17 +179,17 @@ func TestAnUpdatedCLIIsAskedAgainRightAway(t *testing.T) {
 	}
 
 	testenv.Must(t, os.WriteFile(script, []byte("#!/bin/sh\necho 0.85.0 updated\n"), 0o755))
-	testenv.Must(t, catalog.Keep(m.services.configDir, "pi", tool, kept))
+	testenv.Must(t, catalog.Keep(m.services.configDir, "pi", tool, store.EnvProfile{}, kept))
 	cmd = m.ensureCatalog("pi")
 	if cmd == nil {
 		t.Fatal("an old CLI was not asked again after the dialog closed")
 	}
 	m.applyCmd(t, cmd)
-	if hintOpen(m) || m.ledger.spawner.Catalogs["pi"].Err != nil {
-		t.Fatalf("mode %v err %v, want the updated CLI listed", m.screenID(), m.ledger.spawner.Catalogs["pi"].Err)
+	if hintOpen(m) || m.ledger.spawner.Catalogs[uilaunch.CatalogKey{Tool: "pi"}].Err != nil {
+		t.Fatalf("mode %v err %v, want the updated CLI listed", m.screenID(), m.ledger.spawner.Catalogs[uilaunch.CatalogKey{Tool: "pi"}].Err)
 	}
-	if len(m.ledger.spawner.Catalogs["pi"].Cat.Models) != 1 {
-		t.Fatalf("models = %+v", m.ledger.spawner.Catalogs["pi"].Cat.Models)
+	if len(m.ledger.spawner.Catalogs[uilaunch.CatalogKey{Tool: "pi"}].Cat.Models) != 1 {
+		t.Fatalf("models = %+v", m.ledger.spawner.Catalogs[uilaunch.CatalogKey{Tool: "pi"}].Cat.Models)
 	}
 }
 
@@ -230,11 +234,11 @@ func TestAMousePressLeavesTheQuickDraftUnderTheUpdateDialog(t *testing.T) {
 func TestAMissingCLIWithAFloorDoesNotOpenTheUpdateDialog(t *testing.T) {
 	m := buildModel(t)
 	t.Setenv("PATH", t.TempDir())
-	m.services.cfg.Tools["pi"] = config.Tool{
+	m.services.cfg.CLIs["pi"] = config.CLI{
 		Command:        "pi",
-		Catalog:        "pi",
 		CatalogCommand: "pi --mode rpc --no-session",
 		MinimumVersion: "0.84.3",
+		Adapter:        config.Adapter{Models: shippedCLI(t, "pi").Models},
 	}
 
 	m.applyCmd(t, m.ensureCatalog("pi"))
@@ -243,8 +247,8 @@ func TestAMissingCLIWithAFloorDoesNotOpenTheUpdateDialog(t *testing.T) {
 		t.Fatal("a missing CLI opened the update dialog")
 	}
 	var missing config.MissingToolError
-	if !errors.As(m.ledger.spawner.Catalogs["pi"].Err, &missing) || missing.Binary != "pi" {
-		t.Fatalf("err = %v, want pi missing", m.ledger.spawner.Catalogs["pi"].Err)
+	if !errors.As(m.ledger.spawner.Catalogs[uilaunch.CatalogKey{Tool: "pi"}].Err, &missing) || missing.Binary != "pi" {
+		t.Fatalf("err = %v, want pi missing", m.ledger.spawner.Catalogs[uilaunch.CatalogKey{Tool: "pi"}].Err)
 	}
 }
 
@@ -255,9 +259,9 @@ func TestOutdatedCatalogDoesNotReplaceAnotherInteraction(t *testing.T) {
 			pushForm(m).Form = spawn.NewForm(m.spawnHost(), []string{"claude"}, 0)
 		}
 		before := len(m.surfaces)
-		m.ledger.spawner.Catalogs = map[string]*uilaunch.CatalogState{"pi": {Loading: true}}
+		m.ledger.spawner.Catalogs = map[uilaunch.CatalogKey]*uilaunch.CatalogState{{Tool: "pi"}: {Loading: true}}
 		m.handleCatalog(uilaunch.CatalogMsg{Tool: "pi", Err: config.OutdatedToolError{Binary: "pi", Installed: "0.84.2", Minimum: "0.84.3"}})
-		if len(m.surfaces) != before || hintOpen(m) || m.ledger.spawner.Catalogs["pi"].Err == nil {
+		if len(m.surfaces) != before || hintOpen(m) || m.ledger.spawner.Catalogs[uilaunch.CatalogKey{Tool: "pi"}].Err == nil {
 			t.Fatalf("form %v: the stack changed or the catalog error was lost", form)
 		}
 	}
@@ -269,7 +273,7 @@ func TestClosingTheUpdateDialogReturnsToTheFormDraft(t *testing.T) {
 	pickFormTool(t, m, "pi-tool")
 	m.form().SetName("draft-name")
 	m.formPromptFor().Attachments = []composer.Attachment{{ID: 7}}
-	m.ledger.spawner.Catalogs = map[string]*uilaunch.CatalogState{"pi-tool": {Loading: true}}
+	m.ledger.spawner.Catalogs = map[uilaunch.CatalogKey]*uilaunch.CatalogState{{Tool: "pi-tool"}: {Loading: true}}
 	m.handleCatalog(uilaunch.CatalogMsg{Tool: "pi-tool", Err: config.OutdatedToolError{Binary: "pi", Installed: "0.84.2", Minimum: "0.84.3"}})
 	if !hintOpen(m) {
 		t.Fatalf("screen = %v, want the update dialog", m.screenID())

@@ -1,0 +1,45 @@
+label = "Oh My Pi"
+command = "omp"
+icon = "\U000F03FF"
+# omp mints its own UUIDv7 and writes the session file once the first
+# reply lands; capture it from ~/.omp/agent/sessions and resume it
+resume_by_id_command = "omp --resume {id}"
+resume_picker_command = "omp --resume"
+revive_command = "omp --continue"
+catalog_command = "omp --mode rpc --no-session"
+model_args = "--model {model}"
+effort_args = "--thinking {effort}"
+# omp prints no turn-end marker: a resting pane is a finished turn until
+# the user acknowledges it, the same as pi.
+default_status = "finished"
+# The default "band" composer is a status band over a "╰─ " gutter row the
+# caret sits on. The activity region starts at the pane origin, as for pi,
+# so the rules below decide every state and a reflow is never streaming.
+input_prefix = "^╰─ ?"
+# an empty composer docks a tip at its right edge, with the key in an accent
+# pen: the effort key before the first message, the agents key while
+# subagents run
+input_placeholder = "^(?:\\S+ to change thinking effort|\\S+ to see \\d+ running agents?)$"
+activity_cutoff = "(?ms)\\A.*^╰─(?:[ \\t][^\\n]*)?$"
+# rules, the status band, and the session title omp docks at the right edge
+chrome_line = "^[ \\t]*─{8,}[ \\t]*$|^ [^ \\n](?: \\d+[smh])? [^\\n]*─{4,}[^\\n]*$|^[ \\t]{20,}\\S[^\\n]*$"
+rules = [
+  # tool approval and ask dialogs replace the composer
+  { state = "waiting", pattern = "(?m)^│ \\S+ navigate  \\S+ select  \\S+ cancel[ \\t]*│$" },
+  # first-run splash and setup wizard
+  { state = "waiting", pattern = "(?m)press \\S+ to skip|\\S+ confirm · \\S+ skip · \\S+ exit setup" },
+  # a reply that ends in a question waits on the user; while a turn runs
+  # the "⎋ Working…" row sits between the reply and the band
+  { state = "waiting", pattern = "(?ms)\\?[ \\t]*\\n(?:[ \\t]*\\n)*(?:[ \\t]{20,}\\S[^\\n]*\\n)? [^ \\n][^\\n]*\\n╰─(?:[ \\t][^\\n]*)?(?:\\n(?:[ \\t][^\\n]*)?)*\\z" },
+  # while a turn runs the band trades its idle brand for a spinner and an
+  # elapsed timer ("⠋ 4s > ⬢ model > …"); retries keep it running
+  { state = "working", pattern = "(?ms)^ [^ \\n] \\d+[smh] [^\\n]*\\n╰─(?:[ \\t][^\\n]*)?(?:\\n(?:[ \\t][^\\n]*)?)*\\z" },
+  # a failed turn: the boxed provider error, or an "Error:" row, right
+  # above the resting band
+  { state = "errored", pattern = "(?ms)^ Dismissed when you send your next message\\.[ \\t]*\\n─{8,}[ \\t]*\\n(?:[ \\t]*\\n)*(?:[ \\t]{20,}\\S[^\\n]*\\n)? [^ \\n][^\\n]*\\n╰─(?:[ \\t][^\\n]*)?(?:\\n(?:[ \\t][^\\n]*)?)*\\z" },
+  { state = "errored", pattern = "(?ms)^ Error: [^\\n]*(?:\\n[ \\t]+\\S[^\\n]*){0,8}\\n(?:[ \\t]*\\n)*(?:[ \\t]{20,}\\S[^\\n]*\\n)? [^ \\n][^\\n]*\\n╰─(?:[ \\t][^\\n]*)?(?:\\n(?:[ \\t][^\\n]*)?)*\\z" },
+]
+
+[install]
+unix = "curl -fsSL https://omp.sh/install | sh"
+windows = "irm https://omp.sh/install.ps1 | iex"

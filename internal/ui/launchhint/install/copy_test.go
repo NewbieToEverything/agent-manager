@@ -44,16 +44,6 @@ func TestOutdatedTextNamesTheInstaller(t *testing.T) {
 	}
 }
 
-func TestHermesTextNamesThePipCommandAndItsAbsence(t *testing.T) {
-	if text := HermesText(""); !strings.Contains(text, "Install the mcp package into the Python that runs Hermes") {
-		t.Fatalf("text without an interpreter does not say what to install: %q", text)
-	}
-	text := HermesText("pip install mcp")
-	if !strings.Contains(text, "Run `pip install mcp`") {
-		t.Fatalf("text does not name the pip line: %q", text)
-	}
-}
-
 func TestReadStatus(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

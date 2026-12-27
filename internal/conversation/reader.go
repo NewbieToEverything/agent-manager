@@ -1,52 +1,66 @@
 package conversation
 
 import (
-	"path/filepath"
-	"strings"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/agentsession"
 )
 
-// Polled reports whether a session_report style is read by Reader while the
-// agent runs.
-func Polled(style string) bool {
-	switch style {
-	case "muse", "antigravity", "grok", "gemini":
-		return true
-	}
-	return false
-}
-
-// Reader answers which conversation a running agent is on. It keeps the
-// part of grok's log it has read and the processes it has placed, so a poll
+// Reader keeps what following running agents has read so far, so a poll
 // reads only what is new.
 type Reader struct {
-	grok      map[[2]int64]*grokLog
+	kept      map[any]any
 	processes map[[2]int]bool
 }
 
-// Current reads the conversation belonging to this agent's launch.
-func (r *Reader) Current(style string, agent Agent, since time.Time) (id string, err error) {
-	switch style {
-	case "muse":
-		id, err = heldConversation(agent, museConversation)
-	case "antigravity":
-		id, err = heldConversation(agent, antigravityConversation)
-	case "grok":
-		key := [2]int64{int64(agent.PID), since.UnixNano()}
-		if r.grok == nil {
-			r.grok = map[[2]int64]*grokLog{}
-		}
-		if r.grok[key] == nil {
-			r.grok[key] = &grokLog{}
-		}
-		id, err = r.grok[key].conversation(agent, since)
+// Kept returns what r keeps under key, empty on first use. The key is a type
+// of the CLI's own, so no two CLIs share one.
+func Kept[State any](r *Reader, key any) *State {
+	if state, ok := r.kept[key].(*State); ok {
+		return state
 	}
-	return id, err
+	if r.kept == nil {
+		r.kept = map[any]any{}
+	}
+	state := new(State)
+	r.kept[key] = state
+	return state
 }
 
-// heldConversation names the one conversation the agent holds a file open
-// for, by what conversationOf reads from each open path.
-func heldConversation(agent Agent, conversationOf func(path string) string) (string, error) {
+// Following is one look at which conversation a running agent is on.
+type Following struct {
+	Reader *Reader
+	Agent  Agent
+	// Env is what the agent launched with, which decides where it keeps its
+	// state.
+	Env agentsession.Env
+	// Since is when the agent's launch started; state from before it belongs
+	// to an earlier one.
+	Since time.Time
+	// TelemetryFile is the file the launch had the CLI log to.
+	TelemetryFile string
+	// Report records the conversation and says whether the row took it in.
+	Report func(id string) (consumed bool, err error)
+}
+
+// Follower reports the conversation a running agent is on, for a CLI that
+// reports no switch itself.
+type Follower func(Following) error
+
+// Reading follows an agent by reading its conversation on every look.
+func Reading(read func(Following) (id string, err error)) Follower {
+	return func(look Following) error {
+		id, err := read(look)
+		if err == nil {
+			_, err = look.Report(id)
+		}
+		return err
+	}
+}
+
+// Held names the one conversation the agent holds a file open for, by what
+// conversationOf reads from each open path.
+func Held(agent Agent, conversationOf func(path string) string) (string, error) {
 	running, err := agent.Running()
 	if err != nil || !running {
 		return "", err
@@ -69,34 +83,9 @@ func heldConversation(agent Agent, conversationOf func(path string) string) (str
 	return held, nil
 }
 
-// museConversation reads the files Muse holds open for its current session
-// alone: the session's entry in its local registry,
-// muse/sessions/<id>.json, or, when that registry is unavailable, the lock
-// in the session's own directory, sessions/<date>/<id>/.session.lock.
-func museConversation(path string) string {
-	dir := filepath.Dir(path)
-	if filepath.Base(path) == ".session.lock" && strings.Contains(path, "/muse/sessions/") {
-		return filepath.Base(dir)
-	}
-	if filepath.Ext(path) == ".json" && filepath.Base(dir) == "sessions" && filepath.Base(filepath.Dir(dir)) == "muse" {
-		return strings.TrimSuffix(filepath.Base(path), ".json")
-	}
-	return ""
-}
-
-// antigravityConversation reads the presence lock Antigravity holds for its
-// conversation, antigravity-cli/presence/<id>.lock.
-func antigravityConversation(path string) string {
-	dir := filepath.Dir(path)
-	if filepath.Ext(path) == ".lock" && filepath.Base(dir) == "presence" && filepath.Base(filepath.Dir(dir)) == "antigravity-cli" {
-		return strings.TrimSuffix(filepath.Base(path), ".lock")
-	}
-	return ""
-}
-
-// fromAgent places a process once per agent, since gemini's telemetry
-// names the same few processes on every poll.
-func (r *Reader) fromAgent(agent, process int) (bool, error) {
+// FromAgent is the package's FromAgent for a spawned process, asked once per
+// pair, since a CLI's log names the same few processes on every poll.
+func (r *Reader) FromAgent(agent, process int) (bool, error) {
 	key := [2]int{agent, process}
 	if placed, seen := r.processes[key]; seen {
 		return placed, nil

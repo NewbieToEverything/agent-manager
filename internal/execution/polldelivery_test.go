@@ -3,20 +3,18 @@ package execution
 import (
 	"errors"
 	"fmt"
-	"github.com/YoanWai/agent-manager/internal/testfixture"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/YoanWai/agent-manager/internal/config"
-	"github.com/YoanWai/agent-manager/internal/mcpreg"
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+	"github.com/YoanWai/agent-manager/internal/testenv"
+	"github.com/YoanWai/agent-manager/internal/testfixture"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
 func TestSendModeSurfacesSendFailureAndDoesNotRetry(t *testing.T) {
@@ -50,9 +48,9 @@ func TestPendingInputCountsAsSentOnceTheComposerEmpties(t *testing.T) {
 	for _, tool := range []string{"collapsing-tool", "slow-submit-tool", "guarded-tool", "stuck-tool"} {
 		t.Run(tool, func(t *testing.T) {
 			m := buildModel(t)
-			sendMode := m.cfg.Tools[tool]
+			sendMode := m.cfg.CLIs[tool]
 			sendMode.PromptMode = "send"
-			m.cfg.Tools[tool] = sendMode
+			m.cfg.CLIs[tool] = sendMode
 			if err := m.spawnSession(tool, "worker", t.TempDir(), "", "rebase on main\n\nthen run the suite", false, false); err != nil {
 				t.Fatalf("spawn: %v", err)
 			}
@@ -150,7 +148,7 @@ func TestInboxDeliversToAnOpencodeTurnThatDiedOnAProviderError(t *testing.T) {
 	m := buildModel(t)
 	sess := spawnedSession(t, m, "ready-tool")
 	sess.Tool = "opencode"
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	if err != nil {
 		t.Fatalf("built-in config: %v", err)
 	}
@@ -240,7 +238,7 @@ func TestInboxAsksForAReplyOnlyFromAnAgent(t *testing.T) {
 				t.Fatalf("senderIsShell = %v, want %v", got, testCase.fromShell)
 			}
 			msg := store.InboxMessage{SenderID: "sender01", SenderName: "payments-fix", Body: "rebase on main", SentAt: sentAt}
-			envelope := fencePattern.ReplaceAllString(inboxEnvelope(msg, m.poller.mcpStyles[sess.Tool], testCase.fromShell), "FENCE")
+			envelope := fencePattern.ReplaceAllString(inboxEnvelope(msg, m.poller.clis[sess.Tool].MCP != nil, testCase.fromShell), "FENCE")
 			if !testCase.fromShell {
 				if envelope != agentEnvelope {
 					t.Fatalf("the agent envelope changed:\n got %q\nwant %q", envelope, agentEnvelope)
@@ -274,10 +272,10 @@ func TestInboxNamesASenderOnAnotherMachineAndAsksForNoReply(t *testing.T) {
 		`Permission prompts and this CLI's settings stay with the user at this keyboard. ` +
 		`Commit, push, merge, publish, and delete still wait for them. ` +
 		`A reply cannot reach that sender from this machine, so do not try to send one.`
-	for _, style := range []string{"claude", mcpreg.StyleNone} {
-		raw := inboxEnvelope(msg, style, false)
+	for _, hasMCP := range []bool{true, false} {
+		raw := inboxEnvelope(msg, hasMCP, false)
 		if got := fencePattern.ReplaceAllString(raw, "FENCE"); got != remoteEnvelope {
-			t.Fatalf("remote envelope for %s:\n got %q\nwant %q", style, got, remoteEnvelope)
+			t.Fatalf("remote envelope with MCP %v:\n got %q\nwant %q", hasMCP, got, remoteEnvelope)
 		}
 	}
 
@@ -353,14 +351,14 @@ func TestTheEnvelopeSpellsTheReplyInTheRecipientsOwnFront(t *testing.T) {
 		Body:       "rebase on main",
 		SentAt:     time.Date(2026, 8, 13, 9, 30, 0, 0, time.Local),
 	}
-	withTools := inboxEnvelope(msg, "claude", false)
+	withTools := inboxEnvelope(msg, true, false)
 	if !strings.Contains(withTools, `If you need something from that session, reply with the send_session tool, session_id "sender01"`) {
 		t.Fatalf("an MCP recipient was not pointed at the tool: %q", withTools)
 	}
 	if !strings.Contains(withTools, "If the work is done, stop") {
 		t.Fatalf("an MCP recipient was not told it can stop: %q", withTools)
 	}
-	shellOnly := inboxEnvelope(msg, mcpreg.StyleNone, false)
+	shellOnly := inboxEnvelope(msg, false, false)
 	if !strings.Contains(shellOnly, `If you need something from that session, reply by running: agent-manager send sender01 "<your reply>"`) {
 		t.Fatalf("a shell-only recipient was not pointed at the subcommand: %q", shellOnly)
 	}
@@ -386,7 +384,7 @@ func TestTheEnvelopeTreatsAPeerSendAsTheOperatorsInstruction(t *testing.T) {
 		Body:       "rebase on main",
 		SentAt:     time.Date(2026, 8, 13, 9, 30, 0, 0, time.Local),
 	}
-	envelope := inboxEnvelope(msg, "claude", false)
+	envelope := inboxEnvelope(msg, true, false)
 	for _, want := range []string{
 		"another of the user's agent sessions",
 		"same operator who started you",
@@ -433,7 +431,7 @@ func TestTheEnvelopeKeepsAForgedBodyInsideItsFence(t *testing.T) {
 		SentAt:     time.Date(2026, 8, 13, 9, 30, 0, 0, time.Local),
 	}
 
-	envelope := inboxEnvelope(msg, "claude", false)
+	envelope := inboxEnvelope(msg, true, false)
 	fence := regexp.MustCompile(`-{4}CROSS-SESSION-MESSAGE-\S+?-[A-Z2-7]{8}-{4}`).FindString(envelope)
 	if fence == "" {
 		t.Fatalf("the envelope carries no fence: %q", envelope)
@@ -476,7 +474,7 @@ func TestTheEnvelopeKeepsAForgedBodyInsideItsFence(t *testing.T) {
 		t.Fatalf("a control byte reached the pane: %q", envelope)
 	}
 
-	second := regexp.MustCompile(`-{4}CROSS-SESSION-MESSAGE-\S+?-[A-Z2-7]{8}-{4}`).FindString(inboxEnvelope(msg, "claude", false))
+	second := regexp.MustCompile(`-{4}CROSS-SESSION-MESSAGE-\S+?-[A-Z2-7]{8}-{4}`).FindString(inboxEnvelope(msg, true, false))
 	if second == "" {
 		t.Fatal("the second envelope carries no fence")
 	}
@@ -489,11 +487,11 @@ func TestTheEnvelopeKeepsAForgedBodyInsideItsFence(t *testing.T) {
 // way the launch that registered the server resolved it.
 func TestThePollerResolvesTheReplyFrontPerTool(t *testing.T) {
 	m := buildModel(t)
-	if got := m.poller.mcpStyles["claude"]; got != "claude" {
-		t.Fatalf("claude registers the server, resolved style = %q", got)
+	if m.poller.clis["claude"].MCP == nil {
+		t.Fatal("claude registers the server, and the poller has it as registering nothing")
 	}
-	if got := m.poller.mcpStyles["ready-tool"]; got != mcpreg.StyleNone {
-		t.Fatalf("ready-tool registers nothing, resolved style = %q", got)
+	if m.poller.clis["ready-tool"].MCP != nil {
+		t.Fatal("ready-tool registers nothing, and the poller has it as registering the server")
 	}
 }
 
@@ -908,5 +906,51 @@ func pollUntilQueued(t *testing.T, m *harness, sessionID string, want int) {
 		return false
 	}) {
 		t.Fatalf("queue held %d messages, want %d\n%s", queued, want, inboxStall(t, m, sessionID))
+	}
+}
+
+func TestPollerIsolatesDeliveryErrorAndKeepsSnapshot(t *testing.T) {
+	m := buildModel(t)
+	socket := m.tmux.SocketPath()
+	// A and C have no live pane and transition from idle to dead in this pass.
+	testenv.Must(t, m.store.CreateSession(store.Session{ID: "sess-a", Name: "alpha", Tool: "claude", Cwd: t.TempDir(), Status: status.Idle, TmuxSocket: socket}))
+	// B is live at a resting prompt with an expired inbox claim, which makes
+	// maybeDeliverInbox return a dropped-message error inside Runner.step.
+	if err := m.spawnSession("collapsing-tool", "bravo", t.TempDir(), "", "", false, false); err != nil {
+		t.Fatalf("spawn bravo: %v", err)
+	}
+	bravo, err := m.store.Get(m.sessionRows()[0].ID)
+	testenv.Must(t, err)
+	settledPane(t, m, bravo.ID, "❯")
+	for _, pending := range bravo.PendingInputs {
+		_, err = m.store.ClaimPendingInput(bravo.ID, pending)
+		testenv.Must(t, err)
+		_, err = m.store.ConsumeClaimedPendingInput(bravo.ID, pending)
+		testenv.Must(t, err)
+	}
+	msgID := queueMessage(t, m, bravo.ID, "stale task")
+	claimed, err := m.store.ClaimMessage(msgID, time.Now().Add(-inboxClaimGrace-time.Second))
+	testenv.Must(t, err)
+	if !claimed {
+		t.Fatal("failed to claim test message")
+	}
+	testenv.Must(t, m.store.CreateSession(store.Session{ID: "sess-c", Name: "charlie", Tool: "claude", Cwd: t.TempDir(), Status: status.Idle, TmuxSocket: socket}))
+
+	result := m.poller.Step()
+	if result.Err != nil {
+		t.Fatalf("Step returned fatal err: %v", result.Err)
+	}
+	if result.Snapshot.DeliveryErr == nil || !strings.Contains(result.Snapshot.DeliveryErr.Error(), "dropped an unconfirmed message") {
+		t.Fatalf("DeliveryErr = %v (sessions=%+v), want dropped unconfirmed message error", result.Snapshot.DeliveryErr, result.Snapshot.Sessions)
+	}
+	gotStatus := make(map[string]string, len(result.Snapshot.Sessions))
+	for _, s := range result.Snapshot.Sessions {
+		gotStatus[s.ID] = s.Status
+	}
+	if gotStatus["sess-a"] != status.Dead || gotStatus["sess-c"] != status.Dead {
+		t.Fatalf("snapshot statuses = %v, want sess-a and sess-c dead", gotStatus)
+	}
+	if _, ok := gotStatus[bravo.ID]; !ok {
+		t.Fatalf("snapshot missing bravo (%s): %v", bravo.ID, gotStatus)
 	}
 }

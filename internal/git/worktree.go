@@ -194,7 +194,11 @@ func (d *Driver) AddWorktree(root, sessionName, baseOverride string) (string, st
 	if _, err := d.run(root, "worktree", "add", "-b", branch, path, base); err != nil {
 		return "", "", err
 	}
-	if err := d.pushToOrigin(root, branch); err != nil {
+	err = d.pushToOrigin(root, branch)
+	if err == nil {
+		err = d.copyIncluded(root, path)
+	}
+	if err != nil {
 		_, removeErr := d.run(root, "worktree", "remove", "--force", path)
 		_, branchErr := d.run(root, "branch", "-D", branch)
 		return "", "", errors.Join(err, removeErr, branchErr)

@@ -39,21 +39,21 @@ func optionIn(options []acpOption, category string) (acpOption, bool) {
 	return acpOption{}, false
 }
 
-// readACP sets each model in turn to read its thought levels, and reads the
+// ReadACP sets each model in turn to read its thought levels, and reads the
 // models state on agents that predate config options.
-func readACP(ctx context.Context, command, dir string) (Catalog, error) {
-	proc, err := start(command, dir, false)
+func ReadACP(ctx context.Context, command, dir string, vars map[string]string) (Catalog, error) {
+	proc, err := Start(command, dir, false, vars)
 	if err != nil {
 		return Catalog{}, err
 	}
-	defer proc.stop()
-	client := &rpcClient{proc: proc}
+	defer proc.Stop()
+	client := &RPC{Process: proc}
 	var initialized struct {
 		AuthMethods []struct {
 			ID string `json:"id"`
 		} `json:"authMethods"`
 	}
-	if err := client.call(ctx, "initialize", map[string]any{
+	if err := client.Call(ctx, "initialize", map[string]any{
 		"protocolVersion":    1,
 		"clientCapabilities": map[string]any{"fs": map[string]bool{"readTextFile": false, "writeTextFile": false}, "terminal": false},
 		"clientInfo":         clientInfo,
@@ -72,14 +72,14 @@ func readACP(ctx context.Context, command, dir string) (Catalog, error) {
 		} `json:"models"`
 	}
 	params := map[string]any{"cwd": dir, "mcpServers": []any{}}
-	err = client.call(ctx, "session/new", params, &session)
+	err = client.Call(ctx, "session/new", params, &session)
 	var authRequired *rpcError
 	if errors.As(err, &authRequired) && authRequired.Code == -32000 && len(initialized.AuthMethods) == 1 {
 		var authenticated struct{}
-		if err := client.call(ctx, "authenticate", map[string]any{"methodId": initialized.AuthMethods[0].ID}, &authenticated); err != nil {
+		if err := client.Call(ctx, "authenticate", map[string]any{"methodId": initialized.AuthMethods[0].ID}, &authenticated); err != nil {
 			return Catalog{}, err
 		}
-		err = client.call(ctx, "session/new", params, &session)
+		err = client.Call(ctx, "session/new", params, &session)
 	}
 	if err != nil {
 		return Catalog{}, err
@@ -102,7 +102,7 @@ func readACP(ctx context.Context, command, dir string) (Catalog, error) {
 			var set struct {
 				ConfigOptions []acpOption `json:"configOptions"`
 			}
-			if err := client.call(ctx, "session/set_config_option", map[string]any{
+			if err := client.Call(ctx, "session/set_config_option", map[string]any{
 				"sessionId": session.SessionID, "configId": modelOption.ID, "value": choice.Value,
 			}, &set); err != nil {
 				return Catalog{}, err

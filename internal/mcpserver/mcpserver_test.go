@@ -110,6 +110,9 @@ type fakeSessionCommands struct {
 	archivedID    string
 	archived      bool
 	movedID       string
+	reorderTarget string
+	reorderDelta  int
+	reorderTo     int
 	endedAction   string
 	endCanceled   bool
 	groupPath     string
@@ -204,6 +207,11 @@ func (f *fakeSessionCommands) Move(_ string, id, group string) (sessioncmd.Sessi
 	moved := f.created
 	moved.Group = group
 	return moved, f.err
+}
+
+func (f *fakeSessionCommands) Reorder(_ string, target string, delta, to int) (sessioncmd.Reordered, error) {
+	f.reorderTarget, f.reorderDelta, f.reorderTo = target, delta, to
+	return sessioncmd.Reordered{Kind: "session", Target: target, Position: 1, Siblings: 3}, f.err
 }
 
 func (f *fakeSessionCommands) EndAfterTurn(_ string, action string) (sessioncmd.AfterTurn, error) {
@@ -763,7 +771,7 @@ func TestListsFleetTools(t *testing.T) {
 	}
 	for _, want := range []string{
 		"list_sessions", "create_session", "read_session", "focus_session", "send_session",
-		"revive_session", "kill_session", "delete_session", "archive_session", "move_session", "archive_self", "kill_self",
+		"revive_session", "kill_session", "delete_session", "archive_session", "move_session", "reorder", "archive_self", "kill_self",
 		"list_groups", "create_group", "delete_group", "message_status", "wait_for_session",
 		"task",
 		"reserve_files", "release_files", "list_reservations",
@@ -997,6 +1005,27 @@ func TestSessionToolsExposeStructuredResultsAndForwardArguments(t *testing.T) {
 	}
 	if fake.movedID != "a1b2c3d4" || fake.groupPath != "api/web" {
 		t.Fatalf("move reached the layer with id %q group %q", fake.movedID, fake.groupPath)
+	}
+
+	if text, isError := callText(t, session, "reorder", map[string]any{"target": "a1b2c3d4", "direction": "up"}); isError || !strings.Contains(text, "position 1 of 3") {
+		t.Fatalf("reorder text = %q, error %v", text, isError)
+	}
+	if fake.reorderTarget != "a1b2c3d4" || fake.reorderDelta != -1 || fake.reorderTo != -1 {
+		t.Fatalf("reorder up reached the layer as %q delta %d to %d", fake.reorderTarget, fake.reorderDelta, fake.reorderTo)
+	}
+	if _, isError := callText(t, session, "reorder", map[string]any{"target": "api", "position": 0}); isError || fake.reorderTarget != "api" || fake.reorderDelta != 0 || fake.reorderTo != 0 {
+		t.Fatalf("reorder to 0 reached the layer as %q delta %d to %d", fake.reorderTarget, fake.reorderDelta, fake.reorderTo)
+	}
+	fake.reorderTarget = ""
+	for _, bad := range []map[string]any{
+		{"target": "a1b2c3d4"},
+		{"target": "a1b2c3d4", "direction": "up", "position": 1},
+		{"target": "a1b2c3d4", "direction": "sideways"},
+		{"target": "box::a1", "direction": "up"},
+	} {
+		if _, isError := callText(t, session, "reorder", bad); !isError || fake.reorderTarget != "" {
+			t.Fatalf("reorder %v should be refused before the layer", bad)
+		}
 	}
 
 	for tool, action := range map[string]string{"archive_self": store.AfterTurnArchive, "kill_self": store.AfterTurnKill} {

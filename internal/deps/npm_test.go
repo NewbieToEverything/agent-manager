@@ -60,6 +60,24 @@ func TestUnixNpmFailsWhenNodeStaysInvisible(t *testing.T) {
 	}
 }
 
+func TestUnixPublishLinksWhatTheInstallerLeaves(t *testing.T) {
+	home, pathDir, _, _ := npmFixture(t)
+	leaves := `mkdir -p "$HOME/.acme/bin" && printf '#!/bin/sh\nexit 0\n' > "$HOME/.acme/bin/acme" && chmod 755 "$HOME/.acme/bin/acme"`
+	for _, tc := range []struct {
+		run  string
+		code int
+	}{{"true", 1}, {"false", 1}, {leaves, 0}} {
+		recipe := Recipe{UnixRun: tc.run, UnixLeaves: "$HOME/.acme/bin/acme"}
+		out, code := runShell(t, recipe.command("linux", "acme"), []string{"PATH=" + pathDir + ":/usr/bin:/bin", "HOME=" + home})
+		if code != tc.code {
+			t.Fatalf("%s: exit %d, want %d\n%s", tc.run, code, tc.code, out)
+		}
+	}
+	if got, err := os.Readlink(filepath.Join(pathDir, "acme")); err != nil || got != filepath.Join(home, ".acme", "bin", "acme") {
+		t.Fatalf("acme link = %q, %v", got, err)
+	}
+}
+
 func TestShellRefusesWindowsNpmPaths(t *testing.T) {
 	dir := t.TempDir()
 	writeExe(t, filepath.Join(dir, "npm.cmd"), "#!/bin/sh\nexit 0\n")
@@ -80,7 +98,7 @@ first_writable "/mnt/c/nodejs" || echo "no-dest"
 	if !strings.Contains(out, "cmd:1") || !strings.Contains(out, "sh:0") || !strings.Contains(out, "dest:"+dir) || !strings.Contains(out, "no-dest") {
 		t.Fatalf("output:\n%s", out)
 	}
-	for _, piece := range []string{"node.exe", "npm.cmd", "/mnt/*", "aname=drvfs"} {
+	for _, piece := range []string{"node.exe", "npm.cmd", "$target.exe", "/mnt/*", "aname=drvfs"} {
 		if !strings.Contains(shellHelpers, piece) {
 			t.Fatalf("shell helpers omit %s", piece)
 		}

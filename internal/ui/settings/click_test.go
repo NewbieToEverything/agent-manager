@@ -28,55 +28,58 @@ func clickText(t *testing.T, s *State, ctx Context, view ViewContext, text strin
 	return s.Click(col, line, ctx)
 }
 
-// The first click on a row moves the cursor there; the second runs it the
-// way ↵ runs an action row and → steps a value.
+// The first click on a row moves the cursor there; the second is ↵.
 func TestClickMovesThenRunsTheRow(t *testing.T) {
 	ctx, view := testContext(), viewContext()
 	s := openState(ctx)
-	s.Field = FieldTool
+	s.Show(FieldTheme)
 	if result := clickText(t, &s, ctx, view, "background"); result.Background || s.Field != FieldBackground || s.TerminalBackground {
 		t.Fatalf("first click = %+v, field %d, background %v", result, s.Field, s.TerminalBackground)
 	}
 	if result := clickText(t, &s, ctx, view, "background"); !result.Background || !s.TerminalBackground {
 		t.Fatalf("second click on a value row should step it, got %+v", result)
 	}
+	s.Show(FieldSetup)
 	for label, exit := range map[string]Exit{"report a bug": ReportBug, "suggest a change": OpenFeatureRequest} {
 		clickText(t, &s, ctx, view, label)
 		if result := clickText(t, &s, ctx, view, label); result.Exit != exit {
 			t.Errorf("second click on %q = %v, want %v", label, result.Exit, exit)
 		}
 	}
+	s.Show(FieldTool)
 	clickText(t, &s, ctx, view, "show or hide")
 	if clickText(t, &s, ctx, view, "show or hide"); !s.CLIPicker {
 		t.Fatal("second click on CLIs should open the picker")
 	}
 }
 
-// The docs and saved prompts rows open on the first click. The first row is
-// the default tool, and the body has no save button of its own.
+// The docs and saved prompts rows open on the first click. The first row of
+// Sessions is the default CLI, and the body has no save button of its own.
 func TestClickOnTheButtonRowsRunsAtOnce(t *testing.T) {
 	ctx, view := testContext(), viewContext()
 	s := openState(ctx)
+	s.Show(FieldTool)
 	if strings.Contains(s.View(view).Body, "save and close") {
 		t.Fatal("save belongs in the footer, not the rows")
 	}
-	if clickText(t, &s, ctx, view, "default tool"); s.ToolIndex != 1 {
+	if clickText(t, &s, ctx, view, "default CLI"); s.ToolIndex != 1 {
 		t.Fatalf("the first row should step the tool, index %d", s.ToolIndex)
 	}
+	s.Show(FieldSetup)
 	if result := clickText(t, &s, ctx, view, "open the docs"); result.Exit != OpenDocs || s.Field != FieldDocs {
 		t.Fatalf("docs click = %v, field %d", result.Exit, s.Field)
 	}
+	s.Show(FieldTool)
 	if clickText(t, &s, ctx, view, "manage named"); !s.Prompts.Open() {
 		t.Fatal("one click on saved prompts should open the panel")
 	}
 }
 
-// With no release to take, the version row reads, and a click on it must
-// not save and close the way ↵ does there.
+// With no release to take, the version row only reads.
 func TestClickOnTheVersionRowUpdatesOnlyWhenOneIsReady(t *testing.T) {
 	ctx, view := testContext(), viewContext()
 	s := openState(ctx)
-	s.Field = FieldUpdate
+	s.Show(FieldUpdate)
 	if result := clickText(t, &s, ctx, view, "version"); result.Exit != Stay {
 		t.Fatalf("no update known: click = %v, want Stay", result.Exit)
 	}
@@ -89,7 +92,7 @@ func TestClickOnTheVersionRowUpdatesOnlyWhenOneIsReady(t *testing.T) {
 func TestClickOnTheCustomEditorOpensItsLine(t *testing.T) {
 	ctx, view := testContext(), viewContext()
 	s := openState(ctx)
-	s.Field = FieldEditor
+	s.Show(FieldEditor)
 	press(&s, ctx, "left")
 	if !s.Editor.Custom() {
 		t.Fatalf("test setup: left from auto lands on custom, got %q", s.Editor.Label())
@@ -102,7 +105,7 @@ func TestClickOnTheCustomEditorOpensItsLine(t *testing.T) {
 func TestClickOnTheCLIPickerTogglesAtOnce(t *testing.T) {
 	ctx, view := testContext(), viewContext()
 	s := openState(ctx)
-	s.Field = FieldCLIs
+	s.Show(FieldCLIs)
 	press(&s, ctx, "enter")
 	if clickText(t, &s, ctx, view, "codex"); !s.CLIHidden["codex"] || s.CLICursor != 1 {
 		t.Fatalf("one click should hide codex, hidden %v cursor %d", s.CLIHidden, s.CLICursor)
@@ -121,7 +124,7 @@ func TestClickOnTheCLIPickerTogglesAtOnce(t *testing.T) {
 func TestClickOnTheKeyPickerFollowsThePaintedRows(t *testing.T) {
 	ctx, view := testContext(), viewContext()
 	s := openState(ctx)
-	s.Field = FieldKeybindings
+	s.Show(FieldKeybindings)
 	press(&s, ctx, "enter")
 	third := KeyRows(s.Tables)[2].Action.Name
 	if s.Click(0, 0, ctx); s.KeyCursor != 0 {
@@ -144,7 +147,7 @@ func TestClickOnTheKeyPickerFollowsThePaintedRows(t *testing.T) {
 func TestKeyPickerRowsHoldStillUnderAClick(t *testing.T) {
 	ctx, view := testContext(), viewContext()
 	s := openState(ctx)
-	s.Field = FieldKeybindings
+	s.Show(FieldKeybindings)
 	press(&s, ctx, "enter")
 	view.Height = 26
 	lines := strings.Split(ansi.Strip(s.View(view).Body), "\n")
@@ -194,11 +197,11 @@ func TestClickOnSavedPrompts(t *testing.T) {
 func TestWheelStepsTheListThatIsUp(t *testing.T) {
 	ctx := testContext()
 	s := openState(ctx)
-	s.Field = FieldTool
-	if s.Wheel(1, ctx); s.Field != FieldTool+1 {
+	s.Show(FieldTool)
+	if s.Wheel(1, ctx); s.Field != FieldWorktree {
 		t.Fatalf("wheel down should move a field, field %d", s.Field)
 	}
-	s.Field = FieldKeybindings
+	s.Show(FieldKeybindings)
 	press(&s, ctx, "enter", "enter")
 	cursor := s.KeyCursor
 	if s.Wheel(1, ctx); s.KeyCursor != cursor || !s.KeyCapture {
@@ -211,7 +214,7 @@ func TestWheelStepsTheListThatIsUp(t *testing.T) {
 func TestKeyPickerFitsAShortTerminal(t *testing.T) {
 	ctx, view := testContext(), viewContext()
 	s := openState(ctx)
-	s.Field = FieldKeybindings
+	s.Show(FieldKeybindings)
 	press(&s, ctx, "enter")
 	for height := 30; height >= 8; height-- {
 		view.Height = height

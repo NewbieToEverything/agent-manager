@@ -1,14 +1,17 @@
 package ui
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/testenv"
@@ -172,13 +175,10 @@ func TestSettingsSwapsFocusKey(t *testing.T) {
 	if !m.settingsCard().State().EnterFocuses {
 		t.Fatal("settings should open with enter focusing")
 	}
+	m.walkToSetting(t, uisettings.FieldFocusKey)
 	card := ansi.Strip(m.viewSettings())
 	if !strings.Contains(card, "session keys") {
 		t.Fatalf("settings card has no session keys row:\n%s", card)
-	}
-	// The agent icons row waits for the Nerd Font symbols.
-	for range uisettings.FieldFocusKey - 1 {
-		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
 	}
 	if m.settingsCard().State().Field != uisettings.FieldFocusKey {
 		t.Fatalf("stepping down should reach the session keys field, got %d", m.settingsCard().State().Field)
@@ -187,7 +187,7 @@ func TestSettingsSwapsFocusKey(t *testing.T) {
 	if !strings.Contains(ansi.Strip(m.viewSettings()), "attach") {
 		t.Fatal("swapped card does not read attach on enter")
 	}
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.escSettings()
 	if m.enterFocuses() {
 		t.Fatal("swapped choice did not persist")
 	}
@@ -212,9 +212,9 @@ func TestSwappedKeysRouteActions(t *testing.T) {
 
 	// Swap through the settings screen, the same path a user takes.
 	m.openSettings()
-	m.settingsCard().State().Field = uisettings.FieldFocusKey
+	m.settingsCard().State().Show(uisettings.FieldFocusKey)
 	m.cycleSetting(1)
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.escSettings()
 	m.drainEffects(t)
 	if chosen, err := m.services.store.Setting(uisettings.FocusKeySetting); err != nil || chosen != "attach" {
 		t.Fatalf("swap did not persist, chosen = %q, err = %v", chosen, err)
@@ -481,7 +481,7 @@ func TestFocusPageKeysReachOtherAgents(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := buildModel(t)
-			m.services.cfg.Tools["page-echo"] = config.Tool{Command: tc.command, DefaultStatus: status.Idle}
+			m.services.cfg.CLIs["page-echo"] = config.CLI{Command: tc.command, DefaultStatus: status.Idle}
 			createSessionOn(t, m, "page-key-pass-through", "page-echo", t.TempDir())
 			m.selectSessionRow(t, "page-key-pass-through")
 			sess := railSelectedSession(m)
@@ -608,7 +608,7 @@ func TestFocusPageKeysScrollHistory(t *testing.T) {
 }
 
 func TestFocusPagingAndFooterFollowTheSamePolicy(t *testing.T) {
-	shipped, err := config.Default()
+	shipped, err := clis.Default()
 	if err != nil {
 		t.Fatalf("default config: %v", err)
 	}
@@ -637,8 +637,12 @@ func TestFocusPagingAndFooterFollowTheSamePolicy(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m, sessID := focusedWithHistory(t, tc.name)
 			tc.prepare(m, sessID)
-			for _, tool := range shipped.ToolNames() {
-				m.services.cfg.Tools[tool] = shipped.Tools[tool]
+			for _, tool := range append(slices.Sorted(maps.Keys(shipped.CLIs)), shipped.ToolNames()...) {
+				if shipped.IsTool(tool) {
+					m.services.cfg.Tools[tool] = shipped.Tools[tool]
+				} else {
+					m.services.cfg.CLIs[tool] = shipped.CLIs[tool]
+				}
 				for i := range m.workspace.sessions {
 					if m.workspace.sessions[i].ID == sessID {
 						m.workspace.sessions[i].Tool = tool
@@ -944,7 +948,7 @@ func TestFocusModeCtrlBackslashUnfocuses(t *testing.T) {
 // captured rows, and the caret cell tmux reported over them.
 func caretModel(t *testing.T, cursor paneCursor, rows ...string) *Model {
 	t.Helper()
-	engine, err := status.NewEngine(config.Config{Tools: map[string]config.Tool{
+	engine, err := status.NewEngine(config.Config{CLIs: map[string]config.CLI{
 		"claude":    {ActivityCutoff: `(?m)^❯`},
 		"gemini":    {ActivityCutoff: `(?m)^\s*[>!*] `},
 		"unmarked":  {},
@@ -1021,7 +1025,7 @@ func TestCaretAtInputStartMeasuresMarkerInCells(t *testing.T) {
 }
 
 func TestCaretOnGrokComposer(t *testing.T) {
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	if err != nil {
 		t.Fatalf("built-in config: %v", err)
 	}
@@ -1074,7 +1078,7 @@ func TestCaretOnGrokComposer(t *testing.T) {
 // text before it, or a wrapped line continuing from above, keeps Left with
 // the agent.
 func TestCaretOnPisBareComposerRow(t *testing.T) {
-	engine, err := status.NewEngine(config.Config{Tools: map[string]config.Tool{
+	engine, err := status.NewEngine(config.Config{CLIs: map[string]config.CLI{
 		"pi": {
 			ActivityCutoff: `(?ms)\A.*^─{8,}[ \t]*$`,
 			InputPrefix:    "^",
@@ -1116,7 +1120,7 @@ func TestCaretOnPisBareComposerRow(t *testing.T) {
 // still lets Left leave, and a draft typed mid-turn still keeps it. The
 // shipped defaults decide this, since that is the config that regressed.
 func TestCaretOnPisComposerRowWhileWorking(t *testing.T) {
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	testenv.Must(t, err)
 	engine, err := status.NewEngine(cfg)
 	if err != nil {
@@ -1156,7 +1160,7 @@ func TestCaretOnPisComposerRowWhileWorking(t *testing.T) {
 // let Left leave from the middle of a multi-line opencode draft. Decided on
 // the shipped defaults, where that overlap lives.
 func TestCaretOnOpencodesMultiLineDraftWithShippedDefaults(t *testing.T) {
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	testenv.Must(t, err)
 	engine, err := status.NewEngine(cfg)
 	if err != nil {
@@ -1308,9 +1312,9 @@ func TestArrowStepSettingDisablesThePair(t *testing.T) {
 	m.selectSessionRow(t, "optout")
 
 	m.openSettings()
-	m.settingsCard().State().Field = uisettings.FieldArrowStep
+	m.settingsCard().State().Show(uisettings.FieldArrowStep)
 	m.cycleSetting(-1)
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.escSettings()
 	m.drainEffects(t)
 	if chosen, err := m.services.store.Setting(uisettings.ArrowStepSetting); err != nil || chosen != "off" {
 		t.Fatalf("toggle did not persist, chosen = %q, err = %v", chosen, err)
@@ -1367,9 +1371,9 @@ func TestArrowStepSettingAttachBindsLeftInTheSession(t *testing.T) {
 	save := func(step int, want string) {
 		t.Helper()
 		m.openSettings()
-		m.settingsCard().State().Field = uisettings.FieldArrowStep
+		m.settingsCard().State().Show(uisettings.FieldArrowStep)
 		m.cycleSetting(step)
-		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+		m.escSettings()
 		m.drainEffects(t)
 		if chosen, err := m.services.store.Setting(uisettings.ArrowStepSetting); err != nil || chosen != want {
 			t.Fatalf("the row did not persist, chosen = %q, err = %v", chosen, err)
@@ -1477,7 +1481,7 @@ func TestFocusLeftUnfocusesOnPiBlankComposerRow(t *testing.T) {
 // The gutter-bar prefix reads that as the prompt head; a multi-line
 // draft's blank continuation row is rejected by the drafted row above it.
 func TestCaretOnOpencodesGutterComposer(t *testing.T) {
-	engine, err := status.NewEngine(config.Config{Tools: map[string]config.Tool{
+	engine, err := status.NewEngine(config.Config{CLIs: map[string]config.CLI{
 		"opencode": {
 			ActivityCutoff: `(?m)^\s*╹`,
 			InputPrefix:    `(?m)^\s*┃`,
@@ -1544,7 +1548,7 @@ func TestCaretOnOpencodesGutterComposer(t *testing.T) {
 // placeholder on screen proves the composer empty and Left free to leave,
 // while a draft replaces the placeholder and keeps Left with the agent.
 func TestCaretParkedBelowCommandCodesComposer(t *testing.T) {
-	engine, err := status.NewEngine(config.Config{Tools: map[string]config.Tool{
+	engine, err := status.NewEngine(config.Config{CLIs: map[string]config.CLI{
 		"command-code": {
 			ActivityCutoff:      `(?m)^❯`,
 			ComposerPlaceholder: "Ask your question...",

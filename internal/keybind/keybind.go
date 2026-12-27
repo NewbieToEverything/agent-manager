@@ -301,14 +301,14 @@ var listActions = []Action{
 	{ReorderUp, "move the row up among its siblings", keys("shift+up", "K")},
 	{ReorderDown, "move the row down among its siblings", keys("shift+down", "J")},
 	{NewSession, "new session", keys("n")},
-	{Terminal, "new terminal tab", keys("T")},
+	{Terminal, "new terminal tab", keys("t")},
 	{NewGroup, "new group", keys("g")},
 	{NewConnection, "new SSH connection", keys("C")},
 	{Fork, "fork the session", keys("f")},
 	{Prompt, "quick prompt mode", keys("space")},
 	{CopyReply, "open the copy menu: the session's newest reply, name, id, directory, branch or conversation id", keys("y")},
 	{Review, "review the session's diff", keys("ctrl+r")},
-	{MarkIdle, "mark a finished or waiting session idle", keys(".")},
+	{MarkIdle, "mark a finished or waiting session idle, or an idle one waiting", keys(".")},
 	{Rename, "rename the session, edit the group", keys("r")},
 	{Move, "move the row to another group", keys("m")},
 	{Editor, "open the directory in your editor", keys("o")},
@@ -323,7 +323,7 @@ var listActions = []Action{
 	{Delete, "delete the session or group", keys("d")},
 	{Search, "search the list", keys("/")},
 	{Filter, "filter to what needs attention", keys("w")},
-	{Archived, "archived view", keys("t")},
+	{Archived, "archived view", keys("T")},
 	{EmptyGroups, "hide / show empty groups", keys("e")},
 	{FoldAll, "fold / unfold every group", keys("F")},
 	{Resize, "resize the split", keys("ctrl+]")},
@@ -332,6 +332,10 @@ var listActions = []Action{
 	{Help, "the key map", keys("?")},
 	{Quit, "quit (sessions keep running)", keys("q")},
 }
+
+// tradedDefaults are the keys the terminal and the archived view had before
+// they traded t and T.
+var tradedDefaults = map[string]Binding{Terminal: keys("T"), Archived: keys("t")}
 
 func keys(specs ...string) Binding {
 	parsed := make([]Key, 0, len(specs))
@@ -390,11 +394,46 @@ func build(scope string, actions []Action, written map[string]Binding) (Table, e
 		}
 		table.bound[name] = written[name]
 	}
-	table.yieldDefaults(written)
+	claimed := claimedKeys(written)
+	table.restoreTradedDefaults(written, claimed)
+	table.yieldDefaults(written, claimed)
 	if err := table.Validate(); err != nil {
 		return Table{}, err
 	}
 	return table, nil
+}
+
+func claimedKeys(written map[string]Binding) map[string]bool {
+	claimed := make(map[string]bool, len(written))
+	for _, binding := range written {
+		for _, key := range binding.keys {
+			claimed[key.tea] = true
+		}
+	}
+	return claimed
+}
+
+// restoreTradedDefaults reads a table stored before the trade in the keys it
+// was stored beside. Only such a table gives an action's default key away
+// without naming the action, since a save refuses one key on two actions.
+func (t Table) restoreTradedDefaults(written map[string]Binding, claimed map[string]bool) {
+	displaced := false
+	unwritten := make([]string, 0, len(tradedDefaults))
+	for name := range tradedDefaults {
+		if _, spoken := written[name]; spoken {
+			continue
+		}
+		unwritten = append(unwritten, name)
+		for _, key := range t.bound[name].keys {
+			displaced = displaced || claimed[key.tea]
+		}
+	}
+	if !displaced {
+		return
+	}
+	for _, name := range unwritten {
+		t.bound[name] = tradedDefaults[name]
+	}
 }
 
 // yieldDefaults takes a key away from the action that only holds it by
@@ -404,13 +443,7 @@ func build(scope string, actions []Action, written map[string]Binding) (Table, e
 // is the day everyone who spent that key is locked out of the manager,
 // and their running sessions with it. What was written wins; the action
 // that yielded is left unbound, and the picker can give it a key.
-func (t Table) yieldDefaults(written map[string]Binding) {
-	claimed := make(map[string]bool, len(written))
-	for name := range written {
-		for _, key := range written[name].keys {
-			claimed[key.tea] = true
-		}
-	}
+func (t Table) yieldDefaults(written map[string]Binding, claimed map[string]bool) {
 	for _, action := range t.actions {
 		if _, spoken := written[action.Name]; spoken {
 			continue

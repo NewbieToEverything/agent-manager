@@ -1,6 +1,7 @@
 package keybind
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -207,10 +208,10 @@ func TestDefaultListAnswersToTodaysKeys(t *testing.T) {
 	for key, want := range map[string]string{
 		"k": Up, "up": Up, "j": Down, "down": Down, "K": ReorderUp, "shift+up": ReorderUp,
 		"J": ReorderDown, "shift+down": ReorderDown, "enter": Open, "A": Attach,
-		"right": StepIn, "left": StepOut, "n": NewSession, "T": Terminal, "g": NewGroup, "C": NewConnection, "f": Fork,
+		"right": StepIn, "left": StepOut, "n": NewSession, "t": Terminal, "g": NewGroup, "C": NewConnection, "f": Fork,
 		"space": Prompt, "ctrl+r": Review, ".": MarkIdle, "r": Rename, "m": Move, "o": Editor, "R": Restart,
 		"x": Kill, "X": KillAll, "v": Revive, "V": ReviveAll, "a": Archive, "u": Restore, "d": Delete,
-		"/": Search, "w": Filter, "t": Archived, "e": EmptyGroups, "F": FoldAll, "ctrl+]": Resize,
+		"/": Search, "w": Filter, "T": Archived, "e": EmptyGroups, "F": FoldAll, "ctrl+]": Resize,
 		"s": Settings, "M": Messages, "?": Help, "q": Quit,
 	} {
 		if got, bound := list.ActionFor(key); !bound || got != want {
@@ -225,6 +226,48 @@ func TestDefaultListAnswersToTodaysKeys(t *testing.T) {
 	}
 	if got, _ := list.ActionFor(Normalize(" ")); got != Prompt {
 		t.Errorf("the space bar should normalize onto space, got %q", got)
+	}
+}
+
+// The terminal and the archived view traded t and T. A table stored before
+// that holds only what was moved, so both actions must still answer the keys
+// they had beside it.
+func TestATableStoredBeforeTheTradeKeepsItsTerminalAndArchivedKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name, written      string
+		terminal, archived []string
+	}{
+		{"nothing moved", "", []string{"t"}, []string{"T"}},
+		{"another action moved", `fork = "x"`, []string{"t"}, []string{"T"}},
+		{"archived moved", `archived = "z"`, []string{"t"}, []string{"z"}},
+		{"terminal moved", `terminal = "ctrl+t"`, []string{"ctrl+t"}, []string{"T"}},
+		{"both old keys written", "terminal = \"T\"\narchived = \"t\"", []string{"T"}, []string{"t"}},
+		{"terminal gained a key", `terminal = ["T", "ctrl+t"]`, []string{"T", "ctrl+t"}, []string{"t"}},
+		{"archived gained a key", `archived = ["t", "z"]`, []string{"T"}, []string{"t", "z"}},
+		{"T given away", "terminal = \"none\"\nrename = \"T\"", nil, []string{"t"}},
+		{"t given away", "archived = \"none\"\nrename = \"t\"", []string{"T"}, nil},
+		{"T taken by another action alone", `rename = "T"`, nil, []string{"t"}},
+		{"t taken by another action alone", `rename = "t"`, []string{"T"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file, err := decode(t, "[list]\n"+tc.written)
+			if err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			list, err := ListTable(file.List)
+			if err != nil {
+				t.Fatalf("ListTable: %v", err)
+			}
+			for name, want := range map[string][]string{Terminal: tc.terminal, Archived: tc.archived} {
+				var got []string
+				for _, key := range list.Binding(name).Keys() {
+					got = append(got, key.Tea())
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("%s = %v, want %v", name, got, want)
+				}
+			}
+		})
 	}
 }
 

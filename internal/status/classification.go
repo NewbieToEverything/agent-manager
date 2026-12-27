@@ -473,7 +473,8 @@ func (tr toolRules) settledBelow(after []string, skipTurnEnd bool) bool {
 			inNote = true
 			continue
 		}
-		if inNote {
+		// A note's own rows are indented or hang off a └; any other is newer.
+		if inNote && (wrapsAbove(trimmed) || strings.HasPrefix(trimmed, "└")) {
 			continue
 		}
 		return false

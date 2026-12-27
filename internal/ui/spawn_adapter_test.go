@@ -126,7 +126,7 @@ func TestWheelScrollsTheQuickModelSheet(t *testing.T) {
 	m.selectGroupRow(t, "work")
 	m.openQuickMode()
 	setQuickTool(m, slices.Index(quickTools(m), "claude"))
-	m.quick().RestartChoice(m.spawnHost())
+	m.quick().RestartChoice(m.quickBarHost())
 	m.handleQuickKey(tea.KeyMsg{Type: tea.KeyCtrlL})
 	if m.quick().Picking() != uiquick.PickModel {
 		t.Fatal("test setup: ctrl+l opens the model sheet")

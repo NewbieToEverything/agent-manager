@@ -30,7 +30,7 @@ func (m *Model) openForm() tea.Cmd {
 func (m *Model) openFormWithReader(reader uipersist.Reader) tea.Cmd {
 	tools, toolIndex := m.cachedDefaultToolSelection()
 	if len(tools) == 0 {
-		m.reportErr("no CLIs enabled: open settings (s), then CLIs, to turn some on")
+		m.reportErr("no CLIs enabled: open settings (s), then Sessions > CLIs, to turn some on")
 		return nil
 	}
 	prompt := promptField()
@@ -47,7 +47,6 @@ func (m *Model) openFormWithReader(reader uipersist.Reader) tea.Cmd {
 	if target, ok := m.remoteTarget(); ok {
 		f.AimRemote(spawn.Remote{Host: target.host, Group: target.group})
 		f.Env().Seed(nil, "")
-		f.RestartChoice(m.spawnHost())
 	}
 	catalog := m.ensureCatalog(tools[toolIndex])
 	saved := uipersist.SavedCmd(m.services.store, uipersist.SavedForForm, uint64(prompt.Gen), 0)
@@ -98,7 +97,6 @@ func (m *Model) runFormRequest(request spawn.FormRequest, reader directoryPrefli
 	case request.Probe:
 		return m.formWorktreeProbeCmd(false)
 	case request.Catalog != "":
-		m.syncFormFieldWidths()
 		return m.ensureCatalog(request.Catalog)
 	case request.Spawn != nil:
 		req := m.formSpawnRequest(*request.Spawn)
@@ -284,17 +282,73 @@ func (m *Model) closeForm() {
 
 var _ spawn.SurfaceRoot = spawnFormRoot{}
 
-// ensureCatalog reads the kept answer or asks the CLI off the update path,
-// since an answer takes up to seconds.
+// ensureCatalog looks up what the CLI lists under the environment the open
+// form or bar would launch under, off the update path since an answer takes
+// up to seconds. The choice starts over after the look, which withholds an
+// environment's answer until its profile is read, so nothing is placed by its
+// position in a list the profile may no longer give.
 func (m *Model) ensureCatalog(toolName string) tea.Cmd {
-	cmd, _ := m.ledger.spawner.EnsureCatalog(m.services.cfg, m.services.configDir, toolName, time.Now())
+	env := m.choiceEnv()
+	m.ledger.spawner.ChoiceEnv = env
+	m.ledger.spawner.ChoiceEnvStamp = m.workspace.envStamps[env]
+	m.ledger.spawner.ChoiceRemote = m.spawnHost().ChoiceRemoteHost() != ""
+	cmd := m.ledger.spawner.EnsureCatalog(m.services.cfg, m.services.configDir, m.services.store, uilaunch.CatalogKey{Tool: toolName, Env: env}, time.Now())
+	if f := m.form(); f != nil {
+		f.RestartChoice(m.spawnHost())
+		m.syncFormFieldWidths()
+	}
+	if q := m.quick(); q != nil {
+		q.RestartChoice(m.quickBarHost())
+	}
+	return cmd
+}
+
+// choiceEnv is the environment profile the open form or quick bar would
+// launch under now. None applies to a spawn on a connection.
+func (m *Model) choiceEnv() string {
+	if m.spawnHost().ChoiceRemoteHost() != "" {
+		return ""
+	}
+	if f := m.form(); f != nil {
+		return f.Env().Name()
+	}
+	if q := m.quick(); q != nil {
+		target, _ := m.quickBarHost().Target()
+		return q.Env().For(target.Env)
+	}
+	return ""
+}
+
+// followChoiceEnv looks again once the environment moved, whatever moved it:
+// a key, a click, another group, or the group's default edited elsewhere. It
+// also looks again when its profile is edited or removed, and when the target
+// moves onto a connection or off one, since only a choice for this machine
+// starts on the pick remembered here.
+func (m *Model) followChoiceEnv() tea.Cmd {
+	env := m.choiceEnv()
+	remote := m.spawnHost().ChoiceRemoteHost() != ""
+	if env == m.ledger.spawner.ChoiceEnv && m.workspace.envStamps[env] == m.ledger.spawner.ChoiceEnvStamp && remote == m.ledger.spawner.ChoiceRemote {
+		return nil
+	}
+	if m.form() != nil {
+		return m.ensureCatalog(m.formTool())
+	}
+	if m.quick() != nil {
+		return m.ensureCatalog(m.quickTool())
+	}
+	return nil
+}
+
+func (m *Model) handleCatalogProfile(msg uilaunch.ProfileMsg) tea.Cmd {
+	cmd := m.ledger.spawner.ApplyProfile(msg, m.services.cfg, m.services.configDir, time.Now())
+	m.fitChoices()
 	return cmd
 }
 
 func (m *Model) handleCatalog(msg uilaunch.CatalogMsg) tea.Cmd {
 	outdated, cmd := m.ledger.spawner.Apply(msg, m.services.cfg, m.services.configDir, time.Now())
 	m.fitChoices()
-	if outdated != nil && m.catalogToolActive(msg.Tool) {
+	if outdated != nil && m.catalogActive(msg) {
 		m.advanceDialogGen()
 		command := uiinstall.OutdatedCommand(*outdated)
 		m.presentLaunchHint(uiinstall.OutdatedFix(*outdated, command))
@@ -302,10 +356,11 @@ func (m *Model) handleCatalog(msg uilaunch.CatalogMsg) tea.Cmd {
 	return cmd
 }
 
-// catalogToolActive reports whether the form or the quick bar shows the CLI
-// whose answer this is, which is what earns the update dialog.
-func (m *Model) catalogToolActive(tool string) bool {
-	return (m.form() != nil && m.formTool() == tool) || (m.quick() != nil && m.quickTool() == tool)
+// catalogActive reports whether the form or the quick bar shows the CLI and
+// environment whose answer this is, which is what earns the update dialog.
+func (m *Model) catalogActive(msg uilaunch.CatalogMsg) bool {
+	return msg.Env.Name == m.choiceEnv() &&
+		((m.form() != nil && m.formTool() == msg.Tool) || (m.quick() != nil && m.quickTool() == msg.Tool))
 }
 
 // formSpawnRequest names the session, places it in the picked group and

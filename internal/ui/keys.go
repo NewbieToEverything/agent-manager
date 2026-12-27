@@ -32,6 +32,8 @@ func (m *Model) routeQuit(msg tea.KeyMsg) quitRoute {
 	ctrlC := name == "ctrl+c"
 	top, onSurface := m.top()
 	switch {
+	case m.env.colorStartup.active && ctrlC:
+		return quitNow
 	case m.effects.Quitting && (ctrlC || m.services.listKeys.Binding(keybind.Quit).Has(name)):
 		return quitNow
 	case !ctrlC:
@@ -45,6 +47,7 @@ func (m *Model) routeQuit(msg tea.KeyMsg) quitRoute {
 }
 
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	m.mouse.opened = openingClick{}
 	switch m.routeQuit(msg) {
 	case quitNow:
 		return m.requestQuit()

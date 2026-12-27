@@ -32,7 +32,7 @@ func (s *Store) SetLastPromptForLaunch(expected Session, prompt string) error {
 // alert acknowledgement and prompt move together, so observers cannot see a
 // cleared acknowledgement without its corresponding prompt (or vice versa).
 func (s *Store) RecordQuickSendForLaunch(expected Session, prompt string) error {
-	result, err := s.db.Exec(`UPDATE sessions SET acked = 0, last_prompt = ?
+	result, err := s.db.Exec(`UPDATE sessions SET acked = 0, `+clearFlag+`, last_prompt = ?
  WHERE id = ?
  AND (created_at = ? OR (created_at > 0 AND created_at < ? AND created_at = ?))
  AND (agent_launched_at = ? OR (agent_launched_at > 0 AND agent_launched_at < ? AND agent_launched_at = ?))

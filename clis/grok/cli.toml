@@ -1,0 +1,53 @@
+label = "Grok Build"
+command = "grok"
+icon = "\uEB72"
+# runs inline while the manager's control client is attached, and keeps its
+# scrollback through a height shrink
+fits_height = true
+session_id_flag = "--session-id"
+resume_by_id_command = "grok --resume {id}"
+fork_command = "grok --resume {id} --fork-session --session-id {new_id}"
+# bare grok opens its startup screen, whose "Resume session" picker lets the
+# user choose; grok --resume alone would resume the latest instead
+resume_picker_command = "grok"
+# fallback: resumes the most recent session for the working directory
+revive_command = "grok --continue"
+catalog_command = "grok agent stdio"
+model_args = "-m {model}"
+effort_args = "--reasoning-effort {effort}"
+default_status = "idle"
+# boxed fullscreen and flush-left minimal; indented transcript prompt lines stay out
+activity_cutoff = "(?m)^(?:\\s*│ )?❯"
+# turn summary above the input box. Grok prints a live "Worked for 1m20s"
+# timer while subagents run; only the real end line gains "stop" (and usually
+# "[hooks: N]"). Trailing period after the duration is optional.
+turn_end = "(?m)^\\s*Worked for [\\dhms. ]+s\\.?(?:\\s|$).*\\bstop\\b"
+# box, scrollbar, workspace header, opt-in card, minimal hint, model footer, hook rows
+chrome_line = "^\\s*[┃❙│─━╭╮╰╯█▴▾]*\\s*$|^.* │ \\[Dashboard\\]$|^\\s*⎇ |^\\s*Help improve Grok\\b|^\\s*Off by default\\. Opt-in|^\\s*Read Terms and Privacy Policy|^\\s*minimal ·|^\\s*Grok \\d|^\\s*◆ (?:user_prompt_submit|session_start)\\b|^\\s*✓ |^\\s*Shift\\+Tab:"
+# the duration line sits under the reply; LastMessage steps over it so the row quotes the reply
+trailing_note = "^Worked for "
+# a sent prompt: indented under fullscreen with a clock at the row's right
+# edge, which the group leaves out, and flush-left under --minimal
+user_echo = "^\\s*❯ (.*?)(?:\\s{2,}\\d{1,2}:\\d{2} [AP]M)?$"
+# an approval dialog replaces the composer, so nothing matches the cutoff
+# and the select footer would otherwise be the quote. The line nearest
+# the options is the ask; a radio row is not.
+dialog_question = "(?m)^\\s*┃\\s+(.+?)\\s*$"
+# Transcript prompts and their wrapped rows are not Grok replies.
+chrome_block = "^\\s+❯ |^\\s*Help improve Grok\\b|^\\s*[▾▸] Queued \\d+"
+limit_line = "(?i)You've hit the rate limit|You hit your free usage limit|You've reached your free Grok Build usage limit|usage limit reached|out of credits"
+rules = [
+  # first-run "Do you trust this directory?" and other y/n prompts block on the user
+  { state = "waiting", pattern = "(?m)^\\s*(Yes, proceed|No, quit)\\s{2,}[yn]\\s*$" },
+  # an approval dialog replaces the input box; it blocks on the user's choice
+  { state = "waiting", pattern = "(?m)^\\s*\\d+/\\d+:select\\b" },
+  { state = "waiting", pattern = "(?m)\\d \\([●○]\\) " },
+  # active turn: a rotating braille spinner with an elapsed timer
+  # ("⠹ Delete file… 2.5s"). A pending approval freezes it to a ◆ glyph.
+  { state = "working", pattern = "(?m)[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] .*… \\d" },
+  { state = "errored", pattern = "(?im)^\\s*error:" },
+]
+
+[install]
+unix = "curl -fsSL https://x.ai/cli/install.sh | bash"
+windows = "irm https://x.ai/cli/install.ps1 | iex"

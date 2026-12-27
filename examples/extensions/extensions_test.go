@@ -96,7 +96,7 @@ func TestArchiveExtensionUsesCanonicalBackendAndNextObservation(t *testing.T) {
 		testenv.Must(t, st.CreateSession(store.Session{ID: id, Name: id, Tool: "fake", Status: "finished", Cwd: dir, CreatedAt: time.Now()}))
 	}
 	backend, err := sessioncmd.BorrowBackend(sessioncmd.Runtime{
-		Config: config.Config{Tools: map[string]config.Tool{"fake": {}}}, Store: st, Driver: driver,
+		Config: config.Config{CLIs: map[string]config.CLI{"fake": {}}}, Store: st, Driver: driver,
 		Hooks: hooks.NewManager(dir), Snapshot: st.SetSnapshot,
 	})
 	testenv.Must(t, err)

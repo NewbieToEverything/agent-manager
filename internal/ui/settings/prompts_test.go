@@ -18,7 +18,7 @@ func openPromptsOn(t *testing.T, rows ...Prompt) (*State, Context) {
 	t.Helper()
 	ctx := testContext()
 	s := openState(ctx)
-	s.Field = FieldPrompts
+	s.Show(FieldPrompts)
 	if result := press(&s, ctx, "enter"); !result.LoadPrompts || !s.Prompts.Open() {
 		t.Fatalf("enter on the saved prompts row = %+v", result)
 	}
@@ -88,7 +88,7 @@ func TestPromptsPanelKeepsTheEditorWhenASaveIsRefused(t *testing.T) {
 func TestPromptsPanelIgnoresAReadItMovedOnFrom(t *testing.T) {
 	ctx := testContext()
 	s := openState(ctx)
-	s.Field = FieldPrompts
+	s.Show(FieldPrompts)
 	press(&s, ctx, "enter")
 	late := s.Prompts.Gen()
 	press(&s, ctx, "n")

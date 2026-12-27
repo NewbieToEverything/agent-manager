@@ -337,7 +337,7 @@ func (r renderer) menuButton(selected bool, background string) string {
 }
 
 func (r *renderer) renderTreeRow(row treeRow, selected bool, width, index int, background string) renderedTreeRow {
-	pad := strings.Repeat(" ", railInset)
+	pad := r.dragMark(row)
 	guides := r.treeGuidesAt(index)
 	trail := r.treeGuideTrail(index)
 	if r.renaming(row) {
@@ -412,6 +412,19 @@ func (r renderer) slotContinues(index, slot int) bool {
 		}
 	}
 	return false
+}
+
+// dragMark fills the row's inset with a mark while a drag holds it or
+// would drop on it, so the move reads without telling two tints apart.
+func (r renderer) dragMark(row treeRow) string {
+	switch {
+	case r.model.reorder.active && row.key() == r.model.reorder.key:
+		return lipgloss.NewStyle().Foreground(lipgloss.Color(r.ctx.Theme.Accent)).Bold(true).Render(r.glyphs().SelectionGlyph)
+	case r.model.reorder.drop != nil && row.key() == r.model.reorder.drop.key:
+		return lipgloss.NewStyle().Foreground(lipgloss.Color(r.ctx.Theme.Accent2)).Bold(true).Render("+")
+	default:
+		return strings.Repeat(" ", railInset)
+	}
 }
 
 func (r renderer) rowHandle(row treeRow, selected bool) string {

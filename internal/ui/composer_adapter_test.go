@@ -2,6 +2,7 @@ package ui
 
 import (
 	"errors"
+	"github.com/YoanWai/agent-manager/internal/clipboard"
 	"github.com/YoanWai/agent-manager/internal/ui/composer"
 	"github.com/YoanWai/agent-manager/internal/ui/spawn"
 	tea "github.com/charmbracelet/bubbletea"
@@ -22,22 +23,32 @@ func applyMsg(t *testing.T, m *Model, msg tea.Msg) *Model {
 	return next
 }
 
-// The refusal the prompt's own roomForToken guards: a prompt with no room
-// for the token says so and stays exactly as it was, rather than inserting
-// a chip the textarea would truncate into text nothing points at.
+// The refusal the prompt's own roomForToken guards: when there is no room
+// for an image token, ctrl+v probes the clipboard for an image without
+// reserving a chip; if an image is present it cleans up the temp file and
+// surfaces the full-prompt refusal.
 func TestComposerPasteRefusedWhenThePromptIsFull(t *testing.T) {
-	t.Parallel()
+	origImg := composer.CaptureImage
+	t.Cleanup(func() { composer.CaptureImage = origImg })
+	shot := tempImage(t, "full-adapter.png")
+	composer.CaptureImage = func() (string, error) { return shot, nil }
+
 	m := buildModel(t)
 	m.openQuickMode()
-	m.quick().Input.CharLimit = 40
-	full := strings.Repeat("x", m.quick().Input.CharLimit)
+	m.quick().CharLimit = 40
+	full := strings.Repeat("x", m.quick().CharLimit)
 	m.quick().Input.SetValue(full)
 
 	_, cmd := m.handleQuickKey(tea.KeyMsg{Type: tea.KeyCtrlV})
-
-	if cmd != nil {
-		t.Fatal("a refused paste must not start a clipboard read")
+	if cmd == nil {
+		t.Fatal("full prompt ctrl+v should probe image clipboard")
 	}
+	img, ok := cmd().(composer.PasteImageMsg)
+	if !ok {
+		t.Fatalf("paste cmd returned %T", cmd())
+	}
+	m = applyMsg(t, m, img)
+
 	if m.errBar.text != "prompt is full - shorten it before pasting an image" {
 		t.Fatalf("errBar = %q, want the full-prompt refusal", m.errBar.text)
 	}
@@ -46,6 +57,58 @@ func TestComposerPasteRefusedWhenThePromptIsFull(t *testing.T) {
 	}
 	if len(m.quick().Attachments) != 0 {
 		t.Fatalf("no chip should be reserved: %+v", m.quick().Attachments)
+	}
+	if !fileGone(shot) {
+		t.Fatal("probe temp image file should be removed")
+	}
+}
+
+func TestComposerCtrlVTextFallbackWorksWhenNearImageLimit(t *testing.T) {
+	origImg := composer.CaptureImage
+	t.Cleanup(func() { composer.CaptureImage = origImg })
+	composer.CaptureImage = func() (string, error) { return "", clipboard.ErrNoImage }
+
+	orig := composer.ReadClipboardText
+	t.Cleanup(func() { composer.ReadClipboardText = orig })
+	composer.ReadClipboardText = func() tea.Msg {
+		return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("hello"), Paste: true}
+	}
+
+	m := buildModel(t)
+	m.openQuickMode()
+	nearFull := strings.Repeat("a", 1989)
+	m.quick().Input.SetValue(nearFull)
+	m.quick().Input.CursorEnd()
+
+	_, cmd := m.handleQuickKey(tea.KeyMsg{Type: tea.KeyCtrlV})
+	if cmd == nil {
+		t.Fatal("ctrl+v at 1989 chars should probe image clipboard before falling back to text")
+	}
+	img, ok := cmd().(composer.PasteImageMsg)
+	if !ok {
+		t.Fatalf("paste cmd returned %T, want composer.PasteImageMsg", cmd())
+	}
+	if img.ID != 0 || !img.NoImage {
+		t.Fatalf("probe msg = %+v, want ID=0 and NoImage=true", img)
+	}
+	updated, nextCmd := m.Update(img)
+	m, ok = updated.(*Model)
+	if !ok {
+		t.Fatalf("Update returned %T, want *Model", updated)
+	}
+	if nextCmd == nil {
+		t.Fatal("NoImage probe should fall back to text clipboard read")
+	}
+	text, ok := nextCmd().(composer.PasteTextMsg)
+	if !ok {
+		t.Fatalf("fallback cmd returned %T, want composer.PasteTextMsg", nextCmd())
+	}
+	m = applyMsg(t, m, text)
+	if m.errBar.text != "" {
+		t.Fatalf("unexpected errBar: %q", m.errBar.text)
+	}
+	if got := m.quick().Input.Value(); got != nearFull+"hello" {
+		t.Fatalf("value length = %d, want %d", len(got), len(nearFull+"hello"))
 	}
 }
 

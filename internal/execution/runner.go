@@ -7,7 +7,6 @@ import (
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
-	"github.com/YoanWai/agent-manager/internal/mcpreg"
 	"github.com/YoanWai/agent-manager/internal/notify"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/status"
@@ -29,13 +28,10 @@ type Dependencies struct {
 }
 
 type Options struct {
-	StatusSources map[string]string
-	SessionStores map[string]string
-	MCPStyles     map[string]string
-	ReportStyles  map[string]string
-	ShellTools    map[string]bool
-	Binaries      ToolBinaries
-	Interval      time.Duration
+	CLIs       map[string]config.CLI
+	ShellTools map[string]bool
+	Binaries   ToolBinaries
+	Interval   time.Duration
 }
 
 type AgentStats struct {
@@ -52,10 +48,11 @@ type Snapshot struct {
 	GroupBases                 map[string]string
 	// GroupEnvs is each group's own environment profile, EnvProfiles every
 	// defined profile's name, and EnvKeys the variables each sets, without
-	// their values.
+	// their values. EnvStamps tells when those values change.
 	GroupEnvs              map[string]string
 	EnvProfiles            []string
 	EnvKeys                map[string][]string
+	EnvStamps              map[string]string
 	ArchivedGroups         map[string]bool
 	Snap                   sysstat.Snapshot
 	SnapOK                 bool
@@ -74,6 +71,10 @@ type Snapshot struct {
 	// FollowWarning reports a session whose conversation the pass could not
 	// follow, the first time it fails that way.
 	FollowWarning string
+	// DeliveryErr carries per-session pending input or inbox delivery errors
+	// from this pass so a single failed delivery does not abort the remaining
+	// sessions or discard the snapshot.
+	DeliveryErr error
 	// HookFailures and HooksConfigError are the messages panel's hook
 	// notices for this pass.
 	HookFailures     []store.HookFailure
@@ -103,8 +104,7 @@ func New(deps Dependencies, opts Options) *Runner {
 	return &Runner{
 		store: deps.Store, tmux: deps.TMux, engine: deps.Engine, hooks: deps.Hooks,
 		gitDrv: deps.Git, inboxOwner: inbox, notifyFn: notifyFn, events: deps.Events, takeFocus: deps.TakeFocus,
-		statusSources: opts.StatusSources, sessionStores: opts.SessionStores,
-		mcpStyles: opts.MCPStyles, reportStyles: opts.ReportStyles, shellTools: opts.ShellTools, binaries: opts.Binaries,
+		clis: opts.CLIs, shellTools: opts.ShellTools, binaries: opts.Binaries,
 		interval: interval, poke: make(chan struct{}, 1), paneHashes: map[string]uint64{}, turnMarks: map[string]turnMark{},
 		transcripts: map[string]transcriptTailCache{}, quietSince: map[string]quietTimer{}, waitingScreens: map[string]uint64{},
 		recaptureSeen: map[string]recaptureSighting{},
@@ -112,13 +112,9 @@ func New(deps Dependencies, opts Options) *Runner {
 }
 
 func OptionsFromConfig(cfg config.Config) Options {
-	opts := Options{Interval: config.PollInterval, StatusSources: map[string]string{}, SessionStores: map[string]string{}, MCPStyles: map[string]string{}, ReportStyles: map[string]string{}, ShellTools: map[string]bool{}, Binaries: NewToolBinaries(cfg)}
-	for name, tool := range cfg.Tools {
-		opts.StatusSources[name] = tool.StatusSource
-		opts.SessionStores[name] = tool.SessionStore
-		opts.MCPStyles[name] = mcpreg.Style(name, tool.MCP)
-		opts.ReportStyles[name] = tool.SessionReport
-		opts.ShellTools[name] = tool.Shell
+	opts := Options{Interval: config.PollInterval, CLIs: cfg.CLIs, ShellTools: map[string]bool{}, Binaries: NewToolBinaries(cfg)}
+	for name := range cfg.Tools {
+		opts.ShellTools[name] = true
 	}
 	return opts
 }

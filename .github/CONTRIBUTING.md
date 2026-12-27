@@ -8,7 +8,7 @@ Thanks for taking an interest. Bug reports, feature ideas, and pull requests are
 - **Suggest a feature** with the [feature request form](https://github.com/wainmann/agent-manager/issues/new?template=feature_request.yml).
 - **Ask a question or show what you built** in [Discussions](https://github.com/wainmann/agent-manager/discussions).
 - **Talk about contributing** in #dev on the [Agent Manager Community Discord](https://discord.gg/ecS88An7pF).
-- **Add or fix status rules for a CLI** you use. Every CLI's launch command and detection rules ship in the binary, in `internal/config/config.go`, so a pull request there reaches everyone running that agent. An issue with the CLI's version and the pane text it draws is the next best thing.
+- **Add or fix status rules for a CLI** you use. Every CLI has a folder under `clis/`, and its launch command and detection rules are in `cli.toml` there. They ship in the binary, so a pull request there reaches everyone running that agent. An issue with the CLI's version and the pane text it draws is the next best thing.
 
 ## Picking up an issue
 
@@ -51,9 +51,17 @@ to merge or committing anyone to finish it.
 Build against the current release of each agent CLI. None of them publishes a
 long-term-support line, so the latest stable release is the one we support.
 When an upstream release changes a flag, a subcommand, or a screen, move to
-the new behavior and drop the old one. Set that tool's `minimum_version` in
-`internal/config/builtin.go` to the first release with the new behavior, in
-the same pull request, so someone on an older release gets the update dialog.
+the new behavior and drop the old one. Set `minimum_version` in that CLI's
+`cli.toml` to the first release with the new behavior, in the same pull
+request, so someone on an older release gets the update dialog.
+
+A new CLI is a folder under `clis/` and a line in `clis/clis.go`. `cli.toml`
+holds its commands and status rules, and `cli.go` fills in the steps the CLI
+needs code for, such as finding its conversations or listing its models. Leave
+out the steps it does not have. Every comment in `internal/config/adapter.go`
+says what one step is for. `clis/kiro` is a small one to start from. The tests
+name what is left, such as its label in the bug form and its place in the
+picker order.
 
 A change is done when it holds on the whole matrix: every supported CLI, every
 platform we build plus WSL2, every terminal including over SSH, keyboard and
@@ -122,7 +130,7 @@ In the pull request description, say what changed and why, and how you verified
 it. Fill the Scope section: what the change has to do and why this shape. A typo
 or a one-line fix answers both in a sentence, and a review reads them to tell
 the change you meant from the change you made. For a shared feature, account
-for every CLI in `builtinTools` with its behavior and verification, or evidence
+for every CLI under `clis/` with its behavior and verification, or evidence
 that the feature does not apply. For a tool-specific fix, name the affected
 tools and why the others are unaffected. For any partial feature exception,
 link the maintainer decision or state it explicitly when you are the maintainer.

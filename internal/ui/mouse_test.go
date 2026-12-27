@@ -488,6 +488,7 @@ func TestDoubleClickFocusesTheRowUnderThePointer(t *testing.T) {
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
+	m = m.releaseList(t, press)
 	if !m.focused() {
 		t.Fatalf("double click should focus, screen = %v, err = %q", m.screenID(), m.errBar.text)
 	}
@@ -539,6 +540,7 @@ func TestDoubleClickPairsAcrossARebuild(t *testing.T) {
 	}, ctx)
 	m = updated.(*Model)
 	m.drainEffects(t)
+	m = m.releaseList(t, tea.MouseMsg{X: 2, Y: y0 + line, Button: tea.MouseButtonLeft})
 	if !m.focused() {
 		t.Fatalf("the pair should survive a rebuild, screen = %v, err = %q", m.screenID(), m.errBar.text)
 	}
@@ -643,6 +645,7 @@ func TestDoubleClickFocusesTheRowJustSelected(t *testing.T) {
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
+	m = m.releaseList(t, press)
 	if !m.focused() {
 		t.Fatalf("double click should focus alpha, screen = %v, err = %q", m.screenID(), m.errBar.text)
 	}
@@ -670,6 +673,7 @@ func TestDoubleClickFocusesWhenEnterAttaches(t *testing.T) {
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
+	m = m.releaseList(t, press)
 	if !m.focused() {
 		t.Fatalf("double click should focus even when Enter attaches, screen = %v, err = %q", m.screenID(), m.errBar.text)
 	}
@@ -727,6 +731,7 @@ func TestClickOnSelectedGroupTogglesCollapse(t *testing.T) {
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
+	m = m.releaseList(t, press)
 	if !m.rail.IsCollapsed("work") {
 		t.Fatal("double click on the selected group should fold it")
 	}
@@ -744,6 +749,7 @@ func TestClickOnSelectedGroupTogglesCollapse(t *testing.T) {
 	m.drainEffects(t)
 	m = updated.(*Model)
 	m.drainEffects(t)
+	m = m.releaseList(t, press)
 	if m.rail.IsCollapsed("work") {
 		t.Fatal("a second double click should unfold it")
 	}
@@ -1984,6 +1990,10 @@ func TestBackdropClickClosesACardTheWayEscDoes(t *testing.T) {
 		{"help", func(m *Model) { m.openHelp() }},
 		{"messages", func(m *Model) { m.openNotices("") }},
 		{"settings", func(m *Model) { m.applyCmd(t, m.openSettings()) }},
+		{"settings section", func(m *Model) {
+			m.applyCmd(t, m.openSettings())
+			m.settingsCard().State().Show(uisettings.FieldLayout)
+		}},
 		{"confirm", func(m *Model) {
 			m.openConfirm(confirmTarget{prompt: uidialogs.Confirm{Action: uidialogs.ConfirmKill, Label: "kill alpha? frees its RAM."}, lifecycle: uilifecycle.Target{Action: uilifecycle.Action(uidialogs.ConfirmKill)}})
 		}},
@@ -2002,6 +2012,26 @@ func TestBackdropClickClosesACardTheWayEscDoes(t *testing.T) {
 		}
 		if confirmOpen(m) {
 			t.Errorf("%s: a backdrop click on a confirm is its cancel, target = %+v", tc.name, pendingConfirm(m))
+		}
+	}
+}
+
+// A picker takes the click as its own esc, so its section stays open under it.
+func TestBackdropClickOverAPickerReturnsToItsSection(t *testing.T) {
+	t.Parallel()
+	for _, field := range []int{uisettings.FieldKeybindings, uisettings.FieldCLIs} {
+		m := settingsModel(t)
+		m.settingsCard().State().Show(field)
+		pressSettings(m, key("enter"))
+		if d := m.settingsCard().State(); !d.KeyPicker && !d.CLIPicker {
+			t.Fatalf("test setup: enter on field %d opened no picker", field)
+		}
+		m = clickBackdrop(t, m)
+		if !m.settingsOpen() {
+			t.Fatalf("a backdrop click over field %d's picker closed Settings", field)
+		}
+		if d := m.settingsCard().State(); d.KeyPicker || d.CLIPicker || !d.SectionOpen || d.Field != field {
+			t.Errorf("field %d: key picker %v CLI picker %v section open %v on field %d", field, d.KeyPicker, d.CLIPicker, d.SectionOpen, d.Field)
 		}
 	}
 }
@@ -2069,6 +2099,72 @@ func TestBackdropClickKeepsASavedPromptDraft(t *testing.T) {
 	}
 	if m = clickBackdrop(t, m); !m.settingsOpen() || !m.settingsCard().State().Prompts.Editing() {
 		t.Fatalf("a stray click should keep the prompt being typed, screen = %v", m.screenID())
+	}
+}
+
+// The second click of a double click lands on the page the first one opened,
+// so it leaves every row there alone. A click after the double click acts.
+func TestDoubleClickOnlyOpensASettingsPage(t *testing.T) {
+	for _, tc := range []struct {
+		click string
+		setup func(*uisettings.State)
+	}{
+		{"Theme / appearance", func(*uisettings.State) {}},
+		{"Review", func(*uisettings.State) {}},
+		{"Input", func(*uisettings.State) {}},
+		{"Sessions", func(*uisettings.State) {}},
+		// The footer's hint, with About / help under the cursor.
+		{"↵ open", func(d *uisettings.State) { d.Section = 5 }},
+		{"keybindings", func(d *uisettings.State) { d.Show(uisettings.FieldKeybindings) }},
+		{"CLIs", func(d *uisettings.State) { d.Show(uisettings.FieldCLIs) }},
+		{"saved prompts", func(d *uisettings.State) { d.Show(uisettings.FieldPrompts) }},
+	} {
+		for gap, acts := range map[time.Duration]bool{uirail.MultiClickWindow - time.Millisecond: false, uirail.MultiClickWindow: true} {
+			m := settingsModel(t)
+			clock := time.Now()
+			m.services.now = func() time.Time { return clock }
+			for i := range 9 {
+				savePrompt(t, m, fmt.Sprintf("Role %d", i), "text")
+			}
+			m.settingsCard().State().Explain = true
+			tc.setup(m.settingsCard().State())
+			x, y := bodyCell(t, m, tc.click)
+			click := func() string {
+				_, cmd := leftClickCmd(m, x, y)
+				m.runBatch(t, cmd)
+				return ansi.Strip(preparedView(m))
+			}
+			before := ansi.Strip(m.View())
+			opened := click()
+			if opened == before {
+				t.Fatalf("test setup: a click on %q opened nothing", tc.click)
+			}
+			clock = clock.Add(gap)
+			if got := click(); (got != opened) != acts {
+				t.Errorf("a click %v after the one on %q acted %v, want %v:\n%s", gap, tc.click, !acts, acts, got)
+			}
+		}
+	}
+}
+
+// A quick click on another row, or on the same spot once a key was pressed,
+// is no second half of a double click, so it acts.
+func TestQuickClickOnAnOpenedSettingsPageActs(t *testing.T) {
+	m := settingsModel(t)
+	m, _ = clickBody(t, m, "Sessions")
+	m, _ = clickBody(t, m, "spawn in worktree")
+	if d := m.settingsCard().State(); d.Field != uisettings.FieldWorktree {
+		t.Fatalf("a click on another row moved to field %d, want %d", d.Field, uisettings.FieldWorktree)
+	}
+
+	m = settingsModel(t)
+	x, y := bodyCell(t, m, "Sessions")
+	m = leftClick(m, x, y)
+	pressSettings(m, key("esc"))
+	pressSettings(m, key("enter"))
+	first := m.settingsCard().State().Field
+	if m = leftClick(m, x, y); m.settingsCard().State().Field == first {
+		t.Fatal("a click after the page was closed and opened by the keys did nothing")
 	}
 }
 
@@ -2278,11 +2374,34 @@ func TestSettingsWheelReachesSymbolsAndDocsInShortWindows(t *testing.T) {
 			m := buildModel(t)
 			m.layout.width, m.layout.height = size[0], size[1]
 			m.runBatch(t, m.openSettings())
-			if paints(m, "symbols") {
-				t.Fatal("symbols should start below this viewport")
+			toAbout := func() {
+				t.Helper()
+				for range 5 {
+					m = wheelOnCard(m, tea.MouseButtonWheelDown)
+				}
+				if !paints(m, "About / help") {
+					t.Fatal("wheel did not reveal the last section")
+				}
 			}
-			for range uisettings.FieldGlyphs {
+			if paints(m, "About / help") {
+				t.Fatal("the last section should start below this viewport")
+			}
+			toAbout()
+			for range 5 {
+				m = wheelOnCard(m, tea.MouseButtonWheelUp)
+			}
+			m, _ = clickBody(t, m, "Theme / appearance")
+			if paints(m, "computer stats") {
+				t.Fatal("computer stats should start below this viewport")
+			}
+			for range 7 {
 				m = wheelOnCard(m, tea.MouseButtonWheelDown)
+			}
+			if m.settingsCard().State().Field != uisettings.FieldStats || !paints(m, "computer stats") || paints(m, "symbols") {
+				t.Fatal("wheel did not scroll to computer stats")
+			}
+			for range 5 {
+				m = wheelOnCard(m, tea.MouseButtonWheelUp)
 			}
 			if m.settingsCard().State().Field != uisettings.FieldGlyphs || !paints(m, "symbols") {
 				t.Fatal("wheel did not reveal symbols")
@@ -2290,10 +2409,19 @@ func TestSettingsWheelReachesSymbolsAndDocsInShortWindows(t *testing.T) {
 			if m, _ = clickBody(t, m, "symbols"); m.prefs.glyphMode != presentation.GlyphModeBasic {
 				t.Fatal("revealed symbols row was not clickable")
 			}
-			// The agent icons and environments rows between them are hidden.
-			for range uisettings.FieldDocs - uisettings.FieldGlyphs - 2 {
+			for range 3 {
 				m = wheelOnCard(m, tea.MouseButtonWheelDown)
 			}
+			for range 3 {
+				m = wheelOnCard(m, tea.MouseButtonWheelUp)
+			}
+			if m.settingsCard().State().Field != uisettings.FieldGlyphs || !paints(m, "symbols") {
+				t.Fatal("wheel up did not return to symbols")
+			}
+			m.handleSettingsKey(key("esc"))
+			toAbout()
+			m, _ = clickBody(t, m, "About / help")
+			m = wheelOnCard(m, tea.MouseButtonWheelDown)
 			if m.settingsCard().State().Field != uisettings.FieldDocs || !paints(m, "docs") {
 				t.Fatal("wheel did not reveal docs")
 			}
@@ -2304,13 +2432,6 @@ func TestSettingsWheelReachesSymbolsAndDocsInShortWindows(t *testing.T) {
 			m.runBatch(t, docs)
 			if opened != docsURL {
 				t.Fatal("docs click did not follow the scrolled row")
-			}
-			// The agent icons and environments rows between them are hidden.
-			for range uisettings.FieldDocs - uisettings.FieldGlyphs - 2 {
-				m = wheelOnCard(m, tea.MouseButtonWheelUp)
-			}
-			if m.settingsCard().State().Field != uisettings.FieldGlyphs || !paints(m, "symbols") {
-				t.Fatal("wheel up did not return to symbols")
 			}
 		})
 	}
@@ -2323,13 +2444,13 @@ func TestSettingsWheelLeavesSubpanelsAlone(t *testing.T) {
 			m.runBatch(t, m.openSettings())
 			switch panel {
 			case "CLIs":
-				m.settingsCard().State().Field = uisettings.FieldCLIs
+				m.settingsCard().State().Show(uisettings.FieldCLIs)
 				m.handleSettingsKey(key("enter"))
 			case "keys":
-				m.settingsCard().State().Field = uisettings.FieldKeybindings
+				m.settingsCard().State().Show(uisettings.FieldKeybindings)
 				m.handleSettingsKey(key("enter"))
 			case "editor":
-				m.settingsCard().State().Field = uisettings.FieldEditor
+				m.settingsCard().State().Show(uisettings.FieldEditor)
 				m.settingsCard().State().Editor = uisettings.NewEditorRow("custom --test", nil)
 				m.handleSettingsKey(key("enter"))
 			}
@@ -2973,4 +3094,44 @@ func TestPreviewPressOnALinkOpensIt(t *testing.T) {
 	if !m.focused() || opened != "https://example.com/docs" {
 		t.Fatalf("a press on a hidden-target label should focus, focused=%v opened=%q", m.focused(), opened)
 	}
+}
+
+// A row press whose release went elsewhere must not be dragged by a later
+// press the root keeps for itself, such as one on a painted key.
+func TestAPressOnAPaintedKeyForgetsAnEarlierRowPress(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	m.prefs.fullLayout = true
+	createSession(t, m, "alpha", t.TempDir(), "")
+	createSession(t, m, "beta", t.TempDir(), "")
+	alpha, beta := paintedRailLines(t, m, "alpha")[0], paintedRailLines(t, m, "beta")[0]
+	handle, ok := m.layout.displayedRail.Handles["s:"+sessionRow(t, m, "alpha").sess.ID]
+	if !ok {
+		t.Fatal("alpha paints no handle")
+	}
+	y0, _ := m.bodyYRange()
+	x := handle + 4
+
+	updated, _ := m.listMouse(tea.MouseMsg{X: x, Y: y0 + alpha, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = updated.(*Model)
+	m.layout.keyHits = keyHits{}.Add(0, 6, 0, "?")
+	updated, _ = m.routeMouse(tea.MouseMsg{X: 1, Y: 0, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m = updated.(*Model)
+	updated, _ = m.routeMouse(tea.MouseMsg{X: x, Y: y0 + beta, Action: tea.MouseActionMotion, Button: tea.MouseButtonLeft})
+	m = updated.(*Model)
+	if m.rail.Reordering() {
+		t.Fatal("a drag that started on a painted key lifted the row pressed before it")
+	}
+}
+
+// releaseList lets the left button up where press went down, the way a real
+// double click ends; the rail acts on a draggable row's double click then.
+func (m *Model) releaseList(t *testing.T, press tea.MouseMsg) *Model {
+	t.Helper()
+	press.Action = tea.MouseActionRelease
+	updated, _ := m.listMouse(press)
+	m.drainEffects(t)
+	m = updated.(*Model)
+	m.drainEffects(t)
+	return m
 }

@@ -1,0 +1,57 @@
+label = "Gemini CLI"
+command = "gemini"
+icon = "\uF51B"
+# revive (v) launches a new session with this id, so it can later resume
+# that exact conversation regardless of what else ran in the directory
+session_id_flag = "--session-id"
+resume_by_id_command = "gemini --resume {id}"
+# gemini has no fork flag; --session-file imports a session file as a brand
+# new conversation (fresh id), so the fork hands it the source's file. The
+# forked id is read back from gemini's session files.
+fork_command = "gemini --session-file {session_file}"
+# /resume in interactive mode opens gemini's saved-conversation picker
+resume_picker_command = "gemini -i /resume"
+# fallback when a session predates id tracking: resumes the project's most
+# recent session
+revive_command = "gemini --resume latest"
+catalog_command = "gemini --acp"
+# gemini takes no effort flag
+model_args = "-m {model}"
+default_status = "idle"
+# the composer line: "> " normally, "! " in shell mode, "* " in yolo mode
+activity_cutoff = "(?m)^\\s*[>!*] "
+# box borders, the composer's ▄/▀ background rows, the right-aligned
+# "? for shortcuts" hint (its ? must not read as a question) and the
+# approval-mode banner ("Shift+Tab to accept edits", "auto-accept edits
+# shift+tab to manual", ...) are all chrome above the composer
+chrome_line = "^\\s*[╭╮╰╯│─▄▀█]*\\s*$|^\\s*\\? for shortcuts\\s*$|^\\s*press tab twice for more\\s*$|^\\s*Press Ctrl\\+O to show more lines.*$|(?i)^\\s*(auto-accept edits |plan |yolo )?\\S*tab\\S* to (accept edits|manual|plan|auto-accept edits)\\b.*$"
+limit_line = "Usage limit reached"
+# a message queued during a turn is drawn under the reply, with its edit hint,
+# until the turn picks it up
+chrome_block = "^\\s*Queued \\(press ↑ to edit\\):"
+# an approval dialog replaces the composer, so the newest "> " row is the echo
+# of the prompt that raised it. The question is the box row that ends in "?",
+# not the "? Shell" title row or the command's own inner box; the row nearest
+# above the options wins, and rows it wraps over are joined.
+dialog_question = "(?m)^│ ([^?│\\s][^│]*\\?)\\s*│\\s*$"
+# model replies open on a "✦ " glyph
+message_start = "^\\s*✦ "
+# the hint follows the mode: shell mode and the vim modes each name their
+# own; its pen is the theme's secondary color
+input_placeholder = "^(?:Type your (?:message or |shell command)|Press '(?:i|Esc)' for (?:INSERT|NORMAL) mode)"
+# a submitted prompt echoes into the transcript on its own "> " line
+user_echo = "^\\s*> "
+rules = [
+  # selected row of an approval/trust dialog, inside its bordered box:
+  # "│ ● 1. Allow once"
+  { state = "waiting", pattern = "(?m)^[\\s│]*●\\s*\\d+\\." },
+  # loading-line tip while a tool call blocks on the user's answer
+  { state = "waiting", pattern = "Waiting for user confirmation" },
+  # active turn status line: "(esc to cancel, 12s)"
+  { state = "working", pattern = "esc to cancel" },
+  # error messages render with a "✕ " prefix
+  { state = "errored", pattern = "(?m)^✕ " },
+]
+
+[install]
+npm = "@google/gemini-cli"

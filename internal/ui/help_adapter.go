@@ -10,7 +10,6 @@ import (
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
 	uireview "github.com/YoanWai/agent-manager/internal/ui/review"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 )
 
 // helpHost is the root as the key map reads it.
@@ -52,13 +51,9 @@ func (h helpHost) Context(width int) uihelp.Context { return uihelp.ContextFor(h
 
 func (h helpHost) Styles() uihelp.Styles { return uihelp.CurrentStyles() }
 
-func (h helpHost) HintRows(hints [][2]string, width int) int {
-	// One untitled run, for the foot of a modal card where the tier's
-	// subject is the card's own title.
-	return lipgloss.Height(uiframe.LegendInline(hints, width, uiframe.LiveCap(h.prefs.glyphMode)))
+func (h helpHost) CardChromeRows(width int, hints [][2]string) int {
+	return h.cardSizing(hints).ChromeRows(width)
 }
-
-func (h helpHost) StatusShown() bool { return h.errBar.text != "" }
 
 func (h helpHost) TakeForeground() { h.takeForeground() }
 

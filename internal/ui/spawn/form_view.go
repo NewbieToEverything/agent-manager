@@ -66,13 +66,17 @@ func (d *Form) View(h FormHost, facts FormFacts) (string, [][2]string) {
 	if len(d.toolNames) > 0 {
 		toolVal = st.Subtle.Render(chrome.ChoiceLeftGlyph+" ") + st.Value.Render(d.toolNames[d.toolIndex]) + st.Subtle.Render(" "+chrome.ChoiceRightGlyph)
 	}
-	field("tool", toolVal, FieldTool)
+	field("CLI", toolVal, FieldTool)
 	toolName, ch := d.Tool(), &d.choice
 	if value, shown := ch.ProfileRow(h, toolName, st); shown {
 		field("profile", value, FieldProfile)
 	}
-	if note, listed := ModelNote(h, toolName, st); !listed {
-		field("model", ansi.Wrap(note, facts.Width, ""), FieldModel)
+	if note, listed := ch.Note(h, toolName, st); !listed {
+		value := ansi.Wrap(note, facts.Width, "")
+		if ch.filtering {
+			value = ch.FilterView(st) + "\n" + value
+		}
+		field("model", value, FieldModel)
 	} else {
 		field("model", ch.FilterView(st), FieldModel)
 		if d.focus == FieldModel && ch.sugg.open {

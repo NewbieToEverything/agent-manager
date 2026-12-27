@@ -19,12 +19,12 @@ not mean mirroring its feature set; prefer workspace features shared across tool
 ## What every change covers
 
 A feature, a tool, or a fix is done when it holds on the whole matrix. The
-matrix is every CLI in `builtinTools` (`internal/config/config.go`), every
-platform `.goreleaser.yaml` builds plus WSL2, every terminal that reaches
-the manager, local or over SSH, and both input methods. A change that
-covers a subset names what it leaves out in the PR description and what
-covering the rest would take. Disclosure alone does not approve partial tool
-coverage. [REVIEW.md](REVIEW.md#tool-coverage) defines the allowed exceptions.
+matrix is every CLI under `clis/`, every platform `.goreleaser.yaml` builds
+plus WSL2, every terminal that reaches the manager, local or over SSH, and
+both input methods. A change that covers a subset names what it leaves out in
+the PR description and what covering the rest would take. Disclosure alone
+does not approve partial tool coverage. [REVIEW.md](REVIEW.md#tool-coverage)
+defines the allowed exceptions.
 
 - **Keyboard and mouse.** Every action a key performs is reachable with the
   mouse, and every clickable surface has a key. A new row, panel, button,
@@ -38,9 +38,9 @@ coverage. [REVIEW.md](REVIEW.md#tool-coverage) defines the allowed exceptions.
   release. None publishes a long-term-support line. When an upstream release
   changes a flag, a subcommand, a file layout, or a screen, the adapter moves
   to the new behavior and drops the old one, with no branch for older
-  releases. The same change sets the tool's `minimum_version` in
-  `internal/config/builtin.go` to the first release it needs, so a spawn on
-  an older CLI opens the update dialog instead of failing.
+  releases. The same change sets `minimum_version` in the CLI's `cli.toml` to
+  the first release it needs, so a spawn on an older CLI opens the update
+  dialog instead of failing.
 - **Configurable in the UI, or not configurable.** A setting a user can
   change lives in Settings (`s`), is stored by the manager, and takes effect
   from the picker, the way the keybindings and editor rows do. The value
@@ -55,8 +55,8 @@ coverage. [REVIEW.md](REVIEW.md#tool-coverage) defines the allowed exceptions.
   default in code. `hooks.toml` is the exception, because a hook is a
   command the user writes, not a value the modal can step through.
 - **Every tool.** New shared behavior covers every applicable tool in the
-  same PR. A field, status rule, or command added to one `[tools.*]` block
-  is added to every tool it applies to. A fix to one tool's adapter or support
+  same PR. A field, status rule, or command added to one `cli.toml`
+  is added to every CLI it applies to. A fix to one CLI's adapter or support
   for a new CLI can stay narrow. Any other partial feature needs evidence
   and an explicit maintainer decision before merge. Reuse shared paths first.
   A working first adapter or an unchanged fallback for other tools is not
@@ -126,7 +126,7 @@ substitution stays in the test process.
 
 Before finishing: `gofmt -l .` prints nothing, `go vet ./...` is clean.
 
-A change to the UI, the poller, or a tool's status rules is verified against
+A change to the UI, the poller, or a CLI's status rules is verified against
 real sessions before the PR says so: build the binary, run it under a
 throwaway `HOME` on its own socket (see Capturing a TUI frame in
 [CONTRIBUTING.md](.github/CONTRIBUTING.md)), drive a real CLI in it, and read
@@ -155,9 +155,16 @@ release or a user's sessions before.
   swallows "duplicate column", so an edited or reordered entry reaches fresh
   installs only while upgraded databases keep the old shape. New schema is a
   new entry at the end, written so re-running it is harmless.
-- **`builtinTools` is the only source of tool definitions.** It loads on
-  every start, so an edited pattern reaches every install on that release.
-  A default belongs in code.
+- **An agent CLI lives in its folder under `clis/`, and nowhere else.** Its
+  `cli.toml` is the definition, and the Go files beside it are the steps only
+  that CLI needs, which `cli.go` fills into `config.Adapter`. The rest of the
+  manager asks for a step by its field, and its code never names a CLI
+  (`clis/clis_names_test.go` fails on one). A CLI that needs a step no field
+  covers gets a new field there. `builtinTools` in `internal/config` holds the
+  manager's own panes, such as the terminal. Both load on every start, so an
+  edited pattern reaches every install on that release. A name lives in one of
+  the two, since a session row stores one name for either. A default belongs
+  in code.
 - **The key tables and the editor are read from the store, by every
   process.** The manager, the CLI and the MCP server each install the tmux
   bindings, so a table read from anywhere else gives a session the wrong
@@ -272,7 +279,9 @@ with `gh release edit <tag> --notes-file notes.md`.
 - `internal/tmux` owns the dedicated tmux socket and control-mode client;
   `internal/store` is the SQLite state, Settings included; `internal/status`
   classifies pane output into agent states; `internal/config` holds the
-  built-in tool rules.
+  form a CLI fills and the built-in tools.
+- `clis` holds one folder per agent CLI and lists them in picker order in
+  `clis.go`. Supporting another CLI is a folder there and a line in that list.
 - The badges workflow publishes the clone count and contributor image to the
   `badges` branch; neither generated asset is edited by hand.
 

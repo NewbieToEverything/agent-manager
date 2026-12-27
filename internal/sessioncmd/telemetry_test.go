@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/conversation"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
@@ -21,6 +22,14 @@ func geminiRecord(pid int, conversation string) string {
   "attributes": {"session.id": %q, "event.name": "gemini_cli.user_prompt"}
 }
 `, pid, conversation)
+}
+
+func followGemini(t *testing.T, st *store.Store, row, file string, launch int64, alive func(int) bool) {
+	t.Helper()
+	testenv.Must(t, followTelemetry(shippedCLI(t, "gemini").Follow, conversation.Following{
+		Reader: &conversation.Reader{}, Agent: conversation.Agent{PID: os.Getpid(), Launch: launch}, TelemetryFile: file,
+		Report: recordTelemetry(st, row, "gemini", launch),
+	}, time.Millisecond, alive))
 }
 
 // The follower records what gemini last logged and empties the file while
@@ -50,12 +59,30 @@ func TestFollowTelemetryRecordsAndEmptiesUntilTheAgentQuits(t *testing.T) {
 		}
 		return false
 	}
-	testenv.Must(t, followTelemetry(st, "gem12345", file, 0, os.Getpid(), time.Millisecond, alive))
+	followGemini(t, st, "gem12345", file, 0, alive)
 	if polls != 2 {
 		t.Fatalf("polled %d times, want one while running and a last one after", polls)
 	}
 	if got := storedConversation(t, st, "gem12345"); got != "cleared-two" {
 		t.Fatalf("after the agent quit the row is on %q, want the last logged conversation", got)
+	}
+}
+
+func TestFollowTelemetryNeedsACLIThatLogsIt(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"no CLI", []string{"--file", "row.otel"}, followTelemetryUsage},
+		{"no file", []string{"--tool", "gemini"}, followTelemetryUsage},
+		{"a CLI that logs none", []string{"--tool", "claude", "--file", "row.otel"}, "claude logs no telemetry to follow"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := FollowTelemetry(t.TempDir(), tc.args); err == nil || err.Error() != tc.want {
+				t.Fatalf("FollowTelemetry(%q) = %v, want %q", tc.args, err, tc.want)
+			}
+		})
 	}
 }
 
@@ -73,14 +100,14 @@ func TestAnOlderTelemetryFollowerLeavesTheRelaunchFileAlone(t *testing.T) {
 	testenv.Must(t, os.WriteFile(oldFile, []byte(geminiRecord(os.Getpid(), "old-conversation")), 0o644))
 	testenv.Must(t, os.WriteFile(newFile, []byte(newRecord), 0o644))
 	ended := func(int) bool { return false }
-	testenv.Must(t, followTelemetry(st, row, oldFile, 0, os.Getpid(), time.Millisecond, ended))
+	followGemini(t, st, row, oldFile, 0, ended)
 	if data, err := os.ReadFile(newFile); err != nil || string(data) != newRecord {
 		t.Fatalf("old follower consumed the relaunch's telemetry: %q, %v", data, err)
 	}
 	if got := storedConversation(t, st, row); got != "" {
 		t.Fatalf("old follower moved the relaunched row to %q", got)
 	}
-	testenv.Must(t, followTelemetry(st, row, newFile, store.LaunchStamp(launchedAt), os.Getpid(), time.Millisecond, ended))
+	followGemini(t, st, row, newFile, store.LaunchStamp(launchedAt), ended)
 	if got := storedConversation(t, st, row); got != "new-conversation" {
 		t.Fatalf("new follower reported %q", got)
 	}

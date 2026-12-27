@@ -179,6 +179,33 @@ func TestSessionCommandsParseArgumentsAndPrintSentences(t *testing.T) {
 			},
 		},
 		{
+			name: "reorder --down steps one row",
+			run: func(out *bytes.Buffer, f *fakeSessions, args []string) error {
+				return runReorder(out, f, args, "cafe0001")
+			},
+			args: []string{"beef1234", "--down"},
+			want: "session beef1234 now at position 0 of 2",
+			inspect: func(t *testing.T, f *fakeSessions) {
+				if f.targetID != "beef1234" || f.delta != 1 || f.to != -1 {
+					t.Fatalf("reorder got target %q delta %d to %d", f.targetID, f.delta, f.to)
+				}
+			},
+		},
+		{
+			name: "reorder --to places a group",
+			run: func(out *bytes.Buffer, f *fakeSessions, args []string) error {
+				f.kind = "group"
+				return runReorder(out, f, args, "cafe0001")
+			},
+			args: []string{"api/web", "--to", "2"},
+			want: "group api/web now at position 0 of 2",
+			inspect: func(t *testing.T, f *fakeSessions) {
+				if f.targetID != "api/web" || f.delta != 0 || f.to != 2 {
+					t.Fatalf("reorder got target %q delta %d to %d", f.targetID, f.delta, f.to)
+				}
+			},
+		},
+		{
 			name: "archive files a session away by default",
 			run: func(out *bytes.Buffer, f *fakeSessions, args []string) error {
 				return runArchive(out, f, args, "cafe0001")
@@ -685,6 +712,15 @@ func TestARemoteMoveNeedsACallerInsideAgentManager(t *testing.T) {
 	}
 	if len(*calls) != 0 {
 		t.Fatalf("remote calls = %q", *calls)
+	}
+}
+
+func TestReorderNeedsExactlyOneDirection(t *testing.T) {
+	for _, args := range [][]string{{"beef1234"}, {"beef1234", "--up", "--down"}, {"beef1234", "--up", "--to", "1"}, {"beef1234", "--up", "--to", "-2"}, {"beef1234", "--to", "-1"}, {"gpu::beef1234", "--up"}} {
+		fake := &fakeSessions{}
+		if err := runReorder(&bytes.Buffer{}, fake, args, "cafe0001"); err == nil || fake.targetID != "" {
+			t.Fatalf("reorder %v = %v, reached the layer with %q", args, err, fake.targetID)
+		}
 	}
 }
 

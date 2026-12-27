@@ -35,9 +35,20 @@ func (m *msgRecorder) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *msgRecorder) View() string { return "" }
 
+// stopAtCleanup quits the program and waits for it. Kill closes the cancel
+// reader without waiting for the read loop, which races with a read still
+// running.
+func stopAtCleanup(t *testing.T, program *tea.Program) {
+	t.Helper()
+	t.Cleanup(func() {
+		program.Quit()
+		program.Wait()
+	})
+}
+
 // pipeInput returns the two ends of a pipe. Only the write end is closed in
-// cleanup: Bubble Tea's kill path abandons its read loop, and closing the
-// read end underneath it races with the cancel reader's own Fd call.
+// cleanup: a read loop that outlasts the program's wait for it still holds
+// the read end.
 func pipeInput(t *testing.T) (*os.File, *os.File) {
 	t.Helper()
 	read, write, err := os.Pipe()
@@ -56,7 +67,7 @@ func TestBubbleTeaNeverTurnsAMouseBurstIntoText(t *testing.T) {
 		tea.WithoutRenderer(),
 		tea.WithMouseCellMotion(),
 	)
-	t.Cleanup(program.Kill)
+	stopAtCleanup(t, program)
 	go func() { _, _ = program.Run() }()
 
 	burst := strings.Repeat("\x1b[<35;40;12M", 24)
@@ -97,7 +108,7 @@ func TestBubbleTeaDeliversABurstLongerThanItsBuffer(t *testing.T) {
 		tea.WithoutRenderer(),
 		tea.WithMouseCellMotion(),
 	)
-	t.Cleanup(program.Kill)
+	stopAtCleanup(t, program)
 	go func() { _, _ = program.Run() }()
 
 	if _, err := write.WriteString(strings.Repeat("\x1b[<35;40;12M", perEvent)); err != nil {
@@ -128,7 +139,7 @@ func TestBubbleTeaKeepsASplitCharacterWhole(t *testing.T) {
 		tea.WithInput(New(read)),
 		tea.WithoutRenderer(),
 	)
-	t.Cleanup(program.Kill)
+	stopAtCleanup(t, program)
 	go func() { _, _ = program.Run() }()
 
 	if _, err := write.WriteString("a" + "中"[:1]); err != nil {
@@ -162,7 +173,7 @@ func TestBubbleTeaKeepsASplitEscCharacterWhole(t *testing.T) {
 		tea.WithInput(New(read)),
 		tea.WithoutRenderer(),
 	)
-	t.Cleanup(program.Kill)
+	stopAtCleanup(t, program)
 	go func() { _, _ = program.Run() }()
 
 	if _, err := write.WriteString("\x1b" + "中"[:1]); err != nil {
@@ -205,7 +216,7 @@ func TestBubbleTeaKeepsAReportCutAtTheBufferLimit(t *testing.T) {
 		tea.WithoutRenderer(),
 		tea.WithMouseCellMotion(),
 	)
-	t.Cleanup(program.Kill)
+	stopAtCleanup(t, program)
 	go func() { _, _ = program.Run() }()
 
 	const report = "\x1b[<35;40;12M"
@@ -238,7 +249,7 @@ func TestBubbleTeaAltOAloneResolves(t *testing.T) {
 		tea.WithInput(New(read)),
 		tea.WithoutRenderer(),
 	)
-	t.Cleanup(program.Kill)
+	stopAtCleanup(t, program)
 	go func() { _, _ = program.Run() }()
 
 	if _, err := write.WriteString("\x1bO"); err != nil {
@@ -267,7 +278,7 @@ func TestBubbleTeaModeReportIsNotTyped(t *testing.T) {
 				tea.WithInput(New(read)),
 				tea.WithoutRenderer(),
 			)
-			t.Cleanup(program.Kill)
+			stopAtCleanup(t, program)
 			go func() { _, _ = program.Run() }()
 
 			if _, err := write.WriteString(input); err != nil {
@@ -304,7 +315,7 @@ func TestBubbleTeaPasteKeepsItsLinefeeds(t *testing.T) {
 		tea.WithInput(New(read)),
 		tea.WithoutRenderer(),
 	)
-	t.Cleanup(program.Kill)
+	stopAtCleanup(t, program)
 	go func() { _, _ = program.Run() }()
 
 	const text = "paste-one\npaste-two\npaste-three\n"
@@ -338,7 +349,7 @@ func TestReleaseTerminalKeepsTheTerminalFree(t *testing.T) {
 		tea.WithoutRenderer(),
 	)
 	go func() { _, _ = program.Run() }()
-	t.Cleanup(program.Kill)
+	stopAtCleanup(t, program)
 	select {
 	case <-started:
 	case <-time.After(2 * time.Second):

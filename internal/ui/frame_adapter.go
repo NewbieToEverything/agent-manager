@@ -50,7 +50,7 @@ func (m *Model) renderFrame() string {
 	if m.layout.width == 0 {
 		return m.syncCursorAnchor("loading...")
 	}
-	if m.startup.Booting {
+	if m.startup.Booting || m.env.colorStartup.active {
 		var lines []string
 		for _, line := range uistartup.Ring(m.glyphs(), m.layout.width, m.layout.height, "loading", m.startup.LoadPhase, uitheme.Current()) {
 			lines = append(lines, uitheme.Paint(line, m.layout.width, uitheme.BackdropHex()))

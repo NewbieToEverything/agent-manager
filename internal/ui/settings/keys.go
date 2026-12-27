@@ -4,7 +4,6 @@ import (
 	"slices"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
-	"github.com/YoanWai/agent-manager/internal/ui/presentation"
 	uitheme "github.com/YoanWai/agent-manager/internal/ui/theme"
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -33,7 +32,7 @@ func clearNotice() Notice            { return Notice{Changed: true} }
 func errorNotice(text string) Notice { return Notice{Changed: true, Text: text} }
 
 // Context is what a key reads from the root: the tools, the cached
-// hidden CLIs and default tool, and the live key tables.
+// hidden CLIs and default CLI, and the live key tables.
 type Context struct {
 	Tools       Tools
 	Hidden      map[string]bool
@@ -63,21 +62,6 @@ type Result struct {
 	Cmd          tea.Cmd
 }
 
-// hidden reports a row the dialog leaves out: environments without a profile,
-// and agent icons without the symbols that draw them.
-func (s *State) hidden(field int) bool {
-	return field == FieldEnvs && s.envsHidden ||
-		field == FieldAgentIcons && s.GlyphMode != presentation.GlyphModeNerd
-}
-
-// step moves the cursor a row, past one that is hidden.
-func (s *State) step(delta int) {
-	s.Field = (s.Field + delta + FieldCount) % FieldCount
-	if s.hidden(s.Field) {
-		s.Field = (s.Field + delta + FieldCount) % FieldCount
-	}
-}
-
 // Key runs one key on the open dialog.
 func (s *State) Key(msg tea.KeyMsg, ctx Context) Result {
 	if s.Prompts.open {
@@ -91,6 +75,13 @@ func (s *State) Key(msg tea.KeyMsg, ctx Context) Result {
 	}
 	if s.Editor.typing {
 		return Result{Cmd: s.editorTypingKey(msg)}
+	}
+	if msg.String() == "?" {
+		s.Explain = !s.Explain
+		return Result{}
+	}
+	if !s.SectionOpen {
+		return s.sectionKey(msg)
 	}
 	switch msg.String() {
 	case "up", "k":
@@ -125,11 +116,13 @@ func (s *State) Key(msg tea.KeyMsg, ctx Context) Result {
 				return Result{}
 			}
 		case FieldUpdate:
-			return Result{Exit: Update}
+			if ctx.UpdateReady {
+				return Result{Exit: Update}
+			}
 		}
-		return Result{Exit: Save}
+		return s.Cycle(1)
 	case "esc":
-		return Result{Exit: Save}
+		s.SectionOpen = false
 	}
 	return Result{}
 }
@@ -194,7 +187,7 @@ func (s *State) Cycle(step int) Result {
 }
 
 func (s *State) OpenPrompts() Result {
-	s.Field = FieldPrompts
+	s.Show(FieldPrompts)
 	return s.openPrompts()
 }
 

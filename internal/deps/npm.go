@@ -15,7 +15,7 @@ on_windows_path() {
   case $target in
     /mnt/*)
       dir=$(dirname "$target")
-      if [ -e "$dir/node.exe" ] || [ -e "$dir/npm.cmd" ] || [ -e "$dir/opencode.exe" ]; then
+      if [ -e "$dir/node.exe" ] || [ -e "$dir/npm.cmd" ] || [ -e "$target.exe" ]; then
         return 0
       fi
       ;;
@@ -220,15 +220,17 @@ func unixNpm(bin, pkg string) string {
 	return fmt.Sprintf("bin='%s'\ninstall_cli() {\n%s}\n", bin, body) + shellHelpers + "install_cli\n"
 }
 
-func unixOpencode() string {
-	return shellHelpers + `
+// unixPublish runs an installer that leaves the program at installed, off the
+// PATH a new shell has, then links it onto that PATH.
+func unixPublish(run, installed, bin string) string {
+	return shellHelpers + fmt.Sprintf(`
 saved_path=$PATH
-curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path || exit 1
-installed="$HOME/.opencode/bin/opencode"
+%s || exit 1
+installed="%s"
 [ -x "$installed" ] || exit 1
 publish_file "$installed" "$saved_path" || exit 1
-visible_bin opencode "$saved_path" || exit 1
-`
+visible_bin %s "$saved_path" || exit 1
+`, run, installed, bin)
 }
 
 // The Windows global prefix is the user profile, which a normal account can write.

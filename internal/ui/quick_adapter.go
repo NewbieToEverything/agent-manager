@@ -32,11 +32,11 @@ func (m *Model) openQuickModeWithReader(reader uipersist.Reader) tea.Cmd {
 	}
 	names, index := m.cachedDefaultToolSelection()
 	if len(names) == 0 {
-		m.reportErr("no CLIs enabled: open settings (s), then CLIs, to turn some on")
+		m.reportErr("no CLIs enabled: open settings (s), then Sessions > CLIs, to turn some on")
 		return nil
 	}
 	input := textarea.New()
-	input.CharLimit = 2000
+	input.CharLimit = 0
 	input.Placeholder = "type and press enter"
 	input.ShowLineNumbers = false
 	input.SetPromptFunc(2, func(lineIndex int) string {
@@ -52,7 +52,7 @@ func (m *Model) openQuickModeWithReader(reader uipersist.Reader) tea.Cmd {
 	m.forgetWorktreeCapability()
 	aim, _ := m.rail.Selected()
 	q := newQuickSurface(m)
-	q.Composer = composer.Composer{Input: input, MaxRows: uiquick.BarMaxRows, Gen: m.nextComposerGen()}
+	q.Composer = composer.Composer{Input: input, CharLimit: composer.DefaultCharLimit, MaxRows: uiquick.BarMaxRows, Gen: m.nextComposerGen()}
 	q.Aim = quickAim(aim)
 	// The bar is on the stack before its choice starts, so a bar aimed at
 	// a connection starts on the host's defaults.
@@ -77,7 +77,7 @@ func (m *Model) applyCachedQuickDefaults() tea.Cmd {
 	if toolName == before || toolName == "" {
 		return nil
 	}
-	q.RestartChoice(m.spawnHost())
+	*q.Choice() = spawn.NewChoice(m.spawnHost(), toolName)
 	return m.ensureCatalog(toolName)
 }
 
@@ -261,7 +261,9 @@ func (m *Model) dispatchQuickSend(request uiquicksend.SendRequest) {
 
 func (m *Model) acceptQuick(submission spawn.Submission) {
 	q := m.quick()
-	q.Accept(submission)
+	if q.Accept(submission) {
+		q.Gen = m.nextComposerGen()
+	}
 	q.ResetEnterDebounce()
 }
 

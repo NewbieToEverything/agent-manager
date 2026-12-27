@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,11 +9,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/agentsession"
 	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/hooks"
@@ -514,15 +517,30 @@ func TestHookWorkingReconcilesToFinishedOnEndedTurn(t *testing.T) {
 func TestHookWorkingReconcilesPastClaudeUpdateBanner(t *testing.T) {
 	m := buildModel(t)
 	defaultEngine(t, m)
-	m.poller.statusSources["claude"] = hooks.StatusSourceClaude
+	reportThroughHooks(t, m, "claude")
 	sess := store.Session{ID: "hooked-update", Tool: "claude", Status: status.Working}
-	writeHookStatus(t, m, sess.ID, status.Working)
 
-	pane := "done\n\n✻ Sautéed for 2m 58s · done 23:03\n" +
-		"✔ Update installed · Restart to update\n" +
-		"────\n❯\u00a0\n────\n  ⏵⏵ auto mode on (shift+tab to cycle)"
-	if got := deriveStatus(t, m, sess, pane, true); got != status.Finished {
-		t.Fatalf("update banner left stale working hook at %q, want finished", got)
+	for _, notice := range []string{
+		"✔ Update installed · Restart to update",
+		strings.Repeat(" ", 70) + "✔ Update installed · /restart to apply",
+		strings.Repeat(" ", 57) + "tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking",
+		"  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracki…",
+	} {
+		for _, c := range []struct {
+			hook, reply string
+			want        string
+		}{
+			{status.Working, "done", status.Finished},
+			{status.Finished, "  shall I go on?", status.Waiting},
+			{status.Finished, "  I will go on.", status.Finished},
+		} {
+			writeHookStatus(t, m, sess.ID, c.hook)
+			pane := c.reply + "\n\n✻ Sautéed for 9m 14s · done 15:43\n" + notice +
+				"\n────\n❯\u00a0\n────\n  ⏵⏵ auto mode on (shift+tab to cycle)"
+			if got := deriveStatus(t, m, sess, pane, true); got != c.want {
+				t.Errorf("%q under %q = %q, want %q", notice, c.reply, got, c.want)
+			}
+		}
 	}
 }
 
@@ -639,7 +657,7 @@ func disableStuckEndGrace(t *testing.T) {
 
 func defaultEngine(t *testing.T, m *harness) {
 	t.Helper()
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	if err != nil {
 		t.Fatalf("default config: %v", err)
 	}
@@ -836,7 +854,7 @@ func TestCopilotQuestionUnderScrollbarEndsWaiting(t *testing.T) {
 	m := buildModel(t)
 	defaultEngine(t, m)
 	disableQuietEndGrace(t)
-	data, err := os.ReadFile(filepath.Join("..", "status", "testdata", "copilot", "1.0.114", "question.txt"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "clis", "copilot", "testdata", "panes", "1.0.114", "question.txt"))
 	testenv.Must(t, err)
 	pane := string(data)
 	sess := store.Session{ID: "copilot1", Tool: "copilot", Status: status.Working}
@@ -885,7 +903,7 @@ func TestCodexCutOffRowShimmerStaysWorkingPastStuckGrace(t *testing.T) {
 	}
 }
 
-func declaresWorking(tool config.Tool) bool {
+func declaresWorking(tool config.CLI) bool {
 	if tool.BusyLine != "" {
 		return true
 	}
@@ -899,7 +917,7 @@ func declaresWorking(tool config.Tool) bool {
 
 func TestStuckGraceAcrossBuiltinTools(t *testing.T) {
 	setStuckEndGrace(t, time.Minute)
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	if err != nil {
 		t.Fatalf("default config: %v", err)
 	}
@@ -923,7 +941,7 @@ func TestStuckGraceAcrossBuiltinTools(t *testing.T) {
 	shimmer := func(pane string, frame int) string {
 		return fmt.Sprintf("\x1b[38;5;%dm", 245+frame) + pane + "\x1b[39m"
 	}
-	for name, tool := range cfg.Tools {
+	for name, tool := range cfg.CLIs {
 		t.Run(name, func(t *testing.T) {
 			pane, ok := workingPanes[name]
 			if !ok {
@@ -1161,7 +1179,7 @@ func TestCaptureAgentSessionIDsAssignsInLaunchOrder(t *testing.T) {
 	testenv.Must(t, err)
 
 	sessions := []store.Session{sessB, sessA} // store order, not launch order
-	p := &Runner{store: st, sessionStores: map[string]string{"codex": "codex"}}
+	p := &Runner{store: st, clis: builtinCLIs(t)}
 	panes := map[string]tmux.Pane{"sess-A": {PID: 123}, "sess-B": {PID: 456}}
 	captured, err := p.captureAgentSessionIDs(sessions, panes, p.holdGeneration())
 	testenv.Must(t, err)
@@ -1209,7 +1227,7 @@ func TestCaptureAgentSessionIDsKeepsABoundConversationFromAStaleSnapshot(t *test
 	testenv.Must(t, err)
 
 	stale := []store.Session{sessA, sessB}
-	p := &Runner{store: st, sessionStores: map[string]string{"codex": "codex"}}
+	p := &Runner{store: st, clis: builtinCLIs(t)}
 	panes := map[string]tmux.Pane{"sess-A": {PID: 123}, "sess-B": {PID: 456}}
 	if _, err := p.captureAgentSessionIDs(stale, panes, p.holdGeneration()); err != nil {
 		t.Fatal(err)
@@ -1246,7 +1264,7 @@ func TestCaptureAgentSessionIDsSkipsASessionDeletedDuringThePass(t *testing.T) {
 	testenv.Must(t, err)
 	testenv.Must(t, st.Delete("sess-A"))
 
-	p := &Runner{store: st, sessionStores: map[string]string{"codex": "codex"}}
+	p := &Runner{store: st, clis: builtinCLIs(t)}
 	captured, err := p.captureAgentSessionIDs([]store.Session{sess}, map[string]tmux.Pane{"sess-A": {PID: 123}}, p.holdGeneration())
 	if err != nil || captured != 0 {
 		t.Fatalf("captured %d, err %v; want 0 and no error", captured, err)
@@ -1285,7 +1303,7 @@ func TestCaptureAgentSessionIDsKeepsAConversationRetiredDuringThePass(t *testing
 	testenv.Must(t, st.RestartAgent("sess-A", "", time.Now()))
 
 	stale := []store.Session{sessA, sessB}
-	p := &Runner{store: st, sessionStores: map[string]string{"codex": "codex"}}
+	p := &Runner{store: st, clis: builtinCLIs(t)}
 	panes := map[string]tmux.Pane{"sess-A": {PID: 123}, "sess-B": {PID: 456}}
 	if _, err := p.captureAgentSessionIDs(stale, panes, p.holdGeneration()); err != nil {
 		t.Fatal(err)
@@ -1327,7 +1345,7 @@ func TestCaptureAgentSessionIDsSkipsARetiredConversation(t *testing.T) {
 	sess, err := st.Get("sess")
 	testenv.Must(t, err)
 
-	p := &Runner{store: st, sessionStores: map[string]string{"codex": "codex"}, recaptureSeen: map[string]recaptureSighting{}}
+	p := &Runner{store: st, clis: builtinCLIs(t), recaptureSeen: map[string]recaptureSighting{}}
 	// First sighting stores the candidate without binding.
 	if captured, err := p.captureAgentSessionIDs([]store.Session{sess}, map[string]tmux.Pane{"sess": {PID: 42}}, p.holdGeneration()); err != nil || captured != 0 {
 		t.Fatalf("first pass captured %d err=%v, want 0 without a bind", captured, err)
@@ -1368,7 +1386,7 @@ func TestCaptureAgentSessionIDsDropsAnAnswerARestartOutran(t *testing.T) {
 	testenv.Must(t, err)
 	testenv.Must(t, st.RestartAgent("sess", "", time.Now()))
 
-	p := &Runner{store: st, sessionStores: map[string]string{"codex": "codex"}}
+	p := &Runner{store: st, clis: builtinCLIs(t)}
 	captured, err := p.captureAgentSessionIDs([]store.Session{snapshot}, map[string]tmux.Pane{"sess": {PID: 7}}, p.holdGeneration())
 	testenv.Must(t, err)
 	if captured != 0 {
@@ -1407,7 +1425,7 @@ func TestCaptureAgentSessionIDsRefusesAnAmbiguousResume(t *testing.T) {
 	sess, err := st.Get("sess")
 	testenv.Must(t, err)
 
-	p := &Runner{store: st, sessionStores: map[string]string{"codex": "codex"}, recaptureSeen: map[string]recaptureSighting{}}
+	p := &Runner{store: st, clis: builtinCLIs(t), recaptureSeen: map[string]recaptureSighting{}}
 	captured, err := p.captureAgentSessionIDs([]store.Session{sess}, map[string]tmux.Pane{"sess": {PID: 42}}, p.holdGeneration())
 	testenv.Must(t, err)
 	if captured != 0 {
@@ -1446,7 +1464,7 @@ func TestCaptureAgentSessionIDsBindsTheSingleResumedConversation(t *testing.T) {
 	sess, err := st.Get("sess")
 	testenv.Must(t, err)
 
-	p := &Runner{store: st, sessionStores: map[string]string{"codex": "codex"}, recaptureSeen: map[string]recaptureSighting{}}
+	p := &Runner{store: st, clis: builtinCLIs(t), recaptureSeen: map[string]recaptureSighting{}}
 	if captured, err := p.captureAgentSessionIDs([]store.Session{sess}, map[string]tmux.Pane{"sess": {PID: 42}}, p.holdGeneration()); err != nil || captured != 0 {
 		t.Fatalf("first pass captured %d err=%v, want 0 without a bind", captured, err)
 	}
@@ -1464,7 +1482,7 @@ func TestCaptureAgentSessionIDsBindsTheSingleResumedConversation(t *testing.T) {
 // activity. A choice made in the second pane must not bind to the first row.
 func TestCaptureAgentSessionIDsRefusesSharedRelaunchScope(t *testing.T) {
 	p, first := newTestPollerWithSession(t)
-	p.sessionStores = map[string]string{"codex": "codex"}
+	p.clis = builtinCLIs(t)
 	p.recaptureSeen = map[string]recaptureSighting{}
 	codexHome := t.TempDir()
 	t.Setenv("CODEX_HOME", codexHome)
@@ -1523,7 +1541,7 @@ func TestCaptureAgentSessionIDsRefusesCaptureInTheStampingWindow(t *testing.T) {
 	sess, err := st.Get("sess")
 	testenv.Must(t, err)
 
-	p := &Runner{store: st, sessionStores: map[string]string{"codex": "codex"}, recaptureSeen: map[string]recaptureSighting{}}
+	p := &Runner{store: st, clis: builtinCLIs(t), recaptureSeen: map[string]recaptureSighting{}}
 	if captured, err := p.captureAgentSessionIDs([]store.Session{sess}, map[string]tmux.Pane{"sess": {PID: 42}}, p.holdGeneration()); err != nil || captured != 0 {
 		t.Fatalf("captured %d err=%v, want the stamping window refused", captured, err)
 	}
@@ -1569,7 +1587,7 @@ func TestCaptureAgentSessionIDsClearsTheSightingWhenAmbiguityFollows(t *testing.
 	sess, err := st.Get("sess")
 	testenv.Must(t, err)
 
-	p := &Runner{store: st, sessionStores: map[string]string{"codex": "codex"}, recaptureSeen: map[string]recaptureSighting{}}
+	p := &Runner{store: st, clis: builtinCLIs(t), recaptureSeen: map[string]recaptureSighting{}}
 	writeCodexRollout(t, filepath.Join(codexHome, "sessions", "rollout-1.jsonl"), "id-1", cwd, relaunched.Add(time.Second))
 	if captured, err := p.captureAgentSessionIDs([]store.Session{sess}, map[string]tmux.Pane{"sess": {PID: 42}}, p.holdGeneration()); err != nil || captured != 0 {
 		t.Fatalf("first pass captured %d err=%v, want 0 without a bind", captured, err)
@@ -1613,7 +1631,7 @@ func TestCaptureAgentSessionIDsRefusesARelaunchWithoutASnapshot(t *testing.T) {
 	sess, err := st.Get("sess")
 	testenv.Must(t, err)
 
-	p := &Runner{store: st, sessionStores: map[string]string{"codex": "codex"}, recaptureSeen: map[string]recaptureSighting{}}
+	p := &Runner{store: st, clis: builtinCLIs(t), recaptureSeen: map[string]recaptureSighting{}}
 	if captured, err := p.captureAgentSessionIDs([]store.Session{sess}, map[string]tmux.Pane{"sess": {PID: 42}}, p.holdGeneration()); err != nil || captured != 0 {
 		t.Fatalf("captured %d err=%v, want 0 without a snapshot", captured, err)
 	}
@@ -1647,7 +1665,7 @@ func TestCaptureAgentSessionIDsKeepsTheEarliestWriteForASpawn(t *testing.T) {
 	sess, err := st.Get("sess")
 	testenv.Must(t, err)
 
-	p := &Runner{store: st, sessionStores: map[string]string{"codex": "codex"}}
+	p := &Runner{store: st, clis: builtinCLIs(t)}
 	captured, err := p.captureAgentSessionIDs([]store.Session{sess}, map[string]tmux.Pane{"sess": {PID: 42}}, p.holdGeneration())
 	testenv.Must(t, err)
 	if captured != 1 {
@@ -1733,7 +1751,7 @@ func TestPendingInputWaitsForBetweenTurn(t *testing.T) {
 	for _, signal := range []string{"rule", "busy line"} {
 		t.Run(signal, func(t *testing.T) {
 			m := buildModel(t)
-			tool := m.cfg.Tools["ready-tool"]
+			tool := m.cfg.CLIs["ready-tool"]
 			tool.Command = `sh -c 'printf "\033[2J\033[H❯ /compact\n⠋ working\n❯ "; IFS= read -r line; printf "\033[2J\033[H❯ /compact\n❯ "; while IFS= read -r line; do printf "\n❯ "; done'`
 			if runtime.GOOS == "windows" {
 				tool.Command = testfixture.ModeCommand(`prompt-loop --first '\033[2J\033[H❯ /compact\n⠋ working\n❯ ' --then '\033[2J\033[H❯ /compact\n❯ '`)
@@ -1743,7 +1761,7 @@ func TestPendingInputWaitsForBetweenTurn(t *testing.T) {
 			} else {
 				tool.BusyLine = "^⠋ working$"
 			}
-			m.cfg.Tools["ready-tool"] = tool
+			m.cfg.CLIs["ready-tool"] = tool
 			engine, err := status.NewEngine(m.cfg)
 			testenv.Must(t, err)
 			m.poller.engine = engine
@@ -1809,13 +1827,13 @@ func TestPendingInputWaitsForTypedText(t *testing.T) {
 
 func TestPendingInputLandsOnAnErroredPane(t *testing.T) {
 	m := buildModel(t)
-	tool := m.cfg.Tools["ready-tool"]
+	tool := m.cfg.CLIs["ready-tool"]
 	tool.Command = `sh -c 'printf "error: boom\n❯ "; while IFS= read -r line; do printf "\n❯ "; done'`
 	if runtime.GOOS == "windows" {
 		tool.Command = testfixture.ModeCommand(`prompt-loop --first 'error: boom\n❯ '`)
 	}
 	tool.Rules = []config.Rule{{State: status.Errored, Pattern: "error: boom"}}
-	m.cfg.Tools["ready-tool"] = tool
+	m.cfg.CLIs["ready-tool"] = tool
 	engine, err := status.NewEngine(m.cfg)
 	testenv.Must(t, err)
 	m.poller.engine = engine
@@ -1845,7 +1863,7 @@ func launchReadyTool(t *testing.T, m *harness, prompt string, at time.Time) stor
 		ID: "launch01", Name: "agent", Tool: "ready-tool", Cwd: t.TempDir(),
 		Status: status.Starting, CreatedAt: at, LaunchPrompt: prompt, TmuxSocket: m.tmux.SocketPath(),
 	}
-	testenv.Must(t, m.tmux.Create(sess.ID, sess.Cwd, m.cfg.Tools[sess.Tool].Command, nil, 160, 30))
+	testenv.Must(t, m.tmux.Create(sess.ID, sess.Cwd, m.cfg.CLIs[sess.Tool].Command, nil, 160, 30))
 	testenv.Must(t, m.store.CreateSession(sess))
 	return sess
 }
@@ -1888,13 +1906,13 @@ func TestLaunchWithAPromptStaysStartingUntilItsTurn(t *testing.T) {
 func launchShowing(t *testing.T, marker, screen string) (*harness, store.Session) {
 	t.Helper()
 	m := buildModel(t)
-	tool := m.cfg.Tools["ready-tool"]
+	tool := m.cfg.CLIs["ready-tool"]
 	tool.Command = `sh -c 'printf "` + screen + `"; while IFS= read -r line; do :; done'`
 	if runtime.GOOS == "windows" {
 		tool.Command = testfixture.ModeCommand(`prompt-loop --first '` + screen + `'`)
 	}
 	tool.UserEcho, tool.MessageStart = "^> ", marker
-	m.cfg.Tools["ready-tool"] = tool
+	m.cfg.CLIs["ready-tool"] = tool
 	engine, err := status.NewEngine(m.cfg)
 	testenv.Must(t, err)
 	m.poller.engine = engine
@@ -1947,10 +1965,10 @@ func TestLaunchTurnThatEndedBeforeTheFirstPollFinishes(t *testing.T) {
 // Pi and Oh My Pi rest on finished, before their first turn as well as after.
 func TestLaunchRestingOnFinishedWaitsForItsPrompt(t *testing.T) {
 	m := buildModel(t)
-	tool := m.cfg.Tools["ready-tool"]
+	tool := m.cfg.CLIs["ready-tool"]
 	tool.DefaultStatus = status.Finished
 	tool.ActivityCutoff = `(?ms)\A.*^❯`
-	m.cfg.Tools["ready-tool"] = tool
+	m.cfg.CLIs["ready-tool"] = tool
 	engine, err := status.NewEngine(m.cfg)
 	testenv.Must(t, err)
 	m.poller.engine = engine
@@ -2221,11 +2239,12 @@ func TestAFrameRedrawIsNotWork(t *testing.T) {
 
 func TestClaudeTailFollowsTheLiveTranscript(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	builtin := builtinCLIs(t)
 	launchDir, liveDir := t.TempDir(), t.TempDir()
 	stamp := time.Now().Add(-time.Hour)
 	write := func(cwd, reply string) string {
 		t.Helper()
-		path, err := agentsession.ClaudeTranscriptPath(cwd, "abc")
+		path, err := builtin["claude"].Transcript.Path(agentsession.Launch{Cwd: cwd}, "abc")
 		testenv.Must(t, err)
 		testenv.Must(t, os.MkdirAll(filepath.Dir(path), 0o755))
 		line := `{"type":"assistant","message":{"content":[{"type":"text","text":"` + reply + `"}]}}` + "\n"
@@ -2234,7 +2253,7 @@ func TestClaudeTailFollowsTheLiveTranscript(t *testing.T) {
 		return path
 	}
 	sess := store.Session{ID: "s", Tool: "claude", Cwd: launchDir, AgentSessionID: "abc"}
-	p := &Runner{transcripts: map[string]transcriptTailCache{}, reportStyles: map[string]string{"claude": "claude"}}
+	p := &Runner{transcripts: map[string]transcriptTailCache{}, clis: builtin}
 
 	write(launchDir, "launch reply")
 	if _, reply := p.transcriptTail(sess, liveDir); reply != "launch reply" {
@@ -2281,7 +2300,7 @@ func TestTranscriptTailReadsPiAndOmpSessionFiles(t *testing.T) {
 {"type":"message","message":{"role":"user","content":[{"type":"text","text":"typed \u001b[31mstraight\u001b[0m into\u0007 the\u009b pane"}]}}
 {"type":"message","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":"the second\u001b]0;x\u0007\nreply"}]}}
 `
-	p := &Runner{transcripts: map[string]transcriptTailCache{}, reportStyles: map[string]string{"pi": "pi", "omp": "omp"}}
+	p := &Runner{transcripts: map[string]transcriptTailCache{}, clis: builtinCLIs(t)}
 	for _, tc := range []struct{ tool, root string }{
 		{"pi", piRoot},
 		{"omp", filepath.Join(ompAgentDir, "sessions")},
@@ -2447,5 +2466,168 @@ func TestEmptyReflowStillExecutesGroupWork(t *testing.T) {
 	testenv.Must(t, runner.ReflowSessions(nil, func() { ran = true }))
 	if !ran {
 		t.Fatal("empty group work was skipped")
+	}
+}
+
+func TestBlockedSubscriberDoesNotNestQuietDeliveryErr(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	runner := New(Dependencies{}, Options{Interval: time.Hour})
+	started := make(chan struct{})
+	steps := make(chan Result)
+	results := runner.run(ctx, func() Result {
+		select {
+		case started <- struct{}{}:
+		case <-ctx.Done():
+			return Result{}
+		}
+		select {
+		case result := <-steps:
+			return result
+		case <-ctx.Done():
+			return Result{}
+		}
+	})
+	defer func() {
+		cancel()
+		for range results {
+		}
+	}()
+	orig := errors.New("delivery failed once")
+	for _, result := range []Result{
+		{Snapshot: Snapshot{Agents: AgentStats{Count: 1}, DeliveryErr: orig}},
+		{Snapshot: Snapshot{Agents: AgentStats{Count: 2}}},
+		{Snapshot: Snapshot{Agents: AgentStats{Count: 3}}},
+		{Snapshot: Snapshot{Agents: AgentStats{Count: 4}}},
+	} {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("runtime stopped stepping")
+		}
+		steps <- result
+		runner.RequestRefresh()
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("runtime stopped stepping")
+	}
+	result := <-results
+	if result.Snapshot.Agents.Count != 4 {
+		t.Fatalf("snapshot count = %d, want newest snapshot (4)", result.Snapshot.Agents.Count)
+	}
+	if result.Snapshot.DeliveryErr != orig {
+		t.Fatalf("DeliveryErr = %#v, want original unwrapped error %#v", result.Snapshot.DeliveryErr, orig)
+	}
+}
+
+func TestDeliveryFailureContinuesWithoutStaleReadAhead(t *testing.T) {
+	m := buildModel(t)
+	if err := m.spawnSession("collapsing-tool", "bravo", t.TempDir(), "", "", false, false); err != nil {
+		t.Fatalf("spawn bravo: %v", err)
+	}
+	bravo, err := m.store.Get(m.sessionRows()[0].ID)
+	testenv.Must(t, err)
+	settledPane(t, m, bravo.ID, "❯")
+	for _, pending := range bravo.PendingInputs {
+		_, err = m.store.ClaimPendingInput(bravo.ID, pending)
+		testenv.Must(t, err)
+		_, err = m.store.ConsumeClaimedPendingInput(bravo.ID, pending)
+		testenv.Must(t, err)
+	}
+	msgID := queueMessage(t, m, bravo.ID, "stale task")
+	claimed, err := m.store.ClaimMessage(msgID, time.Now().Add(-inboxClaimGrace-time.Second))
+	testenv.Must(t, err)
+	if !claimed {
+		t.Fatal("failed to claim test message")
+	}
+	if err := m.spawnSession("quietchat", "charlie", t.TempDir(), "", "", false, false); err != nil {
+		t.Fatalf("spawn charlie: %v", err)
+	}
+	var charlie store.Session
+	for _, s := range m.sessionRows() {
+		if s.ID != bravo.ID {
+			charlie = s
+			break
+		}
+	}
+	if charlie.ID == "" {
+		t.Fatal("charlie session not found")
+	}
+	// Clear charlie's default pending inputs so fresh capture depends solely on
+	// bravo's failed delivery invalidating readAhead.
+	for _, pending := range charlie.PendingInputs {
+		_, err = m.store.ClaimPendingInput(charlie.ID, pending)
+		testenv.Must(t, err)
+		_, err = m.store.ConsumeClaimedPendingInput(charlie.ID, pending)
+		testenv.Must(t, err)
+	}
+	const marker = "typed-after-delivery-failure"
+	prev := followDuringPoll
+	t.Cleanup(func() { followDuringPoll = prev })
+	followDuringPoll = func(p *Runner, row *store.Session, agentAlive, paneGone bool) error {
+		if row.ID == charlie.ID {
+			waitForPane(t, m, charlie.ID, marker)
+		}
+		return nil
+	}
+
+	result := m.poller.Step()
+	if result.Err != nil {
+		t.Fatalf("Step returned fatal err: %v", result.Err)
+	}
+	if len(result.Snapshot.Sessions) < 2 || result.Snapshot.Sessions[0].ID != bravo.ID {
+		t.Fatalf("pass order = %+v, want bravo (%s) before charlie (%s)", result.Snapshot.Sessions, bravo.ID, charlie.ID)
+	}
+	if result.Snapshot.DeliveryErr == nil || !strings.Contains(result.Snapshot.DeliveryErr.Error(), "dropped an unconfirmed message") {
+		t.Fatalf("DeliveryErr = %v, want dropped unconfirmed message error", result.Snapshot.DeliveryErr)
+	}
+	if !strings.Contains(result.Snapshot.PaneLines[charlie.ID], marker) {
+		t.Fatalf("charlie PaneLines = %q, want fresh capture containing %q after bravo delivery failure", result.Snapshot.PaneLines[charlie.ID], marker)
+	}
+}
+
+func TestSuccessfulInboxDeliveryInvalidatesAfterTurnObservation(t *testing.T) {
+	m := buildModel(t)
+	if err := m.spawnSession("collapsing-tool", "worker", t.TempDir(), "", "", false, false); err != nil {
+		t.Fatalf("spawn worker: %v", err)
+	}
+	worker, err := m.store.Get(m.sessionRows()[0].ID)
+	testenv.Must(t, err)
+	settledPane(t, m, worker.ID, "❯")
+	for _, pending := range worker.PendingInputs {
+		_, err = m.store.ClaimPendingInput(worker.ID, pending)
+		testenv.Must(t, err)
+		_, err = m.store.ConsumeClaimedPendingInput(worker.ID, pending)
+		testenv.Must(t, err)
+	}
+	grace := quietEndGrace
+	quietEndGrace = 0
+	t.Cleanup(func() { quietEndGrace = grace })
+	if initRes := m.poller.Step(); initRes.Err != nil {
+		t.Fatalf("initial Step: %v", initRes.Err)
+	}
+	testenv.Must(t, m.store.RequestAfterTurn(worker.ID, store.AfterTurnArchive, time.Now()))
+	queueMessage(t, m, worker.ID, "keep working")
+
+	result := m.poller.Step()
+	if result.Err != nil {
+		t.Fatalf("Step returned fatal err: %v", result.Err)
+	}
+	if result.Snapshot.DeliveryErr != nil {
+		t.Fatalf("DeliveryErr = %v, want nil", result.Snapshot.DeliveryErr)
+	}
+	queued, err := m.store.QueuedCount(worker.ID)
+	testenv.Must(t, err)
+	if queued != 0 {
+		t.Fatalf("queued messages = %d, want 0 after delivery", queued)
+	}
+	stored, err := m.store.Get(worker.ID)
+	testenv.Must(t, err)
+	if stored.Status != status.Working || result.Snapshot.Sessions[0].Status != status.Working {
+		t.Fatalf("status = stored %q / snapshot %q, want working", stored.Status, result.Snapshot.Sessions[0].Status)
+	}
+	if slices.Contains(result.Snapshot.TurnsEnded, worker.ID) {
+		t.Fatalf("TurnsEnded = %v, want successful inbox delivery to suppress after-turn end", result.Snapshot.TurnsEnded)
 	}
 }

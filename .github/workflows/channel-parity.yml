@@ -1,0 +1,27 @@
+name: Channel parity
+
+on:
+  schedule:
+    - cron: "11 7 * * *"
+  workflow_dispatch:
+    inputs:
+      expected_version:
+        description: Version every channel should offer, such as 0.51.0. Empty means the latest release.
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  channel-parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare every channel with the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+        run: python3 tools/release-check/channel_parity.py --expected-version "$EXPECTED_VERSION"

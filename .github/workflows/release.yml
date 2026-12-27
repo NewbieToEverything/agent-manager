@@ -35,7 +35,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-      # Dispatches badges.yml once the release is out.
+      # Dispatches badges.yml and release-smoke.yml once the release is out.
       actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,13 +69,19 @@ jobs:
         with:
           subject-checksums: dist/checksums.txt
       # A release created with the workflow token starts no other workflow,
-      # so the badges refresh is dispatched here. The release is already out,
-      # so a failed dispatch leaves the run green.
+      # so the badges refresh and the release smoke are dispatched here. The
+      # release is already out, so a failed dispatch leaves the run green.
       - name: Refresh badges
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run badges.yml --repo "$GITHUB_REPOSITORY"
+      - name: Smoke the published release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh workflow run release-smoke.yml --repo "$GITHUB_REPOSITORY" -f tag="$TAG"
       # Posted here so nightly prereleases stay out of the Discord channel.
       - name: Announce on Discord
         continue-on-error: true

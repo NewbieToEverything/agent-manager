@@ -73,12 +73,15 @@ type RenderContext struct {
 // Frame is the immutable geometry and content prepared for one display.
 // The following input receives this exact value.
 type Frame struct {
-	Lines     []Line
-	Window    Range
-	Width     int
-	Handles   map[string]int
-	Menu      []string
-	MenuRect  Rect
+	Lines    []Line
+	Window   Range
+	Width    int
+	Handles  map[string]int
+	Menu     []string
+	MenuRect Rect
+	// MenuFirst is the first menu item shown when the menu is taller than
+	// the terminal and scrolls.
+	MenuFirst int
 	FootStart int
 	FootLines int
 	visible   map[string]bool
@@ -140,7 +143,7 @@ func newPalette(theme Theme) palette {
 func (p palette) panel() string       { return mix(p.theme.Bg, p.theme.Surface, 0.55) }
 func (p palette) selected() string    { return p.theme.Surface }
 func (p palette) searchField() string { return mix(p.panel(), p.theme.Accent, 0.2) }
-func (p palette) lifted() string      { return mix(p.theme.Surface, p.theme.Accent, 0.3) }
+func (p palette) lifted() string      { return mix(p.theme.Surface, p.theme.Accent, 0.4) }
 func (p palette) drop() string        { return mix(p.theme.Surface, p.theme.Accent2, 0.3) }
 func (p palette) restingMark() string { return mix(p.theme.Bg, p.theme.Text, 0.3) }
 

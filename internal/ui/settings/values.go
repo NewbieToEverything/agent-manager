@@ -149,7 +149,7 @@ func (s *State) Values() []Value {
 		case ScrollStepSetting:
 			values = append(values, Value{Key: ScrollStepSetting, Value: s.ScrollStep})
 		case EditorSetting:
-			values = append(values, Value{Key: EditorSetting, Value: s.Editor.Line()})
+			values = append(values, Value{Key: EditorSetting, Value: s.EditorLine()})
 		default:
 			values = append(values, Value{Key: setting.Key, Value: setting.spelling(*setting.Flag(s)), Proactive: setting.Proactive})
 		}

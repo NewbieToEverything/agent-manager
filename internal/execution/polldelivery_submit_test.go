@@ -130,7 +130,7 @@ func TestInboxDeliversAMessageAFastSubmitHookPasses(t *testing.T) {
 func TestInboxDeliversAMessageWhoseSubmitTheHooksNeverReport(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	m := buildModel(t)
-	m.poller.statusSources["claude-plain"] = hooks.StatusSourceClaude
+	reportThroughHooks(t, m, "claude-plain")
 	budget := automaticDeliveryTimeout
 	automaticDeliveryTimeout = 3 * time.Second
 	t.Cleanup(func() { automaticDeliveryTimeout = budget })
@@ -193,7 +193,7 @@ func TestASubmittedMessageSettlesOnATurnEventOrARestWithoutOne(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := buildModel(t)
-			m.poller.statusSources["claude"] = hooks.StatusSourceClaude
+			reportThroughHooks(t, m, "claude")
 			sess := store.Session{ID: uuid.NewString()[:8], Name: "worker", Tool: "claude", Cwd: t.TempDir(), Status: status.Working, CreatedAt: time.Now()}
 			testenv.Must(t, m.store.CreateSession(sess))
 			sender := senderSession(t, m)
@@ -226,7 +226,7 @@ func TestASubmittedMessageSettlesOnATurnEventOrARestWithoutOne(t *testing.T) {
 // cleared, not by the time.
 func TestASubmitIsToldFromAnEarlierOneWrittenAtTheSameFileTime(t *testing.T) {
 	m := buildModel(t)
-	m.poller.statusSources["claude"] = hooks.StatusSourceClaude
+	reportThroughHooks(t, m, "claude")
 	sess := store.Session{ID: uuid.NewString()[:8], Name: "worker", Tool: "claude"}
 	tick := time.Now().Truncate(time.Second)
 	report := func(state string) {

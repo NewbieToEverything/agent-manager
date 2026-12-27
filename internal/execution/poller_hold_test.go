@@ -72,7 +72,7 @@ func TestHeldSessionIsNotCapturedUntilReleased(t *testing.T) {
 	sess, err := st.Get("sess-A")
 	testenv.Must(t, err)
 	panes := map[string]tmux.Pane{"sess-A": {PID: 123}}
-	p := &Runner{store: st, sessionStores: map[string]string{"codex": "codex"}, held: map[string]bool{"sess-A": true}}
+	p := &Runner{store: st, clis: builtinCLIs(t), held: map[string]bool{"sess-A": true}}
 	if !p.idMinting(sess, panes) {
 		t.Fatal("a held session dropped out of the shared-scope count")
 	}
@@ -99,7 +99,7 @@ func TestIntervalCPUNeedsABaseline(t *testing.T) {
 }
 
 func TestHeldSessionStartsNoCapture(t *testing.T) {
-	runner := &Runner{sessionStores: map[string]string{"codex": "codex"}, held: map[string]bool{"a": true}}
+	runner := &Runner{clis: builtinCLIs(t), held: map[string]bool{"a": true}}
 	runner.startCaptureIfIdle([]store.Session{{ID: "a", Tool: "codex"}}, map[string]tmux.Pane{"a": {PID: 1}}, runner.holdGeneration())
 	if runner.captureBusy.Load() {
 		t.Fatal("a held session started an id capture")
@@ -194,7 +194,7 @@ func TestHeldSessionKeepsItsConversationFromAPeer(t *testing.T) {
 		sessions = append(sessions, sess)
 	}
 	panes := map[string]tmux.Pane{"sess-A": {PID: 1}, "sess-B": {PID: 2}}
-	p := &Runner{store: st, sessionStores: map[string]string{"codex": "codex"}, held: map[string]bool{"sess-A": true}}
+	p := &Runner{store: st, clis: builtinCLIs(t), held: map[string]bool{"sess-A": true}}
 	if captured, err := p.captureAgentSessionIDs(sessions, panes, p.holdGeneration()); err != nil || captured != 0 {
 		t.Fatalf("held peer: captured %d, err %v; want 0", captured, err)
 	}
@@ -238,7 +238,7 @@ func TestHeldSessionKeepsItsConversationFromAPeerViaASymlink(t *testing.T) {
 		sessions = append(sessions, sess)
 	}
 	panes := map[string]tmux.Pane{"sess-A": {PID: 1}, "sess-B": {PID: 2}}
-	p := &Runner{store: st, sessionStores: map[string]string{"codex": "codex"}, held: map[string]bool{"sess-A": true}}
+	p := &Runner{store: st, clis: builtinCLIs(t), held: map[string]bool{"sess-A": true}}
 	if captured, err := p.captureAgentSessionIDs(sessions, panes, p.holdGeneration()); err != nil || captured != 0 {
 		t.Fatalf("held peer: captured %d, err %v; want 0", captured, err)
 	}
@@ -302,7 +302,7 @@ func TestCaptureWaitsOutAPeersHoldThatEndedAfterTheSnapshot(t *testing.T) {
 		sessions = append(sessions, sess)
 	}
 	panes := map[string]tmux.Pane{"sess-A": {PID: 1}, "sess-B": {PID: 2}}
-	p := &Runner{store: st, sessionStores: map[string]string{"codex": "codex"}}
+	p := &Runner{store: st, clis: builtinCLIs(t)}
 	since := p.holdGeneration()
 	testenv.Must(t, p.HoldSessions([]string{"sess-A"}, func() {}))
 	if captured, err := p.captureAgentSessionIDs(sessions, panes, since); err != nil || captured != 0 {
@@ -350,7 +350,7 @@ func TestCaptureWaitsOutARestoreHeldWhileArchived(t *testing.T) {
 	visible, err := st.Get("sess-B")
 	testenv.Must(t, err)
 	panes := map[string]tmux.Pane{"sess-B": {PID: 2}}
-	p := &Runner{store: st, sessionStores: map[string]string{"codex": "codex"}, held: map[string]bool{"sess-A": true}}
+	p := &Runner{store: st, clis: builtinCLIs(t), held: map[string]bool{"sess-A": true}}
 	if captured, err := p.captureAgentSessionIDs([]store.Session{visible}, panes, p.holdGeneration()); err != nil || captured != 0 {
 		t.Fatalf("archived peer held: captured %d, err %v; want 0", captured, err)
 	}

@@ -4,22 +4,21 @@ import (
 	"strings"
 	"time"
 
-	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
 	"github.com/YoanWai/agent-manager/internal/store"
 )
 
-// emit stamps and sends one event. A terminal row has no hooks.
-func emit(events lifecyclehook.Emitter, tool config.Tool, ev lifecyclehook.Event) {
-	if tool.Shell {
-		return
-	}
+func emit(events lifecyclehook.Emitter, ev lifecyclehook.Event) {
 	ev.At = time.Now().UTC()
 	lifecyclehook.Or(events).Emit(ev)
 }
 
+// emit sends one event. A tool pane has no hooks.
 func (l *Lifecycle) emit(ev lifecyclehook.Event) {
-	emit(l.runtime.Events, l.runtime.Config.Tools[ev.Session.Tool], ev)
+	if l.runtime.Config.IsTool(ev.Session.Tool) {
+		return
+	}
+	emit(l.runtime.Events, ev)
 }
 
 func startEvent(sess store.Session, reason string) lifecyclehook.Event {
@@ -118,7 +117,10 @@ func sessionsUnder(sessions []store.Session, path string) []store.Session {
 }
 
 func (r *runtime) emit(ev lifecyclehook.Event) {
-	emit(r.events, r.cfg.Tools[ev.Session.Tool], ev)
+	if r.cfg.IsTool(ev.Session.Tool) {
+		return
+	}
+	emit(r.events, ev)
 }
 
 func (r *runtime) emitTask(caller store.Session, name, id, title string) {

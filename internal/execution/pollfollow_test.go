@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/config"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
-
 	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
@@ -20,7 +20,7 @@ import (
 func followingPoller(t *testing.T, launch int64) (*Runner, store.Session) {
 	t.Helper()
 	p, sess := newTestPollerWithSession(t)
-	p.reportStyles = map[string]string{"codex": "muse"}
+	p.clis = map[string]config.CLI{"codex": builtinCLIs(t)["muse"]}
 	testenv.Must(t, os.MkdirAll(p.hooks.Dir(), 0o755))
 	record := fmt.Sprintf("%d %d /dev/ttys001\n", os.Getpid(), launch)
 	testenv.Must(t, os.WriteFile(p.hooks.AgentFile(sess.ID), []byte(record), 0o644))
@@ -59,7 +59,7 @@ func TestPollerIgnoresAnAgentFromAnotherLaunch(t *testing.T) {
 // other row, and a failure that lasts is reported once.
 func TestPollerSkipsARowWhoseConversationCannotBeRead(t *testing.T) {
 	m := buildModel(t)
-	m.poller.reportStyles = map[string]string{"claude": "hermes"}
+	m.poller.clis = map[string]config.CLI{"claude": builtinCLIs(t)["hermes"]}
 	socket := m.tmux.SocketPath()
 	for _, id := range []string{"broken01", "healthy1"} {
 		testenv.Must(t, m.store.CreateSession(store.Session{ID: id, Name: id, Tool: "claude", Cwd: t.TempDir(), Status: status.Idle, TmuxSocket: socket}))
@@ -87,7 +87,7 @@ func TestPollerSkipsARowWhoseConversationCannotBeRead(t *testing.T) {
 // watching still moves a row whose pane has since died.
 func TestPollerFollowsADeadAgentsSwitchFromGroksLog(t *testing.T) {
 	p, sess := newTestPollerWithSession(t)
-	p.reportStyles = map[string]string{"codex": "grok"}
+	p.clis = map[string]config.CLI{"codex": builtinCLIs(t)["grok"]}
 	testenv.Must(t, os.MkdirAll(p.hooks.Dir(), 0o755))
 	const quitPID = 999999
 	record := fmt.Sprintf("%d %d /dev/ttys001\n", quitPID, store.LaunchStamp(sess.AgentLaunchedAt))

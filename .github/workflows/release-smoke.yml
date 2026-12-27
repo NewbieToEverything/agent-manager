@@ -1,0 +1,55 @@
+name: Release smoke
+run-name: Release smoke of ${{ inputs.tag }}
+
+# Checks the files people download, not a build of the same commit.
+# nightly.yml and release.yml dispatch it once their files are out.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release or nightly to check, such as v0.51.0 or nightly-cf2ea403
+        required: true
+        type: string
+      previous_tag:
+        description: Release to upgrade from. Empty means the last one published before the tag.
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release-smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read # Verifies the provenance of the archive.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install tmux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y tmux
+      - name: Install tmux
+        if: runner.os == 'macOS'
+        run: brew install tmux
+      - name: Check the published build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          PREVIOUS_TAG: ${{ inputs.previous_tag }}
+        run: python3 tools/release-check/release_smoke.py --tag "$TAG" --previous-tag "$PREVIOUS_TAG" --artifacts "$RUNNER_TEMP/release-smoke"
+      - name: Retain smoke evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-smoke-${{ matrix.os }}
+          path: ${{ runner.temp }}/release-smoke
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: ignore

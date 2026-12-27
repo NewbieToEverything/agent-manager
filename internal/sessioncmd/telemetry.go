@@ -12,28 +12,38 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/agentsession"
 	"github.com/YoanWai/agent-manager/internal/conversation"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/store"
 )
 
-const followTelemetryUsage = "usage: agent-manager follow-telemetry --file <telemetry file>"
+const followTelemetryUsage = "usage: agent-manager follow-telemetry --tool <cli> --file <telemetry file>"
 
 const telemetryPoll = 2 * time.Second
 
-// FollowTelemetry runs beside a gemini agent its launch started. It reads
-// the telemetry file the launch pointed gemini at, records the conversation
-// it names and empties it, so the file stays small and the row follows
-// switches with no manager running. It ends after a last read once the agent
-// has quit. A hangup or interrupt meant for the pane's agent leaves it
-// running, since gemini can outlive its pane.
+// FollowTelemetry runs beside an agent its launch had log telemetry. It has
+// the CLI read the telemetry file, record the conversation it names and empty
+// it, so the file stays small and the row follows switches with no manager
+// running. It ends after a last read once the agent has quit. A hangup or
+// interrupt meant for the pane's agent leaves it running, since an agent can
+// outlive its pane.
 func FollowTelemetry(configDir string, args []string) error {
 	set := flag.NewFlagSet("follow-telemetry", flag.ContinueOnError)
 	set.SetOutput(io.Discard)
+	tool := set.String("tool", "", "the CLI the agent runs")
 	file := set.String("file", "", "the telemetry file the agent writes")
-	if err := set.Parse(args); err != nil || set.NArg() > 0 || *file == "" {
+	if err := set.Parse(args); err != nil || set.NArg() > 0 || *tool == "" || *file == "" {
 		return errors.New(followTelemetryUsage)
+	}
+	cfg, err := clis.Default()
+	if err != nil {
+		return err
+	}
+	follow := cfg.CLIs[*tool].Follow
+	if follow == nil {
+		return fmt.Errorf("%s logs no telemetry to follow", *tool)
 	}
 	row, launchEnv := os.Getenv(hooks.EnvSessionID), os.Getenv(hooks.EnvLaunch)
 	if row == "" || launchEnv == "" {
@@ -60,21 +70,26 @@ func FollowTelemetry(configDir string, args []string) error {
 		return err
 	}
 	defer st.Close()
-	return followTelemetry(st, row, *file, launch, agent, telemetryPoll, alive)
+	return followTelemetry(follow, conversation.Following{
+		Reader: &conversation.Reader{}, Agent: conversation.Agent{PID: agent, Launch: launch}, TelemetryFile: *file,
+		Report: recordTelemetry(st, row, *tool, launch),
+	}, telemetryPoll, alive)
 }
 
-func followTelemetry(st *store.Store, row, file string, launch int64, agent int, every time.Duration, alive func(int) bool) error {
-	reader := &conversation.Reader{}
+func recordTelemetry(st *store.Store, row, tool string, launch int64) func(id string) (bool, error) {
+	return func(id string) (bool, error) {
+		if !agentsession.ValidSessionID(id) {
+			return true, nil
+		}
+		err := reportConversation(st, row, tool, id, launch, reportWait)
+		return err == nil, err
+	}
+}
+
+func followTelemetry(follow conversation.Follower, look conversation.Following, every time.Duration, alive func(int) bool) error {
 	for {
-		running := alive(agent)
-		err := reader.FollowTelemetry(file, agent, func(id string) (bool, error) {
-			if !agentsession.ValidSessionID(id) {
-				return true, nil
-			}
-			err := reportConversation(st, row, "gemini", id, launch, reportWait)
-			return err == nil, err
-		})
-		if err != nil {
+		running := alive(look.Agent.PID)
+		if err := follow(look); err != nil {
 			return err
 		}
 		if !running {

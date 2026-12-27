@@ -28,6 +28,25 @@ func PadRight(s string, width int) string {
 	return s
 }
 
+// WrapStatus breaks a painted status line into rows of at most width cells.
+// It breaks only at spaces unless a word is wider than a row, so a command
+// the status names keeps its flags whole, and every row keeps the status's
+// color. Past limit rows it is cut, and it always gets one.
+func WrapStatus(status string, width, limit int) []string {
+	var rows []string
+	for _, word := range strings.Fields(status) {
+		if last := len(rows) - 1; last >= 0 && ansi.StringWidth(rows[last]+" "+word) <= width {
+			rows[last] += " " + word
+		} else {
+			rows = append(rows, strings.Split(ansi.Hardwrap(word, width, false), "\n")...)
+		}
+	}
+	if limit = max(limit, 1); len(rows) > limit {
+		rows = append(rows[:limit-1], ansi.Truncate(strings.Join(rows[limit-1:], " "), width, "…"))
+	}
+	return strings.Split(lipgloss.NewStyle().Width(width).Render(strings.Join(rows, "\n")), "\n")
+}
+
 // ColorSequence is the raw SGR that sets hex as the background or the
 // foreground under the live color profile, so a 256-color terminal gets an
 // indexed sequence. It is empty when the profile has no colors.

@@ -93,10 +93,7 @@ func TestSettingsTogglesListDensity(t *testing.T) {
 	if m.settingsCard().State().ComfortableRows {
 		t.Fatal("settings should open on compact by default")
 	}
-	// The agent icons row waits for the Nerd Font symbols.
-	for range uisettings.FieldDensity - 1 {
-		m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyDown})
-	}
+	m.walkToSetting(t, uisettings.FieldDensity)
 	if m.settingsCard().State().Field != uisettings.FieldDensity {
 		t.Fatalf("stepping down should reach the density field, got %d", m.settingsCard().State().Field)
 	}
@@ -107,7 +104,7 @@ func TestSettingsTogglesListDensity(t *testing.T) {
 	if card := ansi.Strip(m.viewSettings()); !strings.Contains(card, "comfortable") {
 		t.Fatalf("toggled card does not read comfortable:\n%s", card)
 	}
-	m.handleSettingsKey(tea.KeyMsg{Type: tea.KeyEnter})
+	m.escSettings()
 	m.drainEffects(t)
 
 	if !m.prefs.comfortableRows {
@@ -316,7 +313,7 @@ func TestFilterBadgesStackOverTheList(t *testing.T) {
 		}
 	}
 	want := [][2]string{
-		{"ARCHIVED", "t back to active"},
+		{"ARCHIVED", "T back to active"},
 		{"ATTENTION", "w show all"},
 	}
 	if len(painted) < len(want) {
@@ -343,13 +340,13 @@ func TestFilterBadgesNameTheBoundKeys(t *testing.T) {
 	m := shotModel()
 	m.layout.width, m.layout.height = 120, 40
 	m.services.listKeys = m.services.listKeys.
-		With(keybind.Archived, keybindtest.Binding(t, "T")).
+		With(keybind.Archived, keybindtest.Binding(t, "Z")).
 		With(keybind.Filter, keybindtest.Binding(t, "W")).
 		With(keybind.EmptyGroups, keybindtest.Binding(t, "E"))
 	m.rail.SetArchived(true)
 	m.rail.SetFilteringAttention(true)
 	rail := ansi.Strip(railLinesText(m.railLines(36, m.listBodyHeight())))
-	for _, want := range []string{"ARCHIVED   T back to active", "ATTENTION   W show all"} {
+	for _, want := range []string{"ARCHIVED   Z back to active", "ATTENTION   W show all"} {
 		if !strings.Contains(rail, want) {
 			t.Errorf("rail should name the bound key %q:\n%s", want, rail)
 		}
@@ -1217,7 +1214,7 @@ func TestArchivedRowReadsDead(t *testing.T) {
 
 func TestShellRowSkipsThePromptLine(t *testing.T) {
 	m := shotModel()
-	m.services.cfg = config.Config{Tools: map[string]config.Tool{"terminal": {Shell: true}, "claude": {}}}
+	m.services.cfg = config.Config{CLIs: map[string]config.CLI{"claude": {}}, Tools: map[string]config.Tool{"terminal": {}}}
 	m.prefs.comfortableRows = true
 	shell := sessionRow(t, m, "add-rate-limiting")
 	shell.sess.Tool = "terminal"

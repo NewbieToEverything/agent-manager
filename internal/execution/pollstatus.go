@@ -68,7 +68,7 @@ func (p *Runner) paneVerdict(sess store.Session, pane string, agentAlive bool, p
 		regionHash = hashString(p.engine.RegionContent(sess.Tool, region))
 		paneHashes[sess.ID] = regionHash
 	}
-	if p.statusSources[sess.Tool] == hooks.StatusSourceClaude {
+	if p.clis[sess.Tool].StatusHooks != nil {
 		if !agentAlive {
 			// The agent died without its SessionEnd cleanup hook
 			// (crash, SIGKILL); a stale file must not mask the pane.
@@ -193,9 +193,21 @@ func turnInFlight(current string) bool {
 // user who pressed it has nothing left to answer, so once the pane is at
 // rest that session reads idle: a waiting hook as soon as the input box is
 // back, a working one when the newest turn shows the interrupt.
+// An idle hook comes from SessionStart, which fires on a resume without
+// knowing what the conversation ended on, so a waiting pane wins over it. A
+// resting pane stays idle when the newest turn was interrupted, or while a
+// launch prompt that will answer the old question is still on its way.
 func (p *Runner) applyHookStatus(sess store.Session, text, hookStatus string) string {
 	paneStatus, matched := p.engine.Match(sess.Tool, text)
 	switch hookStatus {
+	case status.Idle:
+		if p.atRest(sess.Tool, text, paneStatus, matched) &&
+			(p.engine.Interrupted(sess.Tool, text) || sess.Status == status.Starting && launchPromptOutstanding(sess)) {
+			return status.Idle
+		}
+		if matched && paneStatus == status.Waiting {
+			return paneStatus
+		}
 	case status.Finished:
 		if matched && (paneStatus == status.Waiting || paneStatus == status.Errored || paneStatus == status.Working) {
 			return paneStatus

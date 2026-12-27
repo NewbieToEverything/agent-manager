@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -14,8 +15,6 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/clipboard"
 	"github.com/YoanWai/agent-manager/internal/config"
-	"github.com/YoanWai/agent-manager/internal/deps"
-	"github.com/YoanWai/agent-manager/internal/mcpreg"
 	"github.com/YoanWai/agent-manager/internal/sessioncmd"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
@@ -104,7 +103,7 @@ func TestReportLaunchErrorOpensInstallHintForHermes(t *testing.T) {
 	m := buildModel(t)
 	want := "'/opt/hermes/libexec/bin/python3' -m pip install mcp"
 
-	m.reportLaunchError(fmt.Errorf("launch: %w", mcpreg.HermesMCPUnavailableError{PipCommand: want}))
+	m.reportLaunchError(fmt.Errorf("launch: %w", config.SetupError{Binary: "hermes", Explained: "Run `" + want + "`, then spawn again.", Command: want}))
 
 	if !hintOpen(m) {
 		t.Fatalf("screen = %v, want the launch hint", m.screenID())
@@ -130,7 +129,7 @@ func TestReportLaunchErrorLeavesHermesHintReadOnlyWithoutAnInterpreter(t *testin
 	t.Parallel()
 	m := buildModel(t)
 
-	m.reportLaunchError(fmt.Errorf("launch: %w", mcpreg.HermesMCPUnavailableError{}))
+	m.reportLaunchError(fmt.Errorf("launch: %w", config.SetupError{Binary: "hermes", Explained: "Install the mcp package, then spawn again."}))
 
 	if !hintOpen(m) {
 		t.Fatalf("screen = %v, want the launch hint", m.screenID())
@@ -149,11 +148,43 @@ func TestReportLaunchErrorLeavesHermesHintReadOnlyWithoutAnInterpreter(t *testin
 	}
 }
 
+func TestHermesCardNamesThePipCommandAndItsAbsence(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	card := func() uiinstall.Fix {
+		t.Helper()
+		_, err := shippedCLI(t, "hermes").MCP(context.Background(), "/opt/bin/agent-manager", t.TempDir(), "hermes --cli", nil)
+		fix, ok := uiinstall.FixFor(err)
+		if !ok {
+			t.Fatalf("a Hermes without its MCP SDK gave %v, want a card", err)
+		}
+		return fix
+	}
+
+	installSDKlessHermes(t)
+	if text := card().Text; !strings.Contains(text, "Install the mcp package into the Python that runs Hermes") {
+		t.Fatalf("text without an interpreter does not say what to install: %q", text)
+	}
+
+	root := t.TempDir()
+	testenv.Must(t, os.Mkdir(filepath.Join(root, "bin"), 0o755))
+	testenv.Must(t, os.WriteFile(filepath.Join(root, "bin", "python3"), []byte("#!/bin/sh\n"), 0o755))
+	testenv.FakeCLI(t, "hermes", `case "$1" in
+config) exit 1 ;;
+--version) echo "Install directory: `+root+`/lib/python3.14/site-packages" ;;
+*) echo "requires the 'mcp' Python SDK" ;;
+esac
+`)
+	pip := tmux.ShellInvoke(filepath.Join(root, "bin", "python3")) + " -m pip install mcp"
+	if fix := card(); fix.Command != pip || !strings.Contains(fix.Text, "Run `"+pip+"`") {
+		t.Fatalf("card = %+v, want it to name the pip line %q", fix, pip)
+	}
+}
+
 func TestReportLaunchErrorOpensInstallHintForMissingCLI(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 
-	m.reportLaunchError(config.MissingToolError{Binary: "claude"})
+	m.reportLaunchError(config.MissingToolError{Binary: "claude", Install: shippedCLI(t, "claude").Install})
 
 	if !hintOpen(m) {
 		t.Fatalf("screen = %v, want the launch hint", m.screenID())
@@ -178,12 +209,12 @@ func TestReportLaunchErrorOpensHintForOutdatedCLI(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
 
-	m.reportLaunchError(fmt.Errorf("spawn: %w", config.OutdatedToolError{Binary: "pi", Installed: "0.76.0", Minimum: "0.84.3"}))
+	m.reportLaunchError(fmt.Errorf("spawn: %w", config.OutdatedToolError{Binary: "pi", Install: shippedCLI(t, "pi").Install, Installed: "0.76.0", Minimum: "0.84.3"}))
 
 	if !hintOpen(m) {
 		t.Fatalf("screen = %v, want the launch hint", m.screenID())
 	}
-	if hintFix(m).Command != deps.Command("pi") || hintFix(m).Binary != "pi" {
+	if hintFix(m).Command != shippedCLI(t, "pi").Install.Command("pi") || hintFix(m).Binary != "pi" {
 		t.Fatalf("fix = %+v, want pi's installer to rerun", hintFix(m))
 	}
 	installer := "pi.dev/install.sh"
@@ -219,7 +250,7 @@ func TestLaunchHintKeepsTheInstallLineAndTheErrorOnAShortTerminal(t *testing.T) 
 	m := buildModel(t)
 	m.layout.width = 110
 	m.layout.height = 30
-	m.reportLaunchError(config.MissingToolError{Binary: "cmd"})
+	m.reportLaunchError(config.MissingToolError{Binary: "cmd", Install: shippedCLI(t, "command-code").Install})
 	m.reportErr("mkdir /hooks: not a directory")
 
 	frame := ansi.Strip(preparedView(m))
@@ -260,7 +291,8 @@ func TestReportLaunchErrorOpensHintForUnknownMissingCLI(t *testing.T) {
 func TestSpawnMissingCLIPromptsInstall(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	m.services.cfg.Tools["claude"] = config.Tool{Command: "am-missing-cli-xyz", DefaultStatus: status.Idle}
+	recipe := shippedCLI(t, "claude").Install
+	m.services.cfg.CLIs["claude"] = config.CLI{Command: "am-missing-cli-xyz", Install: recipe, DefaultStatus: status.Idle}
 
 	m.openForm()
 	m.form().SetName("agent")
@@ -285,6 +317,9 @@ func TestSpawnMissingCLIPromptsInstall(t *testing.T) {
 	if !strings.Contains(hintFix(m).Text, "am-missing-cli-xyz") {
 		t.Fatalf("hint %q should name the missing binary", hintFix(m).Text)
 	}
+	if want := recipe.Command("am-missing-cli-xyz"); hintFix(m).Script != want {
+		t.Fatalf("i would run %q, want the CLI's own installer %q", hintFix(m).Script, want)
+	}
 	if len(m.sessionRows()) != 0 {
 		t.Fatalf("no session may spawn without the CLI, got %v", sessionNames(m))
 	}
@@ -296,7 +331,7 @@ func TestReviveMissingCLIPromptsInstall(t *testing.T) {
 	sess := store.Session{ID: newID(), Name: "agent", Tool: "claude", Cwd: t.TempDir()}
 	testenv.Must(t, m.services.store.CreateSession(sess))
 	m.workspace.sessions = []store.Session{sess}
-	m.services.cfg.Tools["claude"] = config.Tool{
+	m.services.cfg.CLIs["claude"] = config.CLI{
 		Command:       "cat",
 		ReviveCommand: "am-missing-cli-xyz",
 		DefaultStatus: status.Idle,
@@ -353,7 +388,7 @@ func TestRestartHermesWithoutMCPSupportPromptsInstall(t *testing.T) {
 		t.Skip("fake Hermes executable is a shell script")
 	}
 	m := buildModel(t)
-	m.services.cfg.Tools["hermes"] = config.Tool{Command: "cat", DefaultStatus: status.Idle}
+	m.services.cfg.CLIs["hermes"] = config.CLI{Command: "cat", DefaultStatus: status.Idle, Adapter: config.Adapter{MCP: shippedCLI(t, "hermes").MCP}}
 	installSDKlessHermes(t)
 	sess := store.Session{ID: newID(), Name: "agent", Tool: "hermes", Cwd: t.TempDir()}
 	testenv.Must(t, m.services.store.CreateSession(sess))
@@ -375,7 +410,7 @@ func TestQuickSpawnHermesWithoutMCPSupportClosesTheBar(t *testing.T) {
 		t.Skip("fake Hermes executable is a shell script")
 	}
 	m := buildModel(t)
-	m.services.cfg.Tools["hermes"] = config.Tool{Command: "cat", DefaultStatus: status.Idle}
+	m.services.cfg.CLIs["hermes"] = config.CLI{Command: "cat", DefaultStatus: status.Idle, Adapter: config.Adapter{MCP: shippedCLI(t, "hermes").MCP}}
 	installSDKlessHermes(t)
 	if err := m.services.store.CreateGroup("backend", t.TempDir()); err != nil {
 		t.Fatalf("create group: %v", err)
@@ -402,7 +437,7 @@ func TestQuickSpawnRefusedByTheHintKeepsANewerPromptOnTheBar(t *testing.T) {
 		t.Skip("fake Hermes executable is a shell script")
 	}
 	m := buildModel(t)
-	m.services.cfg.Tools["hermes"] = config.Tool{Command: "cat", DefaultStatus: status.Idle}
+	m.services.cfg.CLIs["hermes"] = config.CLI{Command: "cat", DefaultStatus: status.Idle, Adapter: config.Adapter{MCP: shippedCLI(t, "hermes").MCP}}
 	installSDKlessHermes(t)
 	if err := m.services.store.CreateGroup("backend", t.TempDir()); err != nil {
 		t.Fatalf("create group: %v", err)
@@ -444,7 +479,7 @@ func TestFormSpawnRefusedByTheHintReleasesItsImages(t *testing.T) {
 		t.Skip("fake Hermes executable is a shell script")
 	}
 	m := buildModel(t)
-	m.services.cfg.Tools["hermes"] = config.Tool{Command: "cat", DefaultStatus: status.Idle}
+	m.services.cfg.CLIs["hermes"] = config.CLI{Command: "cat", DefaultStatus: status.Idle, Adapter: config.Adapter{MCP: shippedCLI(t, "hermes").MCP}}
 	installSDKlessHermes(t)
 
 	m.openForm()
@@ -540,7 +575,7 @@ func TestSpawnHermesWithoutMCPSupportPromptsInstall(t *testing.T) {
 		t.Skip("fake Hermes executable is a shell script")
 	}
 	m := buildModel(t)
-	m.services.cfg.Tools["hermes"] = config.Tool{Command: "cat", DefaultStatus: status.Idle}
+	m.services.cfg.CLIs["hermes"] = config.CLI{Command: "cat", DefaultStatus: status.Idle, Adapter: config.Adapter{MCP: shippedCLI(t, "hermes").MCP}}
 	installSDKlessHermes(t)
 
 	m.openForm()
@@ -605,11 +640,11 @@ func TestLaunchHintCopiesTheInstallCommand(t *testing.T) {
 		return nil
 	}
 	t.Cleanup(func() { uiinstall.CopyCommand = clipboard.WriteText })
-	m.reportLaunchError(config.MissingToolError{Binary: "claude"})
+	m.reportLaunchError(config.MissingToolError{Binary: "claude", Install: shippedCLI(t, "claude").Install})
 
 	m.runBatch(t, pressInLaunchHint(t, m, 'c'))
 
-	if want := deps.Command("claude"); copied != want {
+	if want := shippedCLI(t, "claude").Install.Command("claude"); copied != want {
 		t.Fatalf("copied %q, want %q", copied, want)
 	}
 	if !hintOpen(m) {
@@ -624,7 +659,7 @@ func TestLaunchHintCopyFailureIsReported(t *testing.T) {
 	m := buildModel(t)
 	uiinstall.CopyCommand = func(string) error { return errors.New("no clipboard backend") }
 	t.Cleanup(func() { uiinstall.CopyCommand = clipboard.WriteText })
-	m.reportLaunchError(config.MissingToolError{Binary: "claude"})
+	m.reportLaunchError(config.MissingToolError{Binary: "claude", Install: shippedCLI(t, "claude").Install})
 
 	m.runBatch(t, pressInLaunchHint(t, m, 'c'))
 
@@ -663,7 +698,7 @@ func TestLaunchHintKeepsTheMouseAndCopiesOnAClick(t *testing.T) {
 		return nil
 	}
 	t.Cleanup(func() { uiinstall.CopyCommand = clipboard.WriteText })
-	m.reportLaunchError(config.MissingToolError{Binary: "claude"})
+	m.reportLaunchError(config.MissingToolError{Binary: "claude", Install: shippedCLI(t, "claude").Install})
 
 	if opened := pressInLaunchHint(t, m, 'x'); opened != nil && fmt.Sprintf("%T", opened()) == fmt.Sprintf("%T", tea.DisableMouse()) {
 		t.Fatal("opening the dialog released the mouse")
@@ -671,7 +706,7 @@ func TestLaunchHintKeepsTheMouseAndCopiesOnAClick(t *testing.T) {
 	x, y := paintedCell(t, m, "install it with")
 	m, cmd := leftClickCmd(m, x, y)
 	m.runBatch(t, cmd)
-	if want := deps.Command("claude"); copied != want || !hintOpen(m) {
+	if want := shippedCLI(t, "claude").Install.Command("claude"); copied != want || !hintOpen(m) {
 		t.Fatalf("a click on the command copied %q, want %q; mode %v", copied, want, m.screenID())
 	}
 	if m = clickLabel(t, m, "esc close"); !m.onList() {
@@ -682,7 +717,7 @@ func TestLaunchHintKeepsTheMouseAndCopiesOnAClick(t *testing.T) {
 func TestLaunchHintStrayKeysKeepTheDialog(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	m.reportLaunchError(config.MissingToolError{Binary: "claude"})
+	m.reportLaunchError(config.MissingToolError{Binary: "claude", Install: shippedCLI(t, "claude").Install})
 
 	pressInLaunchHint(t, m, 'x')
 	if !hintOpen(m) {
@@ -714,7 +749,7 @@ func installFixture(t *testing.T, m *Model, command string) (retryName, image st
 	}
 	retryName = "retried-agent"
 	image = tempImage(t, "mock.png")
-	m.services.cfg.Tools[installRetryTool] = config.Tool{Command: "am-fake-cli", DefaultStatus: status.Idle}
+	m.services.cfg.CLIs[installRetryTool] = config.CLI{Command: "am-fake-cli", DefaultStatus: status.Idle}
 	w, h := m.paneTargetSize()
 	retry := uilaunch.Request{
 		ID:       newID(),
@@ -888,7 +923,7 @@ func TestLaunchHintNamesAWindowsOnlyInstall(t *testing.T) {
 	m := buildModel(t)
 	windowsPath := `/mnt/c/npm-global/claude`
 
-	m.reportLaunchError(config.MissingToolError{Binary: "claude", WindowsPath: windowsPath})
+	m.reportLaunchError(config.MissingToolError{Binary: "claude", Install: shippedCLI(t, "claude").Install, WindowsPath: windowsPath})
 
 	frame := ansi.Strip(preparedView(m))
 	for _, want := range []string{"installed on Windows", "WSL distro", "claude.ai/install.sh"} {
@@ -901,7 +936,7 @@ func TestLaunchHintNamesAWindowsOnlyInstall(t *testing.T) {
 	if !strings.Contains(hintFix(m).Text, windowsPath) {
 		t.Fatalf("dialog text %q should name the Windows copy", hintFix(m).Text)
 	}
-	if hintFix(m).Command != deps.Command("claude") {
+	if hintFix(m).Command != shippedCLI(t, "claude").Install.Command("claude") {
 		t.Fatalf("command = %q, want the Linux installer", hintFix(m).Command)
 	}
 }
@@ -934,7 +969,7 @@ func TestLaunchHintRefusesASecondInstall(t *testing.T) {
 func TestLaunchHintQuitsOnCtrlC(t *testing.T) {
 	t.Parallel()
 	m := buildModel(t)
-	m.reportLaunchError(config.MissingToolError{Binary: "claude"})
+	m.reportLaunchError(config.MissingToolError{Binary: "claude", Install: shippedCLI(t, "claude").Install})
 
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
 	if cmd == nil || !quits(cmd()) {
@@ -963,9 +998,9 @@ func quits(msg tea.Msg) bool {
 func TestLaunchHintRetryThatStopsAgainKeepsTheImages(t *testing.T) {
 	m := buildModel(t)
 	_, image := installFixture(t, m, fakeInstallCommand(t))
-	tool := m.services.cfg.Tools[installRetryTool]
+	tool := m.services.cfg.CLIs[installRetryTool]
 	tool.Command = "am-next-missing-cli"
-	m.services.cfg.Tools[installRetryTool] = tool
+	m.services.cfg.CLIs[installRetryTool] = tool
 
 	m.applyCmd(t, pressInLaunchHint(t, m, 'i'))
 	waitForInstallToSettle(t, m)
@@ -1045,7 +1080,7 @@ func TestInstallFinishesARefusedRestore(t *testing.T) {
 	sess := store.Session{ID: newID(), Name: "agent", Tool: "claude", Cwd: t.TempDir(), Archived: true}
 	testenv.Must(t, m.services.store.CreateSession(sess))
 	testenv.Must(t, m.services.store.SetArchived(sess.ID, true))
-	m.services.cfg.Tools["claude"] = config.Tool{Command: "am-missing-cli-xyz", DefaultStatus: status.Idle}
+	m.services.cfg.CLIs["claude"] = config.CLI{Command: "am-missing-cli-xyz", DefaultStatus: status.Idle}
 	m.openConfirm(confirmTarget{prompt: uidialogs.Confirm{Action: uidialogs.ConfirmRestore}, lifecycle: uilifecycle.Target{Action: uilifecycle.Action(uidialogs.ConfirmRestore), Sessions: []store.Session{sess}}})
 
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
@@ -1057,7 +1092,7 @@ func TestInstallFinishesARefusedRestore(t *testing.T) {
 
 	// What the install unblocks has to be the whole restore, not the
 	// revive alone, so the retry is run here with a working CLI.
-	m.services.cfg.Tools["claude"] = config.Tool{Command: testfixture.Cat(), DefaultStatus: status.Idle}
+	m.services.cfg.CLIs["claude"] = config.CLI{Command: testfixture.Cat(), DefaultStatus: status.Idle}
 	if hintFix(m).Retry == nil {
 		t.Fatal("missing captured restore retry")
 	}
@@ -1076,7 +1111,7 @@ func TestInstallFinishesARefusedRestore(t *testing.T) {
 
 func TestExternallyManagedOldCLIDoesNotOfferTheVendorInstaller(t *testing.T) {
 	m := buildModel(t)
-	m.reportLaunchError(config.OutdatedToolError{Binary: "pi", Installed: "0.84.2", Minimum: "0.84.3", ManagedExternally: true})
+	m.reportLaunchError(config.OutdatedToolError{Binary: "pi", Install: shippedCLI(t, "pi").Install, Installed: "0.84.2", Minimum: "0.84.3", ManagedExternally: true})
 	if hintFix(m).Command != "" || !strings.Contains(hintFix(m).Text, "the way you installed it") {
 		t.Fatalf("external install hint = %+v", hintFix(m))
 	}
@@ -1085,7 +1120,7 @@ func TestExternallyManagedOldCLIDoesNotOfferTheVendorInstaller(t *testing.T) {
 func TestLaunchHintKeepsActionsAtSevenRows(t *testing.T) {
 	m := buildModel(t)
 	m.layout.width, m.layout.height = 110, 7
-	m.reportLaunchError(config.MissingToolError{Binary: "cmd"})
+	m.reportLaunchError(config.MissingToolError{Binary: "cmd", Install: shippedCLI(t, "command-code").Install})
 	m.reportErr("install failed")
 	frame := ansi.Strip(preparedView(m))
 	if strings.Count(frame, "\n")+1 > 7 || !strings.Contains(frame, "close") {
@@ -1098,12 +1133,12 @@ func TestMissingNpmCLIShowsOneLineAndInstallsTheRecipe(t *testing.T) {
 		t.Skip("the Windows npm recipe is one line already")
 	}
 	m := buildModel(t)
-	m.reportLaunchError(config.MissingToolError{Binary: "gemini"})
+	m.reportLaunchError(config.MissingToolError{Binary: "gemini", Install: shippedCLI(t, "gemini").Install})
 	fix := hintFix(m)
 	if fix.Command != "npm install -g @google/gemini-cli" || strings.Contains(fix.Text, "install_cli") {
 		t.Fatalf("dialog shows %q with text %q, want the npm line", fix.Command, fix.Text)
 	}
-	if fix.Script != deps.Command("gemini") || !strings.Contains(fix.Script, "ensure_npm") {
+	if fix.Script != shippedCLI(t, "gemini").Install.Command("gemini") || !strings.Contains(fix.Script, "ensure_npm") {
 		t.Fatalf("i would run %q, want the npm recipe", fix.Script)
 	}
 }
@@ -1111,7 +1146,7 @@ func TestMissingNpmCLIShowsOneLineAndInstallsTheRecipe(t *testing.T) {
 func TestLaunchHintKeepsTheInstallLineOnATenRowTerminal(t *testing.T) {
 	m := buildModel(t)
 	m.layout.width, m.layout.height = 110, 10
-	m.reportLaunchError(config.MissingToolError{Binary: "claude", WindowsPath: `C:\\Users\\someone\\AppData\\Local\\Programs\\claude\\claude.exe`})
+	m.reportLaunchError(config.MissingToolError{Binary: "claude", Install: shippedCLI(t, "claude").Install, WindowsPath: `C:\\Users\\someone\\AppData\\Local\\Programs\\claude\\claude.exe`})
 	frame := ansi.Strip(preparedView(m))
 	if strings.Count(frame, "\n")+1 > 10 || !strings.Contains(frame, "install it with") {
 		t.Fatalf("install line clipped away.\n%s", frame)
@@ -1124,11 +1159,11 @@ func TestLaunchHintClickCopiesTheCommandAfterClipping(t *testing.T) {
 	var copied string
 	uiinstall.CopyCommand = func(text string) error { copied = text; return nil }
 	t.Cleanup(func() { uiinstall.CopyCommand = clipboard.WriteText })
-	m.reportLaunchError(config.MissingToolError{Binary: "claude", WindowsPath: `C:\Users\someone\AppData\Local\Programs\claude\claude.exe`})
+	m.reportLaunchError(config.MissingToolError{Binary: "claude", Install: shippedCLI(t, "claude").Install, WindowsPath: `C:\Users\someone\AppData\Local\Programs\claude\claude.exe`})
 	x, y := paintedCell(t, m, "install it with")
 	m, cmd := leftClickCmd(m, x, y)
 	m.runBatch(t, cmd)
-	if want := deps.Shown("claude"); copied != want {
+	if want := shippedCLI(t, "claude").Install.Shown("claude"); copied != want {
 		t.Fatalf("a click on the clipped card copied %q, want %q", copied, want)
 	}
 }

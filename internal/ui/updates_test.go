@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"strings"
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
@@ -11,7 +12,9 @@ import (
 	"github.com/YoanWai/agent-manager/internal/store"
 	uicapture "github.com/YoanWai/agent-manager/internal/ui/preview/capture"
 	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
+	uisettings "github.com/YoanWai/agent-manager/internal/ui/settings"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/YoanWai/agent-manager/internal/testenv"
 )
@@ -89,5 +92,17 @@ func TestCaptureTickThatCapturesNothingKeepsTheFrame(t *testing.T) {
 	m.Update(struct{}{})
 	if m.layout.frame == "drawn" {
 		t.Fatal("the message after a kept frame did not render")
+	}
+}
+
+// What a quit waits for is on screen with the key press. The next message
+// that paints can be a poll away.
+func TestCtrlCPaintsWhatTheQuitWaitsFor(t *testing.T) {
+	m := settingsModel(t)
+	m.walkToSetting(t, uisettings.FieldLayout)
+	pressSettings(m, key("enter"))
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	if frame := ansi.Strip(m.View()); !strings.Contains(frame, "finishing settings save before quitting") {
+		t.Fatalf("the quit waits and the frame does not say so:\n%s", frame)
 	}
 }

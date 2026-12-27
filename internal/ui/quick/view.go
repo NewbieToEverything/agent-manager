@@ -96,7 +96,7 @@ func (q *Bar) statusRow(h Host, facts Facts, left string, width, line int) strin
 	}
 	segments := []segment{{st.Value.Render(toolName), ClickTool}}
 	caps := h.ChoiceCaps(toolName)
-	switch note, listed := spawn.ModelNote(h, toolName, st); {
+	switch note, listed := ch.Note(h, toolName, st); {
 	case listed:
 		segments = append(segments, segment{orDefault(ch.Model(), "default model"), ClickModel})
 		if _, active := ch.EffortShown(h, toolName); active {

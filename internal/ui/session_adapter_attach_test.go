@@ -106,7 +106,14 @@ func TestAttachAcknowledgesFinished(t *testing.T) {
 	}
 }
 
-func TestDotAcknowledgesOnlyCurrentFinishedOrWaitingStatus(t *testing.T) {
+func markTarget(listed string) string {
+	if listed == status.Idle {
+		return status.Waiting
+	}
+	return status.Idle
+}
+
+func TestDotMarksOnlyTheCurrentStatus(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name       string
@@ -118,6 +125,8 @@ func TestDotAcknowledgesOnlyCurrentFinishedOrWaitingStatus(t *testing.T) {
 	}{
 		{name: "finished", listed: status.Finished, stored: status.Finished, wantStatus: status.Idle, wantAcked: true, wantOffer: true},
 		{name: "waiting", listed: status.Waiting, stored: status.Waiting, wantStatus: status.Idle, wantAcked: true, wantOffer: true},
+		{name: "idle", listed: status.Idle, stored: status.Idle, wantStatus: status.Waiting, wantOffer: true},
+		{name: "stale idle snapshot", listed: status.Idle, stored: status.Working, wantStatus: status.Working, wantOffer: true},
 		{name: "stale snapshot", listed: status.Finished, stored: status.Working, wantStatus: status.Working, wantOffer: true},
 		{name: "working", listed: status.Working, stored: status.Working, wantStatus: status.Working},
 	}
@@ -132,7 +141,7 @@ func TestDotAcknowledgesOnlyCurrentFinishedOrWaitingStatus(t *testing.T) {
 			m.workspace.sessions[0].Status = tc.listed
 			m.rebuildRows()
 			m.selectSessionRow(t, "alert-me")
-			if offered := strings.Contains(m.viewFooter(), "mark idle"); offered != tc.wantOffer {
+			if offered := strings.Contains(m.viewFooter(), "mark "+markTarget(tc.listed)); offered != tc.wantOffer {
 				t.Fatalf("dot footer offered = %v, want %v", offered, tc.wantOffer)
 			}
 
@@ -822,7 +831,7 @@ func TestOpenEditorWithoutAnyEditorExplainsItself(t *testing.T) {
 	if len(*launched) != 0 {
 		t.Fatalf("nothing should launch without an editor, got %v", *launched)
 	}
-	if !strings.Contains(m.errBar.text, "Settings > editor") {
+	if !strings.Contains(m.errBar.text, "Settings > Sessions > editor") {
 		t.Fatalf("status line should point at the setting, got %q", m.errBar.text)
 	}
 }

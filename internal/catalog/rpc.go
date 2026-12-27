@@ -8,10 +8,10 @@ import (
 	"strconv"
 )
 
-// rpcClient speaks line-delimited JSON-RPC 2.0 over stdin and stdout.
-type rpcClient struct {
-	proc   *process
-	lastID int
+// RPC speaks line-delimited JSON-RPC 2.0 over stdin and stdout.
+type RPC struct {
+	Process *Process
+	lastID  int
 }
 
 // Muse takes only lowercase letters, digits and underscores in the name.
@@ -31,32 +31,32 @@ type rpcMessage struct {
 	Error  *rpcError       `json:"error"`
 }
 
-func (c *rpcClient) write(message map[string]any) error {
+func (c *RPC) write(message map[string]any) error {
 	message["jsonrpc"] = "2.0"
 	line, err := json.Marshal(message)
 	if err != nil {
 		return err
 	}
-	return c.proc.send(line)
+	return c.Process.Send(line)
 }
 
-func (c *rpcClient) initialize(ctx context.Context) error {
+func (c *RPC) Initialize(ctx context.Context) error {
 	var initialized struct{}
-	if err := c.call(ctx, "initialize", map[string]any{"clientInfo": clientInfo}, &initialized); err != nil {
+	if err := c.Call(ctx, "initialize", map[string]any{"clientInfo": clientInfo}, &initialized); err != nil {
 		return err
 	}
 	return c.write(map[string]any{"method": "initialized"})
 }
 
-// call refuses any request the server makes meanwhile, having none to serve.
-func (c *rpcClient) call(ctx context.Context, method string, params, out any) error {
+// Call refuses any request the server makes meanwhile, having none to serve.
+func (c *RPC) Call(ctx context.Context, method string, params, out any) error {
 	c.lastID++
 	id := strconv.Itoa(c.lastID)
 	if err := c.write(map[string]any{"id": c.lastID, "method": method, "params": params}); err != nil {
 		return err
 	}
 	for {
-		line, err := c.proc.next(ctx)
+		line, err := c.Process.Next(ctx)
 		if err != nil {
 			return err
 		}

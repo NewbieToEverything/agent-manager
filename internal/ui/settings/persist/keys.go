@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
-	tea "github.com/charmbracelet/bubbletea"
 )
 
 // KeySaver writes one key table; tests script a failing write through it.
@@ -23,11 +22,13 @@ type KeysRequest struct {
 type KeysResult struct {
 	ListCommitted    bool
 	SessionCommitted bool
+	// RefreshErr is a failure to install the stored keys on tmux.
+	RefreshErr error
 }
 
 type KeysRoot interface {
 	ReportErr(text string)
-	SaveKeys(list, session keybind.Table, listChanged, sessionChanged bool) tea.Cmd
+	SaveKeys(list, session keybind.Table, listChanged, sessionChanged bool)
 }
 
 func RunKeys(request KeysRequest, save KeySaver) (KeysResult, error) {
@@ -56,13 +57,13 @@ func RunKeys(request KeysRequest, save KeySaver) (KeysResult, error) {
 	return result, nil
 }
 
-func ApplyKeys(root KeysRoot, request KeysRequest, result KeysResult, err error) tea.Cmd {
-	cmd := root.SaveKeys(request.List, request.Session, result.ListCommitted, result.SessionCommitted)
+func ApplyKeys(root KeysRoot, request KeysRequest, result KeysResult, err error) {
+	root.SaveKeys(request.List, request.Session, result.ListCommitted, result.SessionCommitted)
 	if err != nil {
 		root.ReportErr(err.Error())
-		return nil
+	} else if result.RefreshErr != nil {
+		root.ReportErr("the keys are saved, but the running sessions did not take them: " + result.RefreshErr.Error())
 	}
-	return cmd
 }
 
 // Expected is the tables the store will hold once the queued key saves

@@ -118,8 +118,8 @@ func (m Model) RowLegend(ctx LegendContext) Legend {
 		}
 		pairs = append(pairs, [2]string{k(keybind.StepIn), stepIn})
 	}
-	if (session.Status == "finished" || session.Status == "waiting") && !session.Archived {
-		pairs = append(pairs, [2]string{k(keybind.MarkIdle), "mark idle"})
+	if target := session.markTarget(); target != "" {
+		pairs = append(pairs, [2]string{k(keybind.MarkIdle), "mark " + target})
 	}
 	if session.AfterTurn != "" {
 		pairs = append(pairs, [2]string{k(keybind.CancelEnd), "cancel " + session.AfterTurn})

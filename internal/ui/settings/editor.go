@@ -89,6 +89,14 @@ func (r EditorRow) Label() string {
 	return "auto · " + r.auto
 }
 
+// EditorLine keeps the stored editor while the custom entry holds no command.
+func (s *State) EditorLine() string {
+	if s.Editor.custom && s.Editor.typed == "" {
+		return s.Baseline[EditorSetting]
+	}
+	return s.Editor.Line()
+}
+
 func (s *State) openEditorTyping() {
 	input := textinput.New()
 	input.Placeholder = "a command, such as code -n"
@@ -105,6 +113,7 @@ func (s *State) editorTypingKey(msg tea.KeyMsg) tea.Cmd {
 	switch msg.String() {
 	case "enter":
 		row.typed = strings.TrimSpace(row.input.Value())
+		row.custom = row.typed != ""
 		row.typing = false
 		s.Dirty = true
 		return nil

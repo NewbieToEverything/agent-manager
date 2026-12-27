@@ -18,6 +18,7 @@ import (
 
 type OutdatedToolError struct {
 	Binary            string
+	Install           deps.Recipe
 	Installed         string
 	Minimum           string
 	ManagedExternally bool
@@ -25,7 +26,7 @@ type OutdatedToolError struct {
 
 func (e OutdatedToolError) Error() string {
 	head := e.Binary + " " + e.Installed + " is older than " + e.Minimum + ", the oldest version agent-manager supports."
-	if command := deps.Command(e.Binary); command != "" && !e.ManagedExternally {
+	if command := e.Install.Command(e.Binary); command != "" && !e.ManagedExternally {
 		return head + " Update it with: " + command
 	}
 	return head + " Update it the way you installed it."
@@ -52,15 +53,15 @@ var readVersionOutput = func(path string) ([]byte, error) {
 var probedVersions = map[string]string{}
 var versionProbeMu sync.Mutex
 
-// CheckVersion refuses a tool whose installed CLI is older than its
+// CheckVersion refuses a CLI whose installed release is older than its
 // MinimumVersion. A CLI this machine cannot run is the install error, so
 // the probe never reads a Windows copy on WSL as an old Linux build.
-func CheckVersion(tool Tool) error {
-	fields := strings.Fields(tool.Command)
-	if tool.MinimumVersion == "" || len(fields) == 0 {
+func CheckVersion(cli CLI) error {
+	fields := strings.Fields(cli.Command)
+	if cli.MinimumVersion == "" || len(fields) == 0 {
 		return nil
 	}
-	if err := CheckInstalled(tool.Command); err != nil {
+	if err := cli.CheckInstalled(cli.Command); err != nil {
 		return err
 	}
 	binary := fields[0]
@@ -68,10 +69,10 @@ func CheckVersion(tool Tool) error {
 	if err != nil {
 		return err
 	}
-	if update.VersionWithin(installed, tool.MinimumVersion, "") {
+	if update.VersionWithin(installed, cli.MinimumVersion, "") {
 		return nil
 	}
-	return OutdatedToolError{Binary: binary, Installed: installed, Minimum: tool.MinimumVersion,
+	return OutdatedToolError{Binary: binary, Install: cli.Install, Installed: installed, Minimum: cli.MinimumVersion,
 		ManagedExternally: strings.HasPrefix(filepath.ToSlash(resolved), "/nix/store/")}
 }
 

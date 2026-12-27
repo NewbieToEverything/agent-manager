@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/hooks"
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/store"
@@ -26,7 +26,7 @@ func storeReviewKey(t *testing.T, h *sessionHarness, spec string) {
 func TestOwnedBackendReloadsBindingsBeforeCreatingATerminal(t *testing.T) {
 	h := newSessionHarness(t)
 	storeReviewKey(t, h, "ctrl+g")
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	testenv.Must(t, err)
 	backend := &Backend{configDir: h.sessions.configDir, owned: true, opened: true, runtime: Runtime{
 		Config: cfg, Store: h.store, Driver: h.driver, Hooks: hooks.NewManager(h.sessions.configDir), Snapshot: h.store.SetSnapshot,
@@ -77,7 +77,7 @@ func TestOwnedBackendCanOpenAfterItsStoreIsRepaired(t *testing.T) {
 
 func TestBorrowedBackendReadsCoordinationFromItsStore(t *testing.T) {
 	h := newSessionHarness(t)
-	cfg, err := config.Default()
+	cfg, err := clis.Default()
 	testenv.Must(t, err)
 	backend, err := BorrowBackend(Runtime{
 		Config: cfg, Store: h.store, Driver: h.driver,

@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/windows"
-
 	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
@@ -25,20 +23,7 @@ func TestAManagerThatDiesTakesItsCatalogServersWithIt(t *testing.T) {
 	server, child := waitPid(t, serverFile), waitPid(t, childFile)
 	testenv.Must(t, host.Process.Kill())
 	_ = host.Wait()
-	if !testenv.WaitFor(2*time.Second, func() bool { return !processAlive(server) && !processAlive(child) }) {
-		t.Fatalf("server %d alive %v, child %d alive %v after the manager died", server, processAlive(server), child, processAlive(child))
+	if !testenv.WaitFor(2*time.Second, func() bool { return !testenv.ProcessAlive(server) && !testenv.ProcessAlive(child) }) {
+		t.Fatalf("server %d alive %v, child %d alive %v after the manager died", server, testenv.ProcessAlive(server), child, testenv.ProcessAlive(child))
 	}
-}
-
-// processAlive reports whether a pid still has a running process behind it.
-// The handle signals once the process ends; an exit code would not tell a
-// process that exited with 259 from one still running.
-func processAlive(pid int) bool {
-	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
-	if err != nil {
-		return false
-	}
-	defer windows.CloseHandle(handle)
-	event, err := windows.WaitForSingleObject(handle, 0)
-	return err != nil || event != windows.WAIT_OBJECT_0
 }

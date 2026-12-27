@@ -130,6 +130,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+      actions: write # Dispatches release-smoke.yml once the nightly is out.
     env:
       SOURCE_SHA: ${{ needs.gate.outputs.sha }}
       NIGHTLY_TAG: ${{ needs.gate.outputs.tag }}
@@ -209,6 +210,14 @@ jobs:
             --latest=false --notes-file "$RUNNER_TEMP/nightly-notes.md" \
             dist/*.tar.gz dist/*.zip dist/checksums.txt
           gh release edit "$NIGHTLY_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+      # A release created with the workflow token starts no other workflow. The
+      # nightly is already out, so a failed dispatch leaves the run green.
+      - name: Smoke the published nightly
+        if: steps.recheck.outputs.ready == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run release-smoke.yml --repo "$GITHUB_REPOSITORY" -f tag="$NIGHTLY_TAG"
       - name: Delete orphan draft
         if: failure() || cancelled()
         env:

@@ -129,6 +129,25 @@ func TestHelpFramePaintsInsideTheTerminal(t *testing.T) {
 	}
 }
 
+func TestHelpMakesRoomForAWrappedStatus(t *testing.T) {
+	for _, width := range []int{60, 80, 120} {
+		for _, height := range []int{16, 24, 40} {
+			m := helpModel()
+			m.layout.width, m.layout.height = width, height
+			m.errBar.text = strings.Repeat("a long status line ", 9) + "to the end"
+			view := ansi.Strip(preparedView(m))
+			if rows := m.layout.card.bottom - m.layout.card.top; rows > height {
+				t.Errorf("%dx%d: the card paints %d rows", width, height, rows)
+			}
+			for _, want := range []string{"to the end", "more below", "close"} {
+				if !strings.Contains(strings.Join(strings.Fields(view), " "), want) {
+					t.Errorf("%dx%d: the card lost %q:\n%s", width, height, want, view)
+				}
+			}
+		}
+	}
+}
+
 func TestHelpBodyShowsMoreMarkersWhenItOverflows(t *testing.T) {
 	m := helpModel()
 	frame := ansi.Strip(preparedView(m))

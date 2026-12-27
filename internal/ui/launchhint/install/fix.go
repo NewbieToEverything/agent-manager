@@ -4,30 +4,28 @@ import (
 	"errors"
 
 	"github.com/YoanWai/agent-manager/internal/config"
-	"github.com/YoanWai/agent-manager/internal/deps"
-	"github.com/YoanWai/agent-manager/internal/mcpreg"
 )
 
 // FixFor classifies a refused launch: a missing prerequisite or a CLI older
 // than the manager supports becomes the card that names the command
 // unblocking it, and anything else is not this package's to show.
 func FixFor(err error) (Fix, bool) {
-	var hermesMCP mcpreg.HermesMCPUnavailableError
-	if errors.As(err, &hermesMCP) {
+	var setup config.SetupError
+	if errors.As(err, &setup) {
 		return Fix{
-			Text:    HermesText(hermesMCP.PipCommand),
-			Command: hermesMCP.PipCommand,
-			Script:  hermesMCP.PipCommand,
-			Binary:  "hermes",
+			Text:    setup.Explained,
+			Command: setup.Command,
+			Script:  setup.Command,
+			Binary:  setup.Binary,
 		}, true
 	}
 	var missing config.MissingToolError
 	if errors.As(err, &missing) {
 		tool := Tool{Binary: missing.Binary, WindowsPath: missing.WindowsPath}
 		return Fix{
-			Text:    MissingText(tool, deps.Hint(missing.Binary)),
-			Command: deps.Shown(missing.Binary),
-			Script:  deps.Command(missing.Binary),
+			Text:    MissingText(tool, missing.Install.Hint(missing.Binary)),
+			Command: missing.Install.Shown(missing.Binary),
+			Script:  missing.Install.Command(missing.Binary),
 			Binary:  missing.Binary,
 		}, true
 	}
@@ -57,7 +55,7 @@ func OutdatedCommand(outdated config.OutdatedToolError) string {
 	if outdated.ManagedExternally {
 		return ""
 	}
-	return deps.Command(outdated.Binary)
+	return outdated.Install.Command(outdated.Binary)
 }
 
 func outdatedTool(outdated config.OutdatedToolError) Tool {

@@ -250,10 +250,10 @@ func TestSessionOfProcessWalksUpToAManagedPane(t *testing.T) {
 	}
 
 	parent, _ := strconv.Atoi(panePID)
-	if got, seen, err := driver.SessionOfProcess(child, parent); err != nil || !seen || got != id {
+	if got, seen, err := driver.SessionOfProcess(child, parent, claudeDaemon); err != nil || !seen || got != id {
 		t.Fatalf("SessionOfProcess(pane child) = %q, %v, %v; want %q, seen", got, seen, err, id)
 	}
-	if got, seen, err := driver.SessionOfProcess(os.Getpid(), os.Getppid()); err != nil || !seen || got != "" {
+	if got, seen, err := driver.SessionOfProcess(os.Getpid(), os.Getppid(), claudeDaemon); err != nil || !seen || got != "" {
 		t.Fatalf("SessionOfProcess(test process) = %q, %v, %v; want no session, seen", got, seen, err)
 	}
 }
@@ -269,7 +269,7 @@ func TestSessionOfProcessDistrustsATableThatDisagreesWithTheCaller(t *testing.T)
 	}
 	t.Cleanup(func() { driver.Kill(id) })
 
-	if got, seen, err := driver.SessionOfProcess(os.Getpid(), os.Getppid()+1); err != nil || seen || got != "" {
+	if got, seen, err := driver.SessionOfProcess(os.Getpid(), os.Getppid()+1, claudeDaemon); err != nil || seen || got != "" {
 		t.Fatalf("SessionOfProcess with a wrong parent = %q, %v, %v; want not seen", got, seen, err)
 	}
 }
@@ -304,7 +304,7 @@ func TestSessionOfProcessStopsAtClaudesDaemon(t *testing.T) {
 	}) {
 		t.Fatalf("no sleep under the daemon (pid %d)", daemon)
 	}
-	if got, seen, err := driver.SessionOfProcess(child, daemon); err != nil || !seen || got != "" {
+	if got, seen, err := driver.SessionOfProcess(child, daemon, claudeDaemon); err != nil || !seen || got != "" {
 		t.Fatalf("SessionOfProcess(daemon child) = %q, %v, %v; want no session, seen", got, seen, err)
 	}
 }

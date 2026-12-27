@@ -20,7 +20,11 @@ func TestCompatibleSettingsKeepEditorTextAndFormatActionKeys(t *testing.T) {
 		ctx.GlyphMode = mode
 		ctx.InnerWidth = 100
 		ctx.Height = 80
-		body := ansi.Strip(s.View(ctx).Body)
+		body := ""
+		for _, first := range []int{FieldTool, FieldFocusKey, FieldSetup} {
+			s.Show(first)
+			body += ansi.Strip(s.View(ctx).Body)
+		}
 		if !strings.Contains(body, literal) {
 			t.Fatalf("editor changed: %s", body)
 		}
@@ -63,6 +67,7 @@ func TestNavigationSettingsLabelAndOverflowKeepLiteralNames(t *testing.T) {
 			t.Fatalf("overflow missing %q: %s", more, body)
 		}
 		main := openState(testContext())
+		main.Show(FieldFocusKey)
 		ctx.Height = 100
 		text := ansi.Strip(main.View(ctx).Body)
 		label := "←→ step in/out"
@@ -80,6 +85,7 @@ func TestSymbolsPreviewShowsErrorAndDeadMarks(t *testing.T) {
 	lipgloss.SetColorProfile(termenv.TrueColor)
 	t.Cleanup(func() { lipgloss.SetColorProfile(previous) })
 	s := openState(testContext())
+	s.Show(FieldTheme)
 	ctx := viewContext()
 	ctx.InnerWidth, ctx.Height = 80, 80
 	for _, tc := range []struct {

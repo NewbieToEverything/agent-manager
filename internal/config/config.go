@@ -3,14 +3,17 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/YoanWai/agent-manager/internal/deps"
 	"github.com/YoanWai/agent-manager/internal/tmux"
 )
 
@@ -23,7 +26,28 @@ type Rule struct {
 	Pattern string `toml:"pattern"`
 }
 
-type Tool struct {
+// CLI is an agent CLI the manager runs in a session: its definition, read
+// from the cli.toml in its folder under clis/, and the code beside it.
+//
+// The rules that read its screen are matched top-down against the visible
+// pane text (ANSI stripped); first match wins, except a matching waiting rule
+// outranks a working match. A limit_line match is errored even when a
+// turn-end summary or a limit dialog would otherwise settle the turn. When no
+// rule matches, the newest turn decides: the content region is the text above
+// the last activity_cutoff match (the CLI's input box). If the region's last
+// content line, skipping chrome_line matches (blanks, separators, input-box
+// borders), is a turn_end marker, the turn just ended: finished, or waiting
+// when the line above it carries a question mark. A blocked_line there (e.g.
+// an interrupt banner) also derives waiting. Otherwise default_status
+// applies, and a region that changed since the previous poll counts as
+// working (streaming output often renders without any spinner). A turn that
+// closes without any turn_end marker still resolves: when a working region
+// stops changing and nothing matches, its last content line decides finished
+// versus waiting (question mark waits).
+type CLI struct {
+	Adapter `toml:"-"`
+	// Label is the CLI's name as people write it.
+	Label   string `toml:"label"`
 	Command string `toml:"command"`
 	// Icon is the CLI's one-cell mark in Nerd Fonts, empty when the font
 	// has none.
@@ -31,11 +55,10 @@ type Tool struct {
 	// MinimumVersion is the oldest release of the CLI the launch, revive,
 	// fork and catalog commands still work with. Empty skips the check.
 	MinimumVersion string `toml:"minimum_version"`
-	// Shell marks the tool that opens a plain shell rather than an agent
-	// CLI: it is what T spawns, it stays out of the CLI pickers, and the
-	// keys that write into a pane refuse it, since a sentence typed at a
-	// shell is a command. Carried by the flag, never by the name.
-	Shell         bool   `toml:"shell"`
+	// Install is how to get the CLI on a machine that lacks it.
+	Install deps.Recipe `toml:"install"`
+	// NotOnWindows is why native Windows cannot run the CLI, empty when it can.
+	NotOnWindows  string `toml:"not_on_windows"`
 	ReviveCommand string `toml:"revive_command"`
 	PromptFlag    string `toml:"prompt_flag"`
 	PromptMode    string `toml:"prompt_mode"`
@@ -47,51 +70,39 @@ type Tool struct {
 	// with the session's agent id. Preferred over ReviveCommand, which only
 	// resumes the working directory's most recent conversation.
 	ResumeByIDCommand string `toml:"resume_by_id_command"`
-	// ResumePickerCommand launches the tool's own session picker when revive
+	// ResumePickerCommand launches the CLI's own session picker when revive
 	// has no captured conversation id, instead of the blind revive_command
 	// fallback, which resumes the directory's newest conversation.
 	ResumePickerCommand string `toml:"resume_picker_command"`
-	// ResumePickerKeys is typed into the pane once the tool's composer shows,
+	// ResumePickerKeys is typed into the pane once the CLI's composer shows,
 	// for a picker that only exists inside the running TUI (opencode's
 	// /sessions). Passing it as a prompt flag would submit it to the model
 	// instead of opening the picker.
 	ResumePickerKeys string `toml:"resume_picker_keys"`
 	// ForkCommand creates a new conversation from an existing one. Templates
 	// can use {id}, {session_file}, {new_id}, and {name}; Agent Manager quotes
-	// each value. {session_file} needs SessionStore to keep one ("gemini").
-	// With {new_id} and no {id}, SessionStore makes the copy and names it
-	// ("opencode"), and the command opens it.
+	// each value. {session_file} needs the CLI's SessionFile. With {new_id}
+	// and no {id}, its Fork makes the copy and names it, and the command opens
+	// it.
 	ForkCommand string `toml:"fork_command"`
-	// ForkKeys forks from inside the running source, for a tool that can only
+	// ForkKeys forks from inside the running source, for a CLI that can only
 	// fork there (muse's /fork). They are typed into the resting source, the
-	// fork's id is read back from SessionStore, and ForkCommand opens the fork
+	// fork's id is read back through Forks, and ForkCommand opens the fork
 	// through {new_id}.
 	ForkKeys string `toml:"fork_keys"`
-	// SessionStore names the built-in capturer that reads back the id a tool
-	// minted itself when it has no SessionIDFlag ("codex", "opencode",
-	// "gemini", "hermes", "command-code", "muse", "antigravity", "omp", "cursor"
-	// or "kiro").
-	SessionStore string `toml:"session_store"`
-	// MCP picks how the agent-manager MCP server is registered into this
-	// tool's sessions: "claude", "codex", "opencode", "grok", "gemini",
-	// "hermes", "command-code", "muse", "antigravity", "cursor", "kiro",
-	// "copilot" or "none".
-	// Empty uses the tool's config key when it names a known style.
-	MCP string `toml:"mcp"`
-	// SessionReport names how the manager learns each conversation the
-	// running agent switches to, so revive resumes the one it was on: the
-	// agent reports it ("claude", "pi", "omp", "opencode", "command-code",
-	// "codex", "gemini", "copilot"), or the manager reads it from what the CLI keeps
-	// ("muse", "grok", "antigravity", "hermes"). "none" keeps the id
-	// captured at launch.
-	SessionReport  string `toml:"session_report"`
-	StatusSource   string `toml:"status_source"`
-	DefaultStatus  string `toml:"default_status"`
-	ActivityCutoff string `toml:"activity_cutoff"`
-	TurnEnd        string `toml:"turn_end"`
-	ChromeLine     string `toml:"chrome_line"`
-	BlockedLine    string `toml:"blocked_line"`
-	TrailingNote   string `toml:"trailing_note"`
+	// ConversationEnv is the variable the CLI names the conversation in for
+	// every process it runs, which says whose conversation asks the manager
+	// for something from outside a pane.
+	ConversationEnv string `toml:"conversation_env"`
+	// Daemon is how the arguments of the CLI's own daemon begin, the program
+	// by its name: one process that runs conversations of every session.
+	Daemon         []string `toml:"daemon"`
+	DefaultStatus  string   `toml:"default_status"`
+	ActivityCutoff string   `toml:"activity_cutoff"`
+	TurnEnd        string   `toml:"turn_end"`
+	ChromeLine     string   `toml:"chrome_line"`
+	BlockedLine    string   `toml:"blocked_line"`
+	TrailingNote   string   `toml:"trailing_note"`
 	// ChromeBlock marks a row that owns the rows drawn under it, up to the
 	// next blank row. Prompt echoes also own deeper-indented rows across
 	// blank paragraphs. Quotes step over the whole block.
@@ -101,7 +112,7 @@ type Tool struct {
 	// summary from resolving to finished while that work runs. Its groups,
 	// when it has any, count the units of work it waits on.
 	BusyLine string `toml:"busy_line"`
-	// BusyDone is the line a tool prints when one unit of that work ends.
+	// BusyDone is the line a CLI prints when one unit of that work ends.
 	// Once as many sit below the newest busy line as it counts, the work
 	// has drained even though no newer turn summary followed.
 	BusyDone string `toml:"busy_done"`
@@ -109,39 +120,31 @@ type Tool struct {
 	// turn is errored even when a turn-end summary or a limit dialog would
 	// otherwise settle the turn.
 	LimitLine string `toml:"limit_line"`
-	// MessageStart marks the first line of a message the tool prints, so a
+	// MessageStart marks the first line of a message the CLI prints, so a
 	// caller quoting the last reply starts at its beginning rather than
-	// its tail. Tools without one quote the newest content line instead.
+	// its tail. CLIs without one quote the newest content line instead.
 	MessageStart string `toml:"message_start"`
-	// BlinkingMarker is the message_start glyph a tool blinks on a step
-	// still running. Its off frame captures that cell as a styled blank,
-	// which a read of the pane fills back in with this glyph.
-	BlinkingMarker string `toml:"blinking_marker"`
-	// Scrollbar matches the scrollbar a full-screen tool draws in the
-	// pane's last column, at the end of a row. A read of the pane removes it
-	// from the rows that reach that column, so it never joins a reply.
-	Scrollbar string `toml:"scrollbar"`
 	// ToolResult marks the row a tool call's result is drawn under, which
 	// a copied reply leaves out. Narrower than chrome_line, which every
 	// caller drops: the row quote keeps these.
 	ToolResult string `toml:"tool_result"`
 	// InputPlaceholder is the hint a composer paints on its empty input
-	// row; a draft matching it is the tool's wording, not the user's.
+	// row; a draft matching it is the CLI's wording, not the user's.
 	InputPlaceholder string `toml:"input_placeholder"`
-	// UserEcho marks a line where the tool echoes a submitted prompt into
+	// UserEcho marks a line where the CLI echoes a submitted prompt into
 	// its transcript, which is how the last thing sent to a session is
 	// read back regardless of who typed it or from where. A group, when
 	// the pattern has one, is the prompt itself.
 	UserEcho string `toml:"user_echo"`
-	// ToolRow marks a transcript row the tool draws behind the same marker
+	// ToolRow marks a transcript row the CLI draws behind the same marker
 	// as an echoed prompt (opencode's command, its output and a written
 	// file share the prompt's gutter), so it never reads as the prompt.
 	ToolRow string `toml:"tool_row"`
-	// InputBox matches the tool's composer while it takes input. A tool that
+	// InputBox matches the CLI's composer while it takes input. A CLI that
 	// sets it holds typed text, and keeps a waiting hook, whenever the pane
 	// lacks it, so a dialog no rule knows still reads as one.
 	InputBox string `toml:"input_box"`
-	// DialogFooter is a line the tool draws under its input marker while a
+	// DialogFooter is a line the CLI draws under its input marker while a
 	// dialog owns the input box. It tells a dialog that reuses that marker
 	// for its selected option from a draft typed at a resting composer, so
 	// the rows below the marker join what the rules read.
@@ -150,35 +153,34 @@ type Tool struct {
 	// so the question sits under the input marker rather than above it. Its
 	// first group is what a quote of the session's last reply shows.
 	DialogQuestion string `toml:"dialog_question"`
-	// BusyFooter is a line the tool draws under its activity cutoff only
+	// BusyFooter is a line the CLI draws under its activity cutoff only
 	// while a turn runs, so it reads as working on its own. A working rule
 	// that matches without it belongs to a turn that died before printing
 	// its end marker, which is errored.
 	BusyFooter string `toml:"busy_footer"`
 	// InputPrefix locates the composer's input row for the arrow-step pair
 	// (Left leaving focus at the prompt head). It replaces the reuse of
-	// activity_cutoff for that check, for tools whose input line carries no
+	// activity_cutoff for that check, for CLIs whose input line carries no
 	// marker the cutoff would find: pi composes on a bare blank row it
 	// marks only with its own block cursor, and opencode on one of its
 	// blank gutter rows whose blanks a draft replaces. Whether a caret on
 	// such a row really sits at the prompt head also reads one row of
 	// context above; see caretRowEndsAPromptHead.
 	InputPrefix string `toml:"input_prefix"`
-	// ComposerPlaceholder is the placeholder text a tool paints inside its
+	// ComposerPlaceholder is the placeholder text a CLI paints inside its
 	// empty composer, and a draft replaces. It serves the arrow-step pair
-	// for tools whose terminal cursor never enters the composer: the real
+	// for CLIs whose terminal cursor never enters the composer: the real
 	// caret cell cannot say where the composer's caret is, so the visible
 	// placeholder is the evidence that it sits at the head of an empty
 	// prompt. Left unfocuses only while the placeholder is on screen.
 	ComposerPlaceholder string `toml:"composer_placeholder"`
 	Rules               []Rule `toml:"rules"`
 	// FitsHeight lets the manager shrink a normal-screen pane to the
-	// preview's height, not only grow it. A tool opts in once a height
+	// preview's height, not only grow it. A CLI opts in once a height
 	// shrink is measured to keep its scrollback. Codex clears it (#369).
 	FitsHeight bool `toml:"fits_height"`
-	// Catalog names the reader that asks CatalogCommand for models, efforts
-	// and profiles; empty leaves those choices to the CLI.
-	Catalog        string `toml:"catalog"`
+	// CatalogCommand is what Models starts to ask for models, efforts and
+	// profiles.
 	CatalogCommand string `toml:"catalog_command"`
 	// ModelArgs, EffortArgs and ProfileArgs take {provider}, {model},
 	// {effort} and {profile}; a launch line holding {choice} takes them there.
@@ -187,10 +189,13 @@ type Tool struct {
 	ProfileArgs string `toml:"profile_args"`
 	// ModelEnv carries the model in the environment instead, as NAME=VALUE
 	// with {model} written as a JSON string, for a CLI whose interactive
-	// command takes no model flag.
+	// command takes no model flag. VALUE is a JSON object, which a launch
+	// merges into the one the user keeps in NAME.
 	ModelEnv string `toml:"model_env"`
 	// Env is the environment WithChoice gives every launch line.
 	Env map[string]string `toml:"-"`
+	// Order is the CLI's place in the pickers.
+	Order int `toml:"-"`
 }
 
 // Choice is what a session launches its CLI on; empty keeps the CLI's default.
@@ -202,7 +207,26 @@ type Choice struct {
 	Profile  string
 }
 
+// Tool is a pane the manager provides itself rather than an agent. It
+// stays out of the CLI pickers, and the keys that write into an agent's
+// pane refuse it.
+type Tool struct {
+	Command       string `toml:"command"`
+	DefaultStatus string `toml:"default_status"`
+	InputPrefix   string `toml:"input_prefix"`
+}
+
+// TerminalTool is the tool the terminal key opens.
+const TerminalTool = "terminal"
+
+// AsCLI is the tool in the shape the shared launch path takes: its command,
+// with none of an agent's resume, fork or model lines.
+func (t Tool) AsCLI() CLI {
+	return CLI{Command: t.Command, DefaultStatus: t.DefaultStatus, InputPrefix: t.InputPrefix}
+}
+
 type Config struct {
+	CLIs  map[string]CLI
 	Tools map[string]Tool
 }
 
@@ -328,18 +352,18 @@ func dirInside(path, dir string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
-// WithChoice puts the choice's flags on every line that launches the tool.
-// A line the tool leaves empty stays empty, so the fallbacks that read
+// WithChoice puts the choice's flags on every line that launches the CLI.
+// A line the CLI leaves empty stays empty, so the fallbacks that read
 // emptiness still take the same path.
-func (t Tool) WithChoice(choice Choice) Tool {
-	flags := choice.flags(t)
-	t.Env = choice.env(t)
-	t.Command = placeChoice(t.Command, flags)
-	t.ReviveCommand = placeChoice(t.ReviveCommand, flags)
-	t.ResumeByIDCommand = placeChoice(t.ResumeByIDCommand, flags)
-	t.ResumePickerCommand = placeChoice(t.ResumePickerCommand, flags)
-	t.ForkCommand = placeChoice(t.ForkCommand, flags)
-	return t
+func (cli CLI) WithChoice(choice Choice) CLI {
+	flags := choice.flags(cli)
+	cli.Env = choice.env(cli)
+	cli.Command = placeChoice(cli.Command, flags)
+	cli.ReviveCommand = placeChoice(cli.ReviveCommand, flags)
+	cli.ResumeByIDCommand = placeChoice(cli.ResumeByIDCommand, flags)
+	cli.ResumePickerCommand = placeChoice(cli.ResumePickerCommand, flags)
+	cli.ForkCommand = placeChoice(cli.ForkCommand, flags)
+	return cli
 }
 
 // choicePlaceholder puts the flags ahead of a subcommand that refuses them.
@@ -355,7 +379,7 @@ func placeChoice(line, flags string) string {
 	return line + flags
 }
 
-func (c Choice) flags(t Tool) string {
+func (c Choice) flags(cli CLI) string {
 	values := strings.NewReplacer(
 		"{provider}", tmux.ShellQuote(c.Provider),
 		"{model}", tmux.ShellQuote(c.Model),
@@ -364,9 +388,9 @@ func (c Choice) flags(t Tool) string {
 	)
 	var flags strings.Builder
 	for _, arg := range []struct{ template, value string }{
-		{t.ProfileArgs, c.Profile},
-		{t.ModelArgs, c.Model},
-		{t.EffortArgs, c.Effort},
+		{cli.ProfileArgs, c.Profile},
+		{cli.ModelArgs, c.Model},
+		{cli.EffortArgs, c.Effort},
 	} {
 		if arg.template != "" && arg.value != "" {
 			flags.WriteString(" " + values.Replace(arg.template))
@@ -375,8 +399,8 @@ func (c Choice) flags(t Tool) string {
 	return flags.String()
 }
 
-func (c Choice) env(t Tool) map[string]string {
-	name, value, found := strings.Cut(t.ModelEnv, "=")
+func (c Choice) env(cli CLI) map[string]string {
+	name, value, found := strings.Cut(cli.ModelEnv, "=")
 	if !found || c.Model == "" {
 		return nil
 	}
@@ -384,22 +408,59 @@ func (c Choice) env(t Tool) map[string]string {
 	return map[string]string{name: strings.ReplaceAll(value, "{model}", string(model))}
 }
 
-// Default returns the built-in configuration without touching the filesystem.
-func Default() (Config, error) {
+// ReadCLI reads a CLI's definition and joins it with the code beside it.
+func ReadCLI(definition string, adapter Adapter) (CLI, error) {
+	var cli CLI
+	if err := decodeKnown(definition, &cli); err != nil {
+		return CLI{}, err
+	}
+	cli.Adapter = adapter
+	return cli, nil
+}
+
+// New is the configuration of these CLIs beside the manager's own tools.
+func New(clis map[string]CLI) (Config, error) {
 	var shipped struct {
 		Tools map[string]Tool `toml:"tools"`
 	}
-	if _, err := toml.Decode(builtinTools, &shipped); err != nil {
+	if err := decodeKnown(builtinTools, &shipped); err != nil {
 		return Config{}, err
 	}
-	cfg := Config{Tools: shipped.Tools}
+	for name := range shipped.Tools {
+		if _, both := clis[name]; both {
+			return Config{}, fmt.Errorf("%q is defined as both a CLI and a tool; a session row names one or the other", name)
+		}
+	}
+	cfg := Config{CLIs: clis, Tools: shipped.Tools}
 	cfg.applyDefaults()
 	return cfg, nil
 }
 
+// decodeKnown refuses a key the target has no field for, so a misspelled one
+// fails to load rather than do nothing.
+func decodeKnown(source string, target any) error {
+	meta, err := toml.Decode(source, target)
+	if err != nil {
+		return err
+	}
+	if unknown := meta.Undecoded(); len(unknown) > 0 {
+		return fmt.Errorf("unknown key %q", unknown[0].String())
+	}
+	return nil
+}
+
 func (c *Config) applyDefaults() {
+	if c.CLIs == nil {
+		c.CLIs = map[string]CLI{}
+	}
 	if c.Tools == nil {
 		c.Tools = map[string]Tool{}
+	}
+	for name, cli := range c.CLIs {
+		if cli.DefaultStatus == "" {
+			cli.DefaultStatus = "idle"
+			c.CLIs[name] = cli
+		}
 	}
 	for name, tool := range c.Tools {
 		if tool.DefaultStatus == "" {
@@ -409,25 +470,31 @@ func (c *Config) applyDefaults() {
 	}
 }
 
-// ToolNames lists the configured tools by name, so a sentence naming them
-// reads the same on every run.
-func (c Config) ToolNames() []string {
-	names := make([]string, 0, len(c.Tools))
-	for name := range c.Tools {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
+// IsTool reports whether a session row runs one of the manager's own panes
+// rather than an agent. A name in neither registry is not a tool.
+func (c Config) IsTool(name string) bool {
+	_, isTool := c.Tools[name]
+	return isTool
 }
 
-// ShellTool returns the shell tool, by name so the pick is stable. The
-// binary ships exactly one, so a loaded config always has it.
-func (c Config) ShellTool() (string, Tool) {
-	chosen := ""
-	for name, tool := range c.Tools {
-		if tool.Shell && (chosen == "" || name < chosen) {
-			chosen = name
-		}
+// Pane is what a session row launches, revives and is read with: the CLI
+// it names, or the tool's pane.
+func (c Config) Pane(name string) (CLI, bool) {
+	if cli, isCLI := c.CLIs[name]; isCLI {
+		return cli, true
 	}
-	return chosen, c.Tools[chosen]
+	if tool, isTool := c.Tools[name]; isTool {
+		return tool.AsCLI(), true
+	}
+	return CLI{}, false
+}
+
+// ToolNames lists the tools by name, so a list naming them reads the same
+// on every run.
+func (c Config) ToolNames() []string {
+	return slices.Sorted(maps.Keys(c.Tools))
+}
+
+func (c Config) Terminal() (string, Tool) {
+	return TerminalTool, c.Tools[TerminalTool]
 }

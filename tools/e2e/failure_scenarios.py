@@ -11,8 +11,9 @@ from pathlib import Path
 from smoke import Sandbox
 from scenarios import (READY_MARKER,
                        agent_panes, config_fixture_text, ensure_binary,
-                       fake_cli_script, capture, key, last_frame, pane_text, profile_dir,
-                       seed_store, start_manager, store_sessions, write_fixture)
+                       fake_cli_script, capture, key, last_frame, leave_section,
+                       open_section, pane_text, profile_dir, seed_store,
+                       select_setting, settings_closed, start_manager, store_sessions, write_fixture)
 
 
 def write_install_fixture(sandbox):
@@ -101,39 +102,43 @@ def settings_partial_save(sandbox, binary):
     with sqlite3.connect(db) as conn:
         conn.execute("CREATE TRIGGER fail_layout BEFORE INSERT ON settings WHEN NEW.key='layout' BEGIN SELECT RAISE(ABORT, 'fixture layout failure'); END")
     key(sandbox, 's')
+    open_section(sandbox, 'Theme / appearance', '❯')
     frame(sandbox, 'settings-open', 'compact')
-    # default tool, theme, theme follows OS, background and symbols sit above density.
-    for _ in range(5):
-        key(sandbox, 'Down')
+    select_setting(sandbox, 'list density', '❯')
     key(sandbox, 'Right')
     frame(sandbox, 'settings-density-cycled', 'comfortable')
-    key(sandbox, 'Down')
+    select_setting(sandbox, 'sessions layout', '❯')
     key(sandbox, 'Right')
-    # header, computer stats, review layout and review scope sit between
-    # sessions layout and session keys.
-    for _ in range(5):
-        key(sandbox, 'Down')
+    leave_section(sandbox)
+    open_section(sandbox, 'Input', '❯')
+    select_setting(sandbox, 'session keys', '❯')
     key(sandbox, 'Right')
-    key(sandbox, 'Enter')
+    leave_section(sandbox)
+    key(sandbox, 'Escape')
     frame(sandbox, 'save-failed', 'committed 2 of 3')
     assert setting_value(sandbox, 'list_density') == 'comfortable', 'earlier density write was lost'
     assert setting_value(sandbox, 'focus_key') == 'attach', 'earlier focus preference was lost'
     assert setting_value(sandbox, 'layout') == '', 'failed layout write unexpectedly committed'
     key(sandbox, 's')
+    open_section(sandbox, 'Theme / appearance', '❯')
     restored = frame(sandbox, 'settings-reopened', 'comfortable')
     layout_line = next(line for line in restored.splitlines() if 'sessions layout' in line)
-    focus_line = next(line for line in restored.splitlines() if 'session keys' in line)
+    leave_section(sandbox)
+    input_page = open_section(sandbox, 'Input', '❯')
+    focus_line = next(line for line in input_page.splitlines() if 'session keys' in line)
     assert 'split' in layout_line, 'failed optimistic layout was not restored'
     assert '↵ attach' in focus_line, 'committed focus preference was not reconciled'
     with sqlite3.connect(db) as conn:
         conn.execute('DROP TRIGGER fail_layout')
     # A save writes only the rows changed in the dialog, so the retry makes
     # the layout change again.
-    for _ in range(6):
-        key(sandbox, 'Down')
+    leave_section(sandbox)
+    open_section(sandbox, 'Theme / appearance', '❯')
+    select_setting(sandbox, 'sessions layout', '❯')
     key(sandbox, 'Right')
     frame(sandbox, 'settings-layout-retried', 'full')
-    key(sandbox, 'Enter')
+    leave_section(sandbox)
+    key(sandbox, 'Escape')
     sandbox.wait('settings-retry', lambda: setting_value(sandbox, 'layout'), lambda value: value == 'full')
 
 
@@ -201,7 +206,7 @@ def main():
         try:
             binary = ensure_binary(root, artifacts, args.binary)
             run(sandbox, binary)
-            frame(sandbox, 'ready-to-quit', 'A G E N T', 'Settings')
+            settings_closed(sandbox, 'ready-to-quit')
             key(sandbox, 'q')
             sandbox.wait_manager_exit('scen:0.0')
             results[name] = 'passed'

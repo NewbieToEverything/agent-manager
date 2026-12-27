@@ -429,7 +429,7 @@ func (m *Model) emitReviewRound(result uireview.SendResult) {
 			break
 		}
 	}
-	if tool, ok := m.services.cfg.Tools[sess.Tool]; ok && tool.Shell {
+	if m.services.cfg.IsTool(sess.Tool) {
 		return
 	}
 	lifecyclehook.Or(m.services.events).Emit(lifecyclehook.Event{

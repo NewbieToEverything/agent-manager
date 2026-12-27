@@ -18,15 +18,15 @@ func TestEnvironmentsRowWaitsForAProfile(t *testing.T) {
 	ctx := testContext()
 	s := openState(ctx)
 	view := viewContext()
+	s.Show(FieldPrompts)
 	if body := s.View(view).Body; strings.Contains(body, "environments") {
 		t.Fatalf("an environments row with no profile:\n%s", body)
 	}
-	s.Field = FieldPrompts
-	if s.Key(key("down"), ctx); s.Field != FieldSetup {
-		t.Fatalf("down from saved prompts landed on %d, want the setup", s.Field)
+	if s.Key(key("down"), ctx); s.Field != FieldTool {
+		t.Fatalf("down from saved prompts landed on %d, want the default CLI", s.Field)
 	}
 	if s.Key(key("up"), ctx); s.Field != FieldPrompts {
-		t.Fatalf("up from the setup landed on %d, want saved prompts", s.Field)
+		t.Fatalf("up from the default CLI landed on %d, want saved prompts", s.Field)
 	}
 	view.Envs = []Env{{Name: "work"}}
 	if body := s.View(view).Body; !strings.Contains(body, "environments") {
@@ -34,5 +34,9 @@ func TestEnvironmentsRowWaitsForAProfile(t *testing.T) {
 	}
 	if s.Key(key("down"), ctx); s.Field != FieldEnvs {
 		t.Fatalf("down from saved prompts landed on %d, want environments", s.Field)
+	}
+	view.Envs = nil
+	if s.View(view); s.Field != FieldPrompts {
+		t.Fatalf("the hidden environments row left the cursor on %d, want saved prompts", s.Field)
 	}
 }

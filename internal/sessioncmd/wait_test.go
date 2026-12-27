@@ -82,6 +82,22 @@ func TestWaitTimesOutWithTheCurrentStateRatherThanAnError(t *testing.T) {
 	}
 }
 
+// The user's own mark on a resting session is not the agent asking something.
+func TestWaitLooksPastAFlagTheUserSet(t *testing.T) {
+	h := newSessionHarness(t)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker"})
+	testenv.Must(t, err)
+	testenv.Must(t, h.store.UpdateStatus(created.ID, status.Idle))
+	testenv.Must(t, h.store.Flag(created.ID))
+	for until, reached := range map[string]bool{status.Idle: true, status.Waiting: false} {
+		result, err := h.sessions.Wait(context.Background(), h.caller.ID, created.ID, []string{until}, 300*time.Millisecond)
+		testenv.Must(t, err)
+		if result.Reached != reached || result.Session.Status != status.Idle {
+			t.Fatalf("until %s = %+v, want reached %v at idle", until, result, reached)
+		}
+	}
+}
+
 func TestWaitSeesAKilledSessionAsDeadWithoutTheManager(t *testing.T) {
 	h := newSessionHarness(t)
 	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker"})

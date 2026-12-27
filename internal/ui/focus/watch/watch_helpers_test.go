@@ -26,7 +26,7 @@ func startCaptureLoop(t *testing.T) *captureLoopTest {
 		t: t, stop: make(chan struct{}), watch: watch,
 		events: make(chan struct{}, 1), pane: "seed", arrivals: make(chan focusArrival, 1024),
 	}
-	go watch.captureLoop(paneSignals{stop: loop.stop, input: watch.input, output: loop.events}, func() (string, bool) {
+	go watch.captureLoop(paneSignals{stop: loop.stop, input: watch.input, output: loop.events, behind: func() bool { return false }}, func() (string, bool) {
 		pane := loop.currentPane()
 		loop.arrivals <- focusArrival{time.Now(), pane}
 		return pane, true

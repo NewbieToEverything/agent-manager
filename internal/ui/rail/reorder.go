@@ -113,6 +113,12 @@ func (m *Model) ApplyConnectionOrder(request Mutation, hosts []Host) Decision {
 
 func (m *Model) ApplyMutation(request Mutation, mutationErr error) Decision {
 	if mutationErr != nil {
+		// A failed drop puts the row down; a failed put-back keeps it lifted
+		// so esc can try again.
+		switch request.Kind {
+		case PlaceSession, PlaceSessionBefore, MoveGroup:
+			m.finishLift(request)
+		}
 		return Decision{Consumed: true, Error: mutationErr.Error()}
 	}
 	switch request.Kind {
@@ -126,9 +132,7 @@ func (m *Model) ApplyMutation(request Mutation, mutationErr error) Decision {
 	case PlaceSession, PlaceSessionBefore, MoveGroup:
 		if request.Group != "" && m.collapsed[request.Group] {
 			m.collapsed[request.Group] = false
-			if request.FinishReorder {
-				m.finishReorder()
-			}
+			m.finishLift(request)
 			m.rebuildRows()
 			return Decision{Consumed: true, Refresh: request.Refresh, Selection: selectedOf(m), Mutations: []Mutation{m.saveFolds()}}
 		}
@@ -138,9 +142,7 @@ func (m *Model) ApplyMutation(request Mutation, mutationErr error) Decision {
 		m.reorder.offset += request.OffsetDelta
 		m.reorder.moved = true
 	}
-	if request.FinishReorder && sameLift {
-		m.finishReorder()
-	}
+	m.finishLift(request)
 	m.rebuildRows()
 	return Decision{Consumed: true, Refresh: request.Refresh, Selection: selectedOf(m)}
 }
@@ -202,6 +204,12 @@ func (m *Model) enterReorder(key string) {
 }
 
 func (m *Model) finishReorder() { m.reorder = reorderState{} }
+
+func (m *Model) finishLift(request Mutation) {
+	if request.FinishLift != 0 && request.FinishLift == m.reorder.lift {
+		m.finishReorder()
+	}
+}
 
 func (m *Model) reorderKey(msg tea.KeyMsg, ctx KeyContext) Decision {
 	key := keybind.Normalize(msg.String())
@@ -279,7 +287,9 @@ func (m Model) planUndo() []Mutation {
 		for index := len(m.reorder.connectionSwaps) - 1; index >= 0; index-- {
 			request := m.reorder.connectionSwaps[index]
 			request.OffsetDelta = -request.OffsetDelta
-			request.FinishReorder = index == 0
+			if index == 0 {
+				request.FinishLift = m.reorder.lift
+			}
 			requests = append(requests, request)
 		}
 		return requests
@@ -306,7 +316,7 @@ func (m Model) planUndo() []Mutation {
 		scratch.reorder.offset += delta
 	}
 	if len(requests) > 0 {
-		requests[len(requests)-1].FinishReorder = true
+		requests[len(requests)-1].FinishLift = m.reorder.lift
 	}
 	return requests
 }
@@ -456,13 +466,13 @@ func (m *Model) dropMutation(drop dropTarget) (Mutation, bool) {
 	lifted := m.rows[index]
 	switch {
 	case lifted.kind == GroupRow:
-		return Mutation{Kind: MoveGroup, Path: lifted.group, Group: drop.group, TargetPath: drop.group, Refresh: true, FinishReorder: true}, true
+		return Mutation{Kind: MoveGroup, Path: lifted.group, Group: drop.group, TargetPath: drop.group, Refresh: true, FinishLift: m.reorder.lift}, true
 	case drop.kind == dropInto:
-		return Mutation{Kind: PlaceSession, SessionID: lifted.sess.ID, Group: drop.group, Refresh: true, FinishReorder: true}, true
+		return Mutation{Kind: PlaceSession, SessionID: lifted.sess.ID, Group: drop.group, Refresh: true, FinishLift: m.reorder.lift}, true
 	case drop.kind == dropUnder:
-		return Mutation{Kind: PlaceSession, SessionID: lifted.sess.ID, Group: drop.group, ParentID: drop.id, Refresh: true, FinishReorder: true}, true
+		return Mutation{Kind: PlaceSession, SessionID: lifted.sess.ID, Group: drop.group, ParentID: drop.id, Refresh: true, FinishLift: m.reorder.lift}, true
 	case drop.kind == dropBefore:
-		return Mutation{Kind: PlaceSessionBefore, SessionID: lifted.sess.ID, TargetID: drop.id, Group: drop.group, Refresh: true, FinishReorder: true}, true
+		return Mutation{Kind: PlaceSessionBefore, SessionID: lifted.sess.ID, TargetID: drop.id, Group: drop.group, Refresh: true, FinishLift: m.reorder.lift}, true
 	default:
 		return Mutation{}, false
 	}
