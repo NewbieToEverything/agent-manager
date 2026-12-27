@@ -415,7 +415,7 @@ func writeEnvFile(id string, env map[string]string) (string, error) {
 		return "", fmt.Errorf("environment file: %w", err)
 	}
 	path := file.Name()
-	_, err = file.Write(pwsh.ScriptFile("Remove-Item -LiteralPath $PSCommandPath\n" + exportLines(env)))
+	_, err = file.Write(pwsh.ScriptFile("Remove-Item -LiteralPath $PSCommandPath\n" + exportLines(env) + clientEnvironmentLines()))
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
@@ -431,6 +431,9 @@ func writeEnvFile(id string, env map[string]string) (string, error) {
 // script, as Create's does, since send-keys stops around 1024 bytes. The
 // script gets a fresh name and removes itself once PowerShell has read it.
 func (d *Driver) RunInPane(id string, env map[string]string, command string) error {
+	if err := d.syncEnvironmentForSession(id); err != nil {
+		return err
+	}
 	script, err := os.CreateTemp("", "am-relaunch-"+id+"-*.ps1")
 	if err != nil {
 		return fmt.Errorf("relaunch script: %w", err)
@@ -478,6 +481,24 @@ func exportLines(env map[string]string) string {
 // still split into several arguments there.
 const standardArgumentPassing = "$PSNativeCommandArgumentPassing = 'Standard'\n"
 
+// clientEnvironmentLines exports the calling client's non-empty display
+// variables into the pane's PowerShell and, for a local client, removes SSH
+// markers left by an older server environment. ShellQuote keeps spaces,
+// quotes, semicolons and dollar signs literal.
+func clientEnvironmentLines() string {
+	set, unsetSSH := clientEnvironment()
+	var lines strings.Builder
+	if unsetSSH {
+		for _, name := range clientSSHVariables {
+			lines.WriteString("Remove-Item -LiteralPath \"Env:" + name + "\" -ErrorAction Ignore\n")
+		}
+	}
+	for _, variable := range set {
+		lines.WriteString("$env:" + variable.name + " = " + ShellQuote(variable.value) + "\n")
+	}
+	return lines.String()
+}
+
 func launchScriptPath(id string) string {
 	return filepath.Join(os.TempDir(), "am-launch-"+id+".ps1")
 }
@@ -494,7 +515,7 @@ func writeLaunchScript(id string, env map[string]string, command, colorFgBg stri
 	}
 	// The script removes itself once PowerShell has read it, so the
 	// environment it sets, a profile's tokens among it, is not left on disk.
-	body := "Remove-Item -LiteralPath $PSCommandPath\n" + standardArgumentPassing + header + exportLines(env)
+	body := "Remove-Item -LiteralPath $PSCommandPath\n" + standardArgumentPassing + header + exportLines(env) + clientEnvironmentLines()
 	if command != "" {
 		body += command + "\nWrite-Host " + ShellQuote(relaunchHint) + "\n"
 	}

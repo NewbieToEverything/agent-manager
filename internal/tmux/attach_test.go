@@ -75,14 +75,20 @@ func TestPrepareAttachFallsBackWhenLatestRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read call log: %v", err)
 	}
-	calls := strings.Split(strings.TrimSpace(string(logged)), "\n")
-	if len(calls) != 3 {
-		t.Fatalf("got %d tmux calls, want 3 (latest, largest, largest):\n%s", len(calls), logged)
+	if !strings.Contains(string(logged), "set-environment") {
+		t.Fatalf("PrepareAttach did not sync the client environment:\n%s", logged)
 	}
-	for i, wantValue := range []string{"latest", "largest", "largest"} {
-		if !strings.HasSuffix(calls[i], "window-size "+wantValue) {
-			t.Fatalf("call %d = %q, want window-size %s", i, calls[i], wantValue)
+	var values []string
+	for _, call := range strings.Split(strings.TrimSpace(string(logged)), "\n") {
+		switch {
+		case strings.HasSuffix(call, "window-size latest"):
+			values = append(values, "latest")
+		case strings.HasSuffix(call, "window-size largest"):
+			values = append(values, "largest")
 		}
+	}
+	if got, want := strings.Join(values, ","), "latest,largest,largest"; got != want {
+		t.Fatalf("window-size calls = %q, want %q:\n%s", got, want, logged)
 	}
 }
 

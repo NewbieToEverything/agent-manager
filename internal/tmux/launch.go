@@ -30,23 +30,23 @@ func (d *Driver) Create(id, cwd, command string, env map[string]string, width, h
 	// truncates around 1024 bytes, which breaks long first prompts
 	// mid-path. A script has no practical length limit, and handing the
 	// pane to the user's shell afterwards matches "type into a shell"
-	// (pane stays up).
-	var scriptPath string
-	if command != "" || len(env) > 0 {
-		var err error
-		scriptPath, err = writeLaunchScript(id, env, command, colorFgBg)
-		if err != nil {
-			d.paneThemePush.Unlock()
-			return err
-		}
+	// (pane stays up). The script also carries the calling client's display
+	// environment and clears or sets SSH_* without touching the global table.
+	scriptPath, err := writeLaunchScript(id, env, command, colorFgBg)
+	if err != nil {
+		d.paneThemePush.Unlock()
+		return err
 	}
 	runErr := d.startSession(id, cwd, width, height, scriptPath, theme)
 	d.paneThemePush.Unlock()
 	if runErr != nil {
-		if scriptPath != "" {
-			os.Remove(scriptPath)
-		}
+		os.Remove(scriptPath)
 		return runErr
+	}
+	if err := d.syncEnvironmentForSession(id); err != nil {
+		_ = os.Remove(scriptPath)
+		_ = d.Kill(id)
+		return err
 	}
 	if err := d.installSessionUX(name); err != nil {
 		_ = d.Kill(id)

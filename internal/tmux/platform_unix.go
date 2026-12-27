@@ -343,6 +343,9 @@ func relaunchTools() (rm, sh string, err error) {
 // other user can claim first in a shared temp dir, and removes itself once
 // sh has opened it, so no value is typed into the pane or left on disk.
 func (d *Driver) RunInPane(id string, env map[string]string, command string) error {
+	if err := d.syncEnvironmentForSession(id); err != nil {
+		return err
+	}
 	rm, sh, err := relaunchTools()
 	if err != nil {
 		return err
@@ -385,6 +388,22 @@ func exportLines(env map[string]string) string {
 	return lines.String()
 }
 
+// clientEnvironmentLines exports the calling client's non-empty display
+// variables into the pane's shell and, for a local client, explicitly unsets
+// SSH markers left by an older server environment. ShellQuote keeps spaces,
+// quotes, semicolons and dollar signs literal.
+func clientEnvironmentLines() string {
+	set, unsetSSH := clientEnvironment()
+	var lines strings.Builder
+	if unsetSSH {
+		lines.WriteString("unset " + strings.Join(clientSSHVariables, " ") + "\n")
+	}
+	for _, variable := range set {
+		lines.WriteString("export " + variable.name + "=" + ShellQuote(variable.value) + "\n")
+	}
+	return lines.String()
+}
+
 func launchScriptPath(id string) string {
 	return filepath.Join(os.TempDir(), "am-launch-"+id+".sh")
 }
@@ -424,7 +443,7 @@ func launchScript(rm string, env map[string]string, command, colorFgBg string) s
 	// when the agent dies of SIGINT, which would skip the hint and shell.
 	// The script deletes itself once sh has it open, so the environment it
 	// exports, a profile's tokens among it, is not left on disk.
-	return "#!/bin/sh\n" + ShellQuote(rm) + " -f -- \"$0\"\ntrap : INT\nset -m\n" + header + exportLines(env) + run +
+	return "#!/bin/sh\n" + ShellQuote(rm) + " -f -- \"$0\"\ntrap : INT\nset -m\n" + header + exportLines(env) + clientEnvironmentLines() + run +
 		"exec " + ShellQuote(shell) + "\n"
 }
 

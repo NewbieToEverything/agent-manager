@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -118,6 +119,86 @@ func TestCloseSaysItWaitsForARunningHook(t *testing.T) {
 	}
 	if failures, err := os.ReadFile(filepath.Join(dir, lifecyclehook.LogFile)); err == nil {
 		t.Fatalf("the hook was stopped instead of drained: %s", failures)
+	}
+}
+
+func TestOpenLocalLeavesExistingSessionEnvironmentAlone(t *testing.T) {
+	if _, err := exec.LookPath(tmux.Binary); err != nil {
+		t.Skip(tmux.Binary + " not installed")
+	}
+	dir := t.TempDir()
+	home := filepath.Join(dir, "home")
+	testenv.Must(t, os.Mkdir(home, 0o700))
+	t.Setenv("TMUX_TMPDIR", dir)
+	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_PANE", "")
+	socket := "amappenv" + strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
+	baseEnv := func(extra map[string]string) []string {
+		skip := map[string]bool{
+			"HOME": true, "TMUX": true, "TMUX_PANE": true, "TMUX_TMPDIR": true,
+			"DISPLAY": true, "XAUTHORITY": true, "WAYLAND_DISPLAY": true,
+			"XDG_RUNTIME_DIR": true, "DBUS_SESSION_BUS_ADDRESS": true,
+			"SSH_CONNECTION": true, "SSH_CLIENT": true, "SSH_TTY": true,
+		}
+		var env []string
+		for _, entry := range os.Environ() {
+			name, _, _ := strings.Cut(entry, "=")
+			if !skip[name] {
+				env = append(env, entry)
+			}
+		}
+		env = append(env, "HOME="+home, "TMUX_TMPDIR="+dir)
+		for name, value := range extra {
+			env = append(env, name+"="+value)
+		}
+		return env
+	}
+	runTmux := func(extra map[string]string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(tmux.Binary, tmux.SocketArgs(socket, args...)...)
+		cmd.Env = baseEnv(extra)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("tmux %v: %v: %s", args, err, strings.TrimSpace(string(out)))
+		}
+		return string(out)
+	}
+	runTmux(map[string]string{"DISPLAY": ":0"}, "new-session", "-d", "-s", "am_desktop", "sleep 60")
+	t.Cleanup(func() {
+		cmd := exec.Command(tmux.Binary, tmux.SocketArgs(socket, "kill-server")...)
+		cmd.Env = baseEnv(nil)
+		_ = cmd.Run()
+	})
+	show := func(args ...string) string {
+		out := runTmux(nil, append([]string{"show-environment"}, args...)...)
+		lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+		sort.Strings(lines)
+		return strings.Join(lines, "\n")
+	}
+	globalBefore := show("-g")
+	desktopBefore := show("-t", "am_desktop")
+
+	// The TUI and serve --background both open the local app through
+	// OpenLocal in a process that may still carry SSH connection variables.
+	t.Setenv("DISPLAY", "localhost:10.0")
+	t.Setenv("SSH_CONNECTION", "203.0.113.7 51022 198.51.100.2 22")
+	t.Setenv("SSH_CLIENT", "203.0.113.7 51022 22")
+	t.Setenv("SSH_TTY", "/dev/pts/11")
+	driver, err := tmux.NewWithSocket(socket)
+	if err != nil {
+		t.Fatalf("tmux driver: %v", err)
+	}
+	local, err := OpenLocal(filepath.Join(dir, "profile"), "test", driver)
+	if err != nil {
+		t.Fatalf("OpenLocal: %v", err)
+	}
+	defer local.Close()
+
+	if got := show("-t", "am_desktop"); got != desktopBefore {
+		t.Errorf("existing session changed:\nbefore:\n%s\nafter:\n%s", desktopBefore, got)
+	}
+	if got := show("-g"); got != globalBefore {
+		t.Errorf("global environment changed:\nbefore:\n%s\nafter:\n%s", globalBefore, got)
 	}
 }
 
