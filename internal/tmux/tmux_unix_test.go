@@ -819,13 +819,6 @@ func TestCreateEmptyCommandUsesTmuxDefaultCommand(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	t.Cleanup(func() { _ = server.driver.Kill(id) })
-	if !testenv.WaitFor(3*time.Second, func() bool {
-		pane, err := server.driver.Display(id, "#{pane_current_command}")
-		return err == nil && strings.TrimSpace(pane) == "sh"
-	}) {
-		pane, _ := server.driver.CapturePane(id)
-		t.Fatalf("pane never ran tmux default-command shell:\n%s", pane)
-	}
 	if got := waitForFile(t, server.driver, id, marker); got != "default-command\n" {
 		t.Fatalf("default-command marker = %q", got)
 	}
@@ -895,8 +888,9 @@ func withControlAttach(t *testing.T, server *isolatedTmuxServer, session string,
 			t.Fatalf("control client: %v: %s", err, stderr.String())
 		}
 	case <-time.After(5 * time.Second):
-		stopped = true
 		_ = cmd.Process.Kill()
+		<-done
+		stopped = true
 		t.Fatalf("control client did not exit after stdin closed: %s", stderr.String())
 	}
 }

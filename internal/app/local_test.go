@@ -126,7 +126,11 @@ func TestOpenLocalLeavesExistingSessionEnvironmentAlone(t *testing.T) {
 	if _, err := exec.LookPath(tmux.Binary); err != nil {
 		t.Skip(tmux.Binary + " not installed")
 	}
-	dir := t.TempDir()
+	// Keep the socket directory short: macOS fails to bind tmux's socket when
+	// t.TempDir() plus the test name pushes the Unix socket path past its limit.
+	dir, err := os.MkdirTemp("/tmp", "amappenv-")
+	testenv.Must(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	home := filepath.Join(dir, "home")
 	testenv.Must(t, os.Mkdir(home, 0o700))
 	t.Setenv("TMUX_TMPDIR", dir)
