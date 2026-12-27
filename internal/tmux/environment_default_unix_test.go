@@ -573,7 +573,7 @@ func TestLaunchScriptRestoresBashEnvForTargetShell(t *testing.T) {
 			fakeTmux := filepath.Join(dir, "tmux")
 			testenv.Must(t, os.WriteFile(fakeTmux, []byte("#!/bin/sh\nprintf '%s\\n' "+ShellQuote(defaultCommand)+"\n"), 0o700))
 			scriptPath := filepath.Join(dir, "launch.sh")
-			script := launchScript("rm", fakeTmux, "am_argv0test", nil, "", "", true)
+			script := launchScript("rm", []string{fakeTmux, "show-options", "-A", "-v", "-t", "am_argv0test", "default-command"}, nil, "", "", true)
 			testenv.Must(t, os.WriteFile(scriptPath, []byte(script), 0o700))
 
 			env := environmentWith(map[string]string{"SHELL": bash})
@@ -619,4 +619,83 @@ func TestCreateRunsLaunchScriptFromPathWithSpace(t *testing.T) {
 		t.Fatalf("launch script in spaced path wrote %q, want %q", got, "ok")
 	}
 	waitForLaunchScriptGone(t, id)
+}
+
+func TestLaunchScriptQueriesDefaultCommandOnDriverSocket(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	driver := &Driver{bin: "/opt/tmux bin/tmux", socket: "amsock"}
+	id := "sockquery"
+	path, err := driver.writeLaunchScript(id, nil, "", "")
+	testenv.Must(t, err)
+	t.Cleanup(func() { _ = os.Remove(path) })
+	script, err := os.ReadFile(path)
+	testenv.Must(t, err)
+	want := ShellQuote(driver.bin) + " " + ShellQuote("-L") + " " + ShellQuote(driver.socket) + " "
+	if !strings.Contains(string(script), want) {
+		t.Fatalf("launch script query missing socket prefix %q:\n%s", want, script)
+	}
+	if !strings.Contains(string(script), ShellQuote("show-options")) || !strings.Contains(string(script), ShellQuote("default-command")) {
+		t.Fatalf("launch script did not query default-command:\n%s", script)
+	}
+	if strings.Contains(string(script), "2>/dev/null") {
+		t.Fatalf("launch script suppresses the default-command query diagnostic:\n%s", script)
+	}
+}
+
+func TestLaunchScriptReportsDefaultCommandQueryFailure(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	dir := t.TempDir()
+	fakeTmux := filepath.Join(dir, "tmux")
+	testenv.Must(t, os.WriteFile(fakeTmux, []byte("#!/bin/sh\necho 'permission denied' >&2\nexit 7\n"), 0o700))
+	scriptPath := filepath.Join(dir, "launch.sh")
+	script := launchScript("rm", []string{fakeTmux, "show-options", "-A", "-v", "-t", "am_fail", "default-command"}, nil, "", "", true)
+	testenv.Must(t, os.WriteFile(scriptPath, []byte(script), 0o700))
+	setClientEnvironment(t, map[string]string{})
+
+	out, err := exec.Command("/bin/sh", scriptPath).CombinedOutput()
+	if err == nil {
+		t.Fatalf("launch script succeeded despite failed default-command query:\n%s", out)
+	}
+	if !strings.Contains(string(out), "permission denied") || !strings.Contains(string(out), "default-command query failed") {
+		t.Fatalf("launch script output = %q, want query diagnostic and failure", out)
+	}
+}
+
+func TestLaunchScriptWithoutBashSetsDefaultCommandArgv0(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	shPath, err := exec.LookPath("sh")
+	testenv.Must(t, err)
+	shAbs, err := filepath.Abs(shPath)
+	testenv.Must(t, err)
+	rmPath, err := exec.LookPath("rm")
+	testenv.Must(t, err)
+	rmAbs, err := filepath.Abs(rmPath)
+	testenv.Must(t, err)
+
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	testenv.Must(t, os.Mkdir(bin, 0o700))
+	testenv.Must(t, os.Symlink(shAbs, filepath.Join(bin, "sh")))
+	testenv.Must(t, os.Symlink(rmAbs, filepath.Join(bin, "rm")))
+	t.Setenv("PATH", bin)
+
+	report := filepath.Join(dir, "argv0")
+	defaultCommand := "printf '%s\\n' \"$0\" > " + ShellQuote(report) + "; exec /bin/sh"
+	fakeTmux := filepath.Join(dir, "tmux")
+	testenv.Must(t, os.WriteFile(fakeTmux, []byte("#!/bin/sh\nprintf '%s\\n' "+ShellQuote(defaultCommand)+"\n"), 0o700))
+	scriptPath := filepath.Join(dir, "launch.sh")
+	script := launchScript("rm", []string{fakeTmux, "show-options", "-A", "-v", "-t", "am_nobash", "default-command"}, nil, "", "", true)
+	testenv.Must(t, os.WriteFile(scriptPath, []byte(script), 0o700))
+	setClientEnvironment(t, map[string]string{})
+	unsetProcessEnv(t, "BASH_ENV")
+
+	cmd := exec.Command("/bin/sh", scriptPath)
+	cmd.Env = environmentWith(map[string]string{"PATH": bin, "SHELL": shAbs})
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("launch script: %v: %s", err, out)
+	}
+	if got, want := strings.TrimSpace(readFileIfPresent(t, report)), filepath.Base(shAbs); got != want {
+		t.Fatalf("default-command $0 = %q, want %q", got, want)
+	}
 }

@@ -2,13 +2,34 @@ package tmux
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 )
 
 func (d *Driver) AttachCommand(id string) *exec.Cmd {
-	return d.command("attach-session", "-t", sessionName(id))
+	cmd := d.command("attach-session", "-t", sessionName(id))
+	if !localClient() {
+		return cmd
+	}
+	env := cmd.Env
+	if env == nil {
+		env = os.Environ()
+	}
+	// A local attach must not hand tmux stale SSH markers, or update-environment
+	// restores what PrepareAttach marked removed before the client attaches.
+	filtered := make([]string, 0, len(env))
+	for _, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		if slices.Contains(clientSSHVariables, name) {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	cmd.Env = filtered
+	return cmd
 }
 
 // Resize pins a detached session's window to the given dimensions so its

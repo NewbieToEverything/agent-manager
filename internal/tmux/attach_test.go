@@ -11,6 +11,62 @@ import (
 	"time"
 )
 
+func environmentValue(env []string, name string) (string, bool) {
+	for i := len(env) - 1; i >= 0; i-- {
+		key, value, ok := strings.Cut(env[i], "=")
+		if ok && key == name {
+			return value, true
+		}
+	}
+	return "", false
+}
+
+func commandEnvironment(cmdEnv []string) []string {
+	if cmdEnv != nil {
+		return cmdEnv
+	}
+	return os.Environ()
+}
+
+func TestAttachCommandClearsLocalStaleSSHMarkers(t *testing.T) {
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("SSH_CLIENT", "203.0.113.7 51022 22")
+	t.Setenv("SSH_TTY", "/dev/pts/7")
+	t.Setenv("SSH_AUTH_SOCK", "/tmp/am-auth.sock")
+	driver := &Driver{bin: Binary, socket: testSocket}
+
+	cmd := driver.AttachCommand("env")
+	env := commandEnvironment(cmd.Env)
+	for _, name := range clientSSHVariables {
+		if value, ok := environmentValue(env, name); ok {
+			t.Errorf("local attach environment kept %s=%q", name, value)
+		}
+	}
+	if got, ok := environmentValue(env, "SSH_AUTH_SOCK"); !ok || got != "/tmp/am-auth.sock" {
+		t.Errorf("local attach SSH_AUTH_SOCK = %q, present=%t; want it preserved", got, ok)
+	}
+}
+
+func TestAttachCommandKeepsRealSSHEnvironment(t *testing.T) {
+	want := map[string]string{
+		"SSH_CONNECTION": "203.0.113.7 51022 198.51.100.2 22",
+		"SSH_CLIENT":     "203.0.113.7 51022 22",
+		"SSH_TTY":        "/dev/pts/7",
+	}
+	for name, value := range want {
+		t.Setenv(name, value)
+	}
+	driver := &Driver{bin: Binary, socket: testSocket}
+
+	cmd := driver.AttachCommand("env")
+	env := commandEnvironment(cmd.Env)
+	for name, want := range want {
+		if got, ok := environmentValue(env, name); !ok || got != want {
+			t.Errorf("real SSH attach %s = %q, present=%t; want %q", name, got, ok, want)
+		}
+	}
+}
+
 func windowSizeOption(t *testing.T, id string) string {
 	t.Helper()
 	out, err := tmuxCmd("show-window-options", "-v", "-t", "am_"+id, "window-size").CombinedOutput()

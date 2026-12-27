@@ -27,6 +27,13 @@ type clientEnvironmentVariable struct {
 	value string
 }
 
+// localClient reports whether the calling process lacks an SSH connection
+// marker and should therefore clear stale SSH variables instead of carrying
+// them into a session.
+func localClient() bool {
+	return os.Getenv("SSH_CONNECTION") == ""
+}
+
 // clientEnvironment returns the display and SSH variables the calling process
 // contributes, in a stable order. Empty display variables are skipped so a
 // sparse client environment never clears a value already in tmux. A local
@@ -39,7 +46,7 @@ func clientEnvironment() (set []clientEnvironmentVariable, unsetSSH bool) {
 			set = append(set, clientEnvironmentVariable{name: name, value: value})
 		}
 	}
-	if os.Getenv("SSH_CONNECTION") == "" {
+	if localClient() {
 		return set, true
 	}
 	for _, name := range clientSSHVariables {

@@ -321,10 +321,11 @@ func launchShellPath() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("launch shell: %w", err)
 	}
-	if abs, err := filepath.Abs(sh); err == nil {
-		return abs, nil
+	abs, err := filepath.Abs(sh)
+	if err != nil {
+		return "", fmt.Errorf("launch shell: %w", err)
 	}
-	return sh, nil
+	return abs, nil
 }
 
 // ShellQuote wraps a string in single quotes for POSIX sh; the config
@@ -373,7 +374,7 @@ func (d *Driver) RunInPane(id string, env map[string]string, command string) err
 		return fmt.Errorf("relaunch script: %w", err)
 	}
 	path := script.Name()
-	_, err = script.WriteString(launchScript(rm, "", "", env, command, "", false))
+	_, err = script.WriteString(launchScript(rm, nil, env, command, "", false))
 	if closeErr := script.Close(); err == nil {
 		err = closeErr
 	}
@@ -449,7 +450,11 @@ func launchScriptPath(id string) string {
 func (d *Driver) writeLaunchScript(id string, env map[string]string, command, colorFgBg string) (string, error) {
 	path := launchScriptPath(id)
 	tmuxDefault := command == "" && len(env) == 0
-	if err := os.WriteFile(path, []byte(launchScript("rm", d.bin, sessionName(id), env, command, colorFgBg, tmuxDefault)), 0o700); err != nil {
+	var tmuxQuery []string
+	if tmuxDefault {
+		tmuxQuery = append([]string{d.bin}, d.args("show-options", "-A", "-v", "-t", sessionName(id), "default-command")...)
+	}
+	if err := os.WriteFile(path, []byte(launchScript("rm", tmuxQuery, env, command, colorFgBg, tmuxDefault)), 0o700); err != nil {
 		return "", fmt.Errorf("launch script: %w", err)
 	}
 	return path, nil
@@ -458,17 +463,19 @@ func (d *Driver) writeLaunchScript(id string, env map[string]string, command, co
 // launchBashHelper returns an absolute bash path used only to set argv0 for
 // tmux's default-command (shell basename) and login-shell (-<shell name>)
 // forms. The launch script itself stays POSIX sh; bash's exec -a avoids
-// changing PATH or creating temporary links. Without bash, the script falls
-// back to invoking the shell directly, without tmux's argv0.
+// changing PATH or creating temporary links. Without bash, the script passes
+// the shell basename as $0 for default-command; a login shell's argv0 stays
+// the shell path (documented as a known limit).
 func launchBashHelper() string {
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		return ""
 	}
-	if abs, err := filepath.Abs(bash); err == nil {
-		return abs
+	abs, err := filepath.Abs(bash)
+	if err != nil {
+		return ""
 	}
-	return bash
+	return abs
 }
 
 // bashExecHelper restores the pane's original BASH_ENV for the target shell
@@ -494,8 +501,9 @@ func bashExecLine(helper, argv0, shell, extra string) string {
 // pane's process; with no command, as for a terminal, it execs the shell
 // once env is exported. With neither command nor env it follows tmux's
 // default-command or login default-shell, after the tmux query and the
-// client environment are in place.
-func launchScript(rm, tmuxBin, session string, env map[string]string, command, colorFgBg string, tmuxDefault bool) string {
+// client environment are in place. tmuxQuery is the socket-pinned
+// show-options command used for that query when tmuxDefault is true.
+func launchScript(rm string, tmuxQuery []string, env map[string]string, command, colorFgBg string, tmuxDefault bool) string {
 	// Export COLORFGBG in the pane itself. The global option tmux carries in
 	// its environment does not reach this first process — it inherits the
 	// server's own environment, fixed when the server started, so a host
@@ -512,11 +520,21 @@ func launchScript(rm, tmuxBin, session string, env map[string]string, command, c
 		// new pane with no command runs default-command through that shell
 		// or starts it as a login shell. Read the effective default-command
 		// from the running server (no server can be queried before the
-		// session exists), then make the one user-visible exec match.
+		// session exists), then make the one user-visible exec match. The
+		// query names this driver's socket and treats a failed read as an
+		// error rather than an empty default-command.
+		quotedQuery := make([]string, len(tmuxQuery))
+		for i, arg := range tmuxQuery {
+			quotedQuery[i] = ShellQuote(arg)
+		}
 		preamble = "am_launch_shell=$SHELL\n" +
 			"if [ -z \"$am_launch_shell\" ]; then am_launch_shell=/bin/sh; fi\n" +
-			"am_launch_default_command=$(" + ShellQuote(tmuxBin) +
-			" show-options -A -v -t " + ShellQuote(session) + " default-command 2>/dev/null)\n" +
+			"am_launch_default_command=$(" + strings.Join(quotedQuery, " ") + ")\n" +
+			"am_launch_query_status=$?\n" +
+			"if [ \"$am_launch_query_status\" -ne 0 ]; then\n" +
+			"\tprintf '%s\\n' \"tmux default-command query failed (exit $am_launch_query_status)\" >&2\n" +
+			"\texit \"$am_launch_query_status\"\n" +
+			"fi\n" +
 			"am_launch_bash_env_set=${BASH_ENV+x}\n" +
 			"am_launch_bash_env=\"${BASH_ENV-}\"\n"
 		helper := launchBashHelper()
@@ -527,10 +545,10 @@ func launchScript(rm, tmuxBin, session string, env map[string]string, command, c
 				"am_launch_argv0=\"-${am_launch_shell##*/}\"\n" +
 				bashExecLine(helper, `"$am_launch_argv0"`, `"$am_launch_shell"`, "") + "\n"
 		} else {
-			// Without bash there is no portable exec -a for argv0, so both
-			// paths invoke the shell directly, leaving its argv0 as the path.
+			// Without bash there is no portable exec -a for argv0. The
+			// default-command shell still gets tmux's $0 via -c's operand.
 			tail = "if [ -n \"$am_launch_default_command\" ]; then\n" +
-				"\texec \"$am_launch_shell\" -c \"$am_launch_default_command\"\n" +
+				"\texec \"$am_launch_shell\" -c \"$am_launch_default_command\" \"${am_launch_shell##*/}\"\n" +
 				"fi\n" +
 				"exec \"$am_launch_shell\" -l\n"
 		}
