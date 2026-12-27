@@ -358,3 +358,20 @@ func TestCapturePrintNeverLeaksOnPsmux(t *testing.T) {
 		}
 	}
 }
+
+func TestPsmuxClientEnvironmentLinesUsePowerShellSyntax(t *testing.T) {
+	for _, name := range append(append([]string{}, clientDisplayVariables...), clientSSHVariables...) {
+		t.Setenv(name, "")
+	}
+	t.Setenv("DISPLAY", ":42")
+	t.Setenv("XAUTHORITY", `C:\tmp\a b 'q' "dq"; $HOME;`)
+	got := clientEnvironmentLines()
+	want := "Remove-Item -LiteralPath \"Env:SSH_CONNECTION\" -ErrorAction Ignore\n" +
+		"Remove-Item -LiteralPath \"Env:SSH_CLIENT\" -ErrorAction Ignore\n" +
+		"Remove-Item -LiteralPath \"Env:SSH_TTY\" -ErrorAction Ignore\n" +
+		"$env:DISPLAY = ':42'\n" +
+		`$env:XAUTHORITY = 'C:\tmp\a b ''q'' "dq"; $HOME;'` + "\n"
+	if got != want {
+		t.Fatalf("clientEnvironmentLines() =\n%s\nwant:\n%s", got, want)
+	}
+}

@@ -116,8 +116,8 @@ func TestRemote(t *testing.T) {
 	}
 }
 
-// Real tmux: Remote follows the session environment after SyncEnvironment
-// marks SSH_CONNECTION removed for a local client, and stays true after a
+// Real tmux: Remote follows the session environment after a local client
+// marks SSH_CONNECTION removed on the target session, and stays true after a
 // real SSH client syncs its connection values.
 func TestRemoteWithRealTmuxSessionEnvironment(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
