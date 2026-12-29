@@ -223,7 +223,7 @@ Bug reports, feature ideas, and pull requests are welcome. See [CONTRIBUTING.md]
   &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
   <a href="https://signpath.io"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/sponsors/signpath-dark.svg"><img src="docs/brand/sponsors/signpath-light.svg" alt="SignPath logo" height="28"></picture></a>
   &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
-  <a href="https://neon.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://neon.com/badges/open-source/sponsored-by-neon-dark.svg"><img src="https://neon.com/badges/open-source/sponsored-by-neon-light.svg" alt="Sponsored by Neon" height="32"></picture></a>
+  <a href="https://neon.com"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/sponsors/neon-dark.svg"><img src="docs/brand/sponsors/neon-light.svg" alt="Neon logo" height="28"></picture></a>
 </p>
 
 ## Code signing policy
