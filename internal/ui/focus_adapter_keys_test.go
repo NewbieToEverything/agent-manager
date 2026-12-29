@@ -263,7 +263,8 @@ func TestFocusModeForwardsKeys(t *testing.T) {
 		if err != nil {
 			t.Fatalf("capture: %v", err)
 		}
-		return strings.Contains(pane, "ping-focus")
+		// A shell colors what is typed, and a long prompt wraps it.
+		return strings.Contains(strings.ReplaceAll(ansi.Strip(pane), "\n", ""), "ping-focus")
 	}) {
 		t.Fatalf("typed text never reached pane: %q", pane)
 	}

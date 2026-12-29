@@ -35,7 +35,11 @@ class Drive:
                     if name != 'CI' and not name.startswith(('AGENT_MANAGER_', 'TMUX', 'GITHUB_', 'ACTIONS_'))}
         self.env.update(AGENT_MANAGER_CONFIG_DIR=str(self.root / 'profile'), GIT_CONFIG_GLOBAL=os.devnull,
                         # Kiro refuses `mcp add` without an account or a key.
-                        KIRO_API_KEY='not-a-key')
+                        KIRO_API_KEY='not-a-key',
+                        # Its 30 seconds are too short for a first start on an arm64 Windows runner.
+                        GROK_CONNECT_UI_TIMEOUT_SECS='120',
+                        # An update would replace the installed release during the test.
+                        COPILOT_AUTO_UPDATE='false')
         if not WINDOWS:
             self.env.update(TMUX_TMPDIR=str(sockets), TERM='xterm-256color', SHELL='/bin/sh')
         if not own_home:
@@ -68,7 +72,12 @@ class Drive:
 
     def started(self, session, stays=True):
         def drawn():
-            self.last = self.screen(session)
+            try:
+                self.last = self.screen(session)
+            except RuntimeError as error:
+                # tmux can take longer than the manager waits while the machine starts three CLIs.
+                self.last = str(error)
+                return False
             return len(self.last.split()) >= 3
         # Kiro looks for its service for about a minute before it draws.
         self.until('its first screen', drawn, seconds=150)

@@ -59,7 +59,7 @@ func TestInboxDeliversIntoAnEmptyComposerShowingItsHint(t *testing.T) {
 			m := buildModel(t)
 			sess := spawnedSession(t, m, frames.replay("composer-empty"))
 			sender := senderSession(t, m)
-			pane := settledPane(t, m, sess.ID)
+			pane := settledPane(t, m, sess.ID, frames.lastLine(t, "composer-empty"))
 			id := sendFrom(t, m, sender, sess.ID, "then open the pull request")
 			if _, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true); err != nil {
 				t.Fatalf("maybeDeliverInbox: %v", err)

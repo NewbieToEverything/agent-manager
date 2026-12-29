@@ -184,3 +184,22 @@ func TestVersionProbeReturnsWhenAChildKeepsStdout(t *testing.T) {
 		t.Fatalf("probe waited %s on the child's stdout", time.Since(start))
 	}
 }
+
+func TestVersionProbeSaysWhyItFailed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the probe script needs a POSIX shell")
+	}
+	limit := versionProbeLimit
+	t.Cleanup(func() { versionProbeLimit = limit })
+	versionProbeLimit = 2 * time.Second
+	for script, want := range map[string]string{
+		"echo 'no space left' >&2; exit 1": "exit status 1: no space left",
+		"exec sleep 30":                    "no answer within 2s",
+	} {
+		path := filepath.Join(t.TempDir(), "broken-cli")
+		testenv.Must(t, os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o755))
+		if _, err := readVersionOutput(path); err == nil || err.Error() != want {
+			t.Errorf("%s: err = %v, want %q", script, err, want)
+		}
+	}
+}

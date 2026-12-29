@@ -9,9 +9,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// sZomb is SZOMB, from <sys/proc.h>: the process exited and waits to be
-// reaped.
-const sZomb = 5
+// From <sys/proc.h>: the process exited and waits to be reaped, or is on its
+// way there.
+const (
+	sZomb  = 5
+	pWExit = 0x2000
+)
 
 // libproc's flavors and record sizes, from <sys/proc_info.h>.
 const (
@@ -63,10 +66,9 @@ func openFiles(pid int) ([]string, error) {
 	}
 	needed := procPIDInfo(int32(pid), procPIDListFDs, 0, nil, 0)
 	if needed <= 0 {
-		// A process that exited and waits to be reaped still takes a
-		// signal, but libproc no longer answers for it, and it holds
-		// nothing open.
-		if !Alive(pid) || zombie(pid) {
+		// A process that is exiting, or waits to be reaped, still takes a
+		// signal, but libproc no longer answers for it.
+		if !Alive(pid) || exiting(pid) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("list the files process %d holds open: proc_pidinfo failed", pid)
@@ -97,9 +99,12 @@ func openFiles(pid int) ([]string, error) {
 	return paths, nil
 }
 
-// zombie reports whether pid exited and waits to be reaped. The kernel's
-// process table, unlike libproc, still answers for it.
-func zombie(pid int) bool {
+// exiting reports whether pid has begun to exit or is already gone, from the
+// kernel's process table, which answers for longer than libproc.
+func exiting(pid int) bool {
 	proc, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
-	return err == nil && proc.Proc.P_stat == sZomb
+	if err != nil {
+		return !Alive(pid)
+	}
+	return proc.Proc.P_stat == sZomb || proc.Proc.P_flag&pWExit != 0
 }

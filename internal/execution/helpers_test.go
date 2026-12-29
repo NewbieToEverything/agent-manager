@@ -682,6 +682,15 @@ func (f composerFrame) replay(start string) string {
 	return f.tool + "-" + f.version + "-" + start
 }
 
+// lastLine is the last text a captured frame shows.
+func (f composerFrame) lastLine(t *testing.T, frame string) string {
+	t.Helper()
+	drawn, err := os.ReadFile(filepath.Join(composerDir(f.tool, f.version), frame+".txt"))
+	testenv.Must(t, err)
+	lines := strings.Split(strings.TrimSpace(ansi.Strip(string(drawn))), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
+}
+
 // replayComposer replays a tool's captured composer under its built-in pane
 // rules, starting on the frame start.
 func replayComposer(t *testing.T, frames composerFrame, start string) config.CLI {

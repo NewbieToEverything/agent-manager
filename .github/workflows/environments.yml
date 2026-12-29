@@ -1,0 +1,186 @@
+name: Environments
+
+# Builds the missing layers of one prebuilt test machine and stores them as artifacts. ci.yml calls it, and
+# tools/ci-env/README.md describes the machines. The installation itself is in tools/ci-env, since the name of an
+# artifact follows the files there.
+on:
+  workflow_call:
+    inputs:
+      machine:
+        description: The output of the environments job for this machine
+        type: string
+        required: true
+      sources:
+        description: The run that holds each layer
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: ${{ !fromJSON(inputs.machine).distribution }}
+    runs-on: ${{ fromJSON(inputs.machine).runner }}
+    timeout-minutes: 120 # The Intel Mac takes over an hour.
+    permissions:
+      contents: read
+      actions: read # Downloads the layers that are reused.
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - shell: bash
+        run: echo "LAYERS=$RUNNER_TEMP/layers" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Reuse the other layers
+        if: fromJSON(inputs.machine).restore
+        uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ inputs.sources }}
+          layers: ${{ fromJSON(inputs.machine).restore }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Go modules and compiled packages
+        if: fromJSON(inputs.machine).build.go
+        shell: bash
+        env:
+          MACHINE: ${{ runner.os == 'Linux' && runner.arch == 'X64' && 'linux-x64' || runner.os == 'macOS' && runner.arch == 'ARM64' && 'macos-arm64' || '' }}
+        run: tools/ci-env/build_go.sh
+      - name: Store the go layer
+        if: fromJSON(inputs.machine).build.go
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ fromJSON(inputs.machine).build.go }}
+          path: ${{ env.LAYERS }}/go
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 3 }}
+      - name: tmux releases
+        if: fromJSON(inputs.machine).build.mux && runner.os == 'Linux'
+        run: tools/ci-env/install_tmux.sh
+      - name: tmux and fish of Homebrew
+        if: fromJSON(inputs.machine).build.mux && runner.os == 'macOS' && runner.arch == 'ARM64'
+        run: tools/ci-env/install_brew.sh
+      - name: tmux and fish for Intel
+        if: fromJSON(inputs.machine).build.mux && runner.os == 'macOS' && runner.arch == 'X64'
+        run: tools/ci-env/install_macos_intel.sh
+      - name: psmux
+        if: fromJSON(inputs.machine).build.mux && runner.os == 'Windows'
+        run: tools/ci-env/install_psmux.ps1
+      - name: Store the mux layer
+        if: fromJSON(inputs.machine).build.mux
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ fromJSON(inputs.machine).build.mux }}
+          path: ${{ env.LAYERS }}/mux
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 3 }}
+      - name: Lint, security and release-build programs
+        if: fromJSON(inputs.machine).build.checks
+        run: tools/ci-env/install_checks.sh
+      - name: Store the checks layer
+        if: fromJSON(inputs.machine).build.checks
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ fromJSON(inputs.machine).build.checks }}
+          path: ${{ env.LAYERS }}/checks
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 3 }}
+      - name: Every agent CLI
+        if: fromJSON(inputs.machine).build.clis
+        shell: pwsh
+        run: tools/ci-env/build_clis.ps1
+      - name: Store the clis layer
+        if: fromJSON(inputs.machine).build.clis
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ fromJSON(inputs.machine).build.clis }}
+          path: ${{ env.LAYERS }}/clis
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 3 }}
+
+  build-wsl:
+    if: fromJSON(inputs.machine).distribution
+    runs-on: ${{ fromJSON(inputs.machine).runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read # Downloads the layers that are reused.
+    env:
+      DISTRIBUTION: ${{ fromJSON(inputs.machine).distribution }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Keep Linux line endings
+        run: |
+          git config --global core.autocrlf false
+          "LAYERS=$env:RUNNER_TEMP\layers" >> $env:GITHUB_ENV
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7.2.0
+        if: fromJSON(inputs.machine).build.base || fromJSON(inputs.machine).build.ssh
+        with:
+          distribution: ${{ env.DISTRIBUTION }}
+          wsl-version: ${{ fromJSON(inputs.machine).build.ssh && 1 || 2 }}
+          use-cache: false
+      - name: sshd
+        if: fromJSON(inputs.machine).build.ssh
+        run: tools/ci-env/build_wsl.ps1 -Layer ssh -Distribution $env:DISTRIBUTION
+      - name: Store the ssh layer
+        if: fromJSON(inputs.machine).build.ssh
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ fromJSON(inputs.machine).build.ssh }}
+          path: ${{ env.LAYERS }}/ssh
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 3 }}
+      - name: Go, Node and compiled packages
+        if: fromJSON(inputs.machine).build.base
+        run: tools/ci-env/build_wsl.ps1 -Layer base -Distribution $env:DISTRIBUTION
+      - name: Store the base layer
+        if: fromJSON(inputs.machine).build.base
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ fromJSON(inputs.machine).build.base }}
+          path: ${{ env.LAYERS }}/base
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 3 }}
+      - name: Start the new base machine
+        if: fromJSON(inputs.machine).build.clis && fromJSON(inputs.machine).build.base
+        run: tools/ci-env/use_wsl.ps1 "$env:LAYERS\base"
+      - name: Reuse the base machine
+        if: fromJSON(inputs.machine).restore
+        uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ inputs.sources }}
+          layers: ${{ fromJSON(inputs.machine).restore }}
+      - name: Every agent CLI
+        if: fromJSON(inputs.machine).build.clis
+        run: tools/ci-env/build_wsl.ps1 -Layer clis -Distribution $env:DISTRIBUTION
+      - name: Store the clis layer
+        if: fromJSON(inputs.machine).build.clis
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ fromJSON(inputs.machine).build.clis }}
+          path: ${{ env.LAYERS }}/clis
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 3 }}

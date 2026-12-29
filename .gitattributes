@@ -3,3 +3,5 @@
 # Embedded in the binary, and the scripts written out for a CLI to load.
 clis/**/*.toml text eol=lf
 clis/**/*.ts text eol=lf
+# Run by Linux from a Windows checkout.
+tools/**/*.sh text eol=lf

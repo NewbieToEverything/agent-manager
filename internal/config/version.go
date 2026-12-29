@@ -34,17 +34,28 @@ func (e OutdatedToolError) Error() string {
 
 var versionNumber = regexp.MustCompile(`\d+\.\d+\.\d+`)
 
-// readVersionOutput gives the probe ten seconds, and a second more for a
-// child the CLI leaves holding stdout, so one stuck CLI cannot hold the
-// probe lock and every spawn with it.
+// versionProbeLimit is long enough for the first start of a large CLI, which
+// Windows scans before it runs.
+var versionProbeLimit = 30 * time.Second
+
+// readVersionOutput limits the probe, and gives a second more to a child the
+// CLI leaves holding stdout, so one stuck CLI cannot hold the probe lock and
+// every spawn with it.
 var readVersionOutput = func(path string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), versionProbeLimit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "--version")
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	if errors.Is(err, exec.ErrWaitDelay) {
 		return out, nil
+	}
+	if err != nil && ctx.Err() != nil {
+		return nil, fmt.Errorf("no answer within %s", versionProbeLimit)
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exit.Stderr)))
 	}
 	return out, err
 }

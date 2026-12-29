@@ -1,0 +1,24 @@
+name: Use a prebuilt environment
+description: Puts layers of a prebuilt test environment on this runner. See tools/ci-env/README.md.
+inputs:
+  sources:
+    description: The sources output of the environments workflow.
+    required: true
+  layers:
+    description: The layers to restore, such as linux-x64/go linux-x64/clis.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        SOURCES: ${{ inputs.sources }}
+        LAYERS: ${{ inputs.layers }}
+        GH_TOKEN: ${{ github.token }}
+        PYTHONUTF8: '1'
+      run: python tools/ci-env/environments.py use --layers "$LAYERS" --folder "$RUNNER_TEMP/environment"
+    - if: startsWith(inputs.layers, 'wsl')
+      shell: pwsh
+      env:
+        LAYERS: ${{ inputs.layers }}
+      run: tools/ci-env/use_wsl.ps1 "$env:RUNNER_TEMP\environment\$($env:LAYERS.Replace('/', '-'))"

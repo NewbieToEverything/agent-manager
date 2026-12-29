@@ -6,34 +6,134 @@ on:
   pull_request:
   merge_group:
     types: [checks_requested]
+  # Installs every test machine from scratch, tests it, and leaves it for the runs of the next day.
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+    inputs:
+      fresh:
+        description: Install every test machine from scratch, as the nightly run does
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  actions: read # Downloads the prebuilt test machines from the run that built them.
 
 # A new push to a pull request cancels the run its last push started.
 # Pushes to main keep every run, so coverage lands for each commit.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event.pull_request.number || github.event_name == 'push' && github.sha || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# A job that needs a test machine runs even when building the machine failed, and then fails itself. GitHub counts a
+# skipped required check as passed.
 jobs:
-  gitleaks:
+  # Finds the prebuilt test machines this run can reuse, and names the layers that are missing. One job asks for the
+  # whole workflow, so no machine is built twice. tools/ci-env/README.md describes them.
+  environments:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      GITLEAKS_VERSION: 8.30.1
-      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    outputs:
+      sources: ${{ steps.resolve.outputs.sources }}
+      linux-x64: ${{ steps.resolve.outputs.linux-x64 }}
+      linux-arm64: ${{ steps.resolve.outputs.linux-arm64 }}
+      macos-arm64: ${{ steps.resolve.outputs.macos-arm64 }}
+      macos-x64: ${{ steps.resolve.outputs.macos-x64 }}
+      windows-x64: ${{ steps.resolve.outputs.windows-x64 }}
+      windows-arm64: ${{ steps.resolve.outputs.windows-arm64 }}
+      wsl2: ${{ steps.resolve.outputs.wsl2 }}
+      wsl1: ${{ steps.resolve.outputs.wsl1 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FRESH: ${{ github.event_name == 'schedule' || inputs.fresh == true }}
+          # A pull request from a fork reuses what main built, and nothing else.
+          OWN_BRANCH: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref || '' }}
+        run: python3 tools/ci-env/environments.py resolve
+
+  build-linux-x64:
+    needs: environments
+    if: needs.environments.outputs.linux-x64 != ''
+    uses: ./.github/workflows/environments.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+    with:
+      machine: ${{ needs.environments.outputs.linux-x64 }}
+      sources: ${{ needs.environments.outputs.sources }}
+
+  build-linux-arm64:
+    needs: environments
+    if: needs.environments.outputs.linux-arm64 != ''
+    uses: ./.github/workflows/environments.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+    with:
+      machine: ${{ needs.environments.outputs.linux-arm64 }}
+      sources: ${{ needs.environments.outputs.sources }}
+
+  build-macos-arm64:
+    needs: environments
+    if: needs.environments.outputs.macos-arm64 != ''
+    uses: ./.github/workflows/environments.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+    with:
+      machine: ${{ needs.environments.outputs.macos-arm64 }}
+      sources: ${{ needs.environments.outputs.sources }}
+
+  build-macos-x64:
+    needs: environments
+    if: needs.environments.outputs.macos-x64 != ''
+    uses: ./.github/workflows/environments.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+    with:
+      machine: ${{ needs.environments.outputs.macos-x64 }}
+      sources: ${{ needs.environments.outputs.sources }}
+
+  build-windows-x64:
+    needs: environments
+    if: needs.environments.outputs.windows-x64 != ''
+    uses: ./.github/workflows/environments.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+    with:
+      machine: ${{ needs.environments.outputs.windows-x64 }}
+      sources: ${{ needs.environments.outputs.sources }}
+
+  build-windows-arm64:
+    needs: environments
+    if: needs.environments.outputs.windows-arm64 != ''
+    uses: ./.github/workflows/environments.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+    with:
+      machine: ${{ needs.environments.outputs.windows-arm64 }}
+      sources: ${{ needs.environments.outputs.sources }}
+
+  build-wsl2:
+    needs: environments
+    if: needs.environments.outputs.wsl2 != ''
+    uses: ./.github/workflows/environments.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+    with:
+      machine: ${{ needs.environments.outputs.wsl2 }}
+      sources: ${{ needs.environments.outputs.sources }}
+
+  build-wsl1:
+    needs: environments
+    if: needs.environments.outputs.wsl1 != ''
+    uses: ./.github/workflows/environments.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+    with:
+      machine: ${{ needs.environments.outputs.wsl1 }}
+      sources: ${{ needs.environments.outputs.sources }}
+
+  gitleaks:
+    needs: [environments, build-linux-x64]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Install gitleaks
-        run: |
-          curl -sSfL -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum -c -
-          tar -xzf gitleaks.tar.gz -C "$RUNNER_TEMP" gitleaks
-          rm gitleaks.tar.gz
+      - uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ needs.environments.outputs.sources }}
+          layers: linux-x64/checks
       # A pull request scans base..head and a merge group scans its base..head,
       # every commit in the range, merged side branches included. A new ref
       # has an all-zero before, so its tip commit is scanned. Every other push
@@ -52,6 +152,7 @@ jobs:
           case "$EVENT_NAME" in
             pull_request) log_opts="${BASE_SHA}..${HEAD_SHA}" ;;
             merge_group) log_opts="${GROUP_BASE_SHA}..${GROUP_HEAD_SHA}" ;;
+            schedule | workflow_dispatch) log_opts="-1" ;;
             *)
               if printf '%s' "$BEFORE" | grep -Eq '^0+$'; then
                 log_opts="-1"
@@ -61,7 +162,7 @@ jobs:
               ;;
           esac
           log_opts="--diff-merges=first-parent ${log_opts}"
-          "$RUNNER_TEMP/gitleaks" git --redact -v --exit-code 1 --log-opts="$log_opts" .
+          gitleaks git --redact -v --exit-code 1 --log-opts="$log_opts" .
 
   dependency-review:
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
@@ -75,71 +176,79 @@ jobs:
           head-ref: ${{ github.event.merge_group.head_sha }}
 
   actionlint:
+    needs: [environments, build-linux-x64]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      ACTIONLINT_VERSION: 1.7.12
-      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install actionlint
-        run: |
-          curl -sSfL -o actionlint.tar.gz "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          echo "${ACTIONLINT_SHA256}  actionlint.tar.gz" | sha256sum -c -
-          tar -xzf actionlint.tar.gz -C "$RUNNER_TEMP" actionlint
-          rm actionlint.tar.gz
+      - uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ needs.environments.outputs.sources }}
+          layers: linux-x64/checks
       - name: Test nightly notes selectors
         run: python3 tools/testing/test_nightly_notes.py
       - name: Lint workflows
-        run: '"$RUNNER_TEMP/actionlint" -color'
+        run: actionlint -color
 
   zizmor:
+    needs: [environments, build-linux-x64]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      ZIZMOR_VERSION: 1.32.0
-      ZIZMOR_SHA256: bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install zizmor
-        run: |
-          curl -sSfL -o zizmor.tar.gz "https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
-          echo "${ZIZMOR_SHA256}  zizmor.tar.gz" | sha256sum -c -
-          tar -xzf zizmor.tar.gz -C "$RUNNER_TEMP" zizmor
-          rm zizmor.tar.gz
+      - uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ needs.environments.outputs.sources }}
+          layers: linux-x64/checks
       # The token is the read-only workflow token. zizmor uses it for the
       # online audits (impostor commits, known-vulnerable actions).
       - name: Audit workflows
         env:
           GH_TOKEN: ${{ github.token }}
-        run: '"$RUNNER_TEMP/zizmor" --format=github .'
+        run: zizmor --format=github .
 
   govulncheck:
+    needs: [environments, build-linux-x64]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: golang/govulncheck-action@032d45514ae346b1db93c04b0c90b841c370344f # v1.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version-input: ''
+          persist-credentials: false
+      - uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ needs.environments.outputs.sources }}
+          layers: linux-x64/go linux-x64/checks
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
           go-version-file: go.mod
-          go-package: ./...
+          cache: false
+      - run: govulncheck ./...
 
   test-linux:
+    needs: [environments, build-linux-x64]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ needs.environments.outputs.sources }}
+          layers: linux-x64/go linux-x64/checks
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Install tmux
-        run: sudo apt-get update && sudo apt-get install -y tmux
+          cache: false
       - name: gofmt
         run: test -z "$(gofmt -l .)"
       - name: Shellcheck install script
@@ -154,7 +263,7 @@ jobs:
       - name: Vet
         run: go vet ./...
       - name: Staticcheck
-        run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
+        run: staticcheck ./...
       - name: Test
         run: |
           fixture_root=$(mktemp -d /tmp/am-ci-race.XXXXXX)
@@ -197,17 +306,22 @@ jobs:
   # The darwin-only files (notify, clipboard, sysstat, systheme) compile and
   # run nowhere else. gofmt, vet, shellcheck and coverage stay on the Linux job.
   test-macos:
+    needs: [environments, build-macos-arm64]
+    if: ${{ !cancelled() }}
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ needs.environments.outputs.sources }}
+          layers: macos-arm64/go macos-arm64/mux
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Install tmux
-        run: brew install tmux
+          cache: false
       - name: Run install.sh
         env:
           AGENT_MANAGER_INSTALL_DIR: ${{ runner.temp }}/am-install
@@ -227,35 +341,45 @@ jobs:
 
   # Every target the release ships, built the way release.yml builds it.
   cross-build:
+    needs: [environments, build-linux-x64]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # A snapshot build publishes nothing, so the shared cache is safe here.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.0.0 # zizmor: ignore[cache-poisoning]
+      - uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ needs.environments.outputs.sources }}
+          layers: linux-x64/go linux-x64/checks
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          version: "~> v2"
-          args: build --snapshot --clean
+          cache: false
+      - run: goreleaser build --snapshot --clean
 
   e2e:
+    needs: [environments, build-linux-x64]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ needs.environments.outputs.sources }}
+          layers: linux-x64/go
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Install tmux
-        run: sudo apt-get update && sudo apt-get install -y tmux
+          cache: false
       - name: Harness contracts
         run: python3 -m unittest discover -s tools/e2e -p 'test_*.py'
+      - name: Prebuilt environment contracts
+        run: python3 -m unittest discover -s tools/ci-env -p 'test_*.py'
       - name: Feature dependencies
         run: go run ./tools/architecture/check-ui-boundaries
       - name: File names
@@ -299,6 +423,8 @@ jobs:
   # internal/ui takes over ten minutes on Windows, so its tests split by
   # name across two runners and the other packages run on a third.
   test-windows:
+    needs: [environments, build-windows-x64]
+    if: ${{ !cancelled() }}
     name: test-windows (${{ matrix.shard }})
     runs-on: windows-latest
     timeout-minutes: 75
@@ -319,18 +445,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ needs.environments.outputs.sources }}
+          layers: windows-x64/go windows-x64/mux
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Install psmux
-        run: |
-          $zip = "$env:RUNNER_TEMP\psmux.zip"
-          Invoke-WebRequest https://github.com/psmux/psmux/releases/download/v3.4.0/psmux-v3.4.0-windows-x64.zip -OutFile $zip
-          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'a66b6be7c13c6fa0dc3660a267b9e34eaa91a4eb7f07fbd55a0468018bd0f721') {
-            throw 'psmux download does not match its release checksum'
-          }
-          Expand-Archive $zip "$env:RUNNER_TEMP\psmux"
-          "$env:RUNNER_TEMP\psmux" >> $env:GITHUB_PATH
+          cache: false
       - name: Vet
         if: matrix.suite == 'rest'
         run: go vet ./...
@@ -360,21 +482,26 @@ jobs:
   # host reaches it on 127.0.0.1, and keeps the daemon running after the
   # step that started it.
   ssh-windows-client:
+    needs: [environments, build-windows-x64, build-wsl1]
+    if: ${{ !cancelled() }}
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ needs.environments.outputs.sources }}
+          layers: windows-x64/go
+      - uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ needs.environments.outputs.sources }}
+          layers: wsl1/ssh
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7.2.0
-        with:
-          distribution: Ubuntu-22.04
-          wsl-version: 1
-          wsl-shell-user: root
-          additional-packages: openssh-server tmux
+          cache: false
       - name: Use the ssh.exe Windows ships
         run: |
           Add-Content -Path $env:GITHUB_PATH -Value "$env:SystemRoot\System32\OpenSSH"
@@ -401,18 +528,9 @@ jobs:
           CGO_ENABLED: '0'
         run: go build -o "$env:RUNNER_TEMP\agent-manager-linux" .
       - name: Start sshd in WSL
-        shell: wsl-bash {0}
         run: |
-          tmp=$(wslpath -u '${{ runner.temp }}')
-          install -m 0755 "$tmp/agent-manager-linux" /usr/local/bin/agent-manager
-          install -d -m 0700 /root/.ssh
-          tr -d '\r' < "$tmp/am_ci.pub" > /root/.ssh/authorized_keys
-          chmod 0600 /root/.ssh/authorized_keys
-          # WSL has no audit login uid to set.
-          sed -i 's/^session\s\+required\s\+pam_loginuid\.so/session optional pam_loginuid.so/' /etc/pam.d/sshd
-          ssh-keygen -A
-          mkdir -p /run/sshd
-          /usr/sbin/sshd -p 2222 -o ListenAddress=127.0.0.1 -E /tmp/sshd.log
+          $script = wsl --distribution agent-manager-ci --exec wslpath -u "$env:GITHUB_WORKSPACE\tools\e2e\wsl_sshd.sh"
+          wsl --distribution agent-manager-ci --user root --cd $env:RUNNER_TEMP --exec sh $script
       - name: Reach WSL through ssh.exe
         run: |
           (Get-Command ssh).Source
@@ -432,5 +550,307 @@ jobs:
         run: go test -count=1 -v -run 'TestRealSSHRoundTrip|TestSSHArgv|TestCallsMakeNoControlDirectory' ./internal/remote/
       - name: sshd log
         if: failure()
-        shell: wsl-bash {0}
-        run: cat /tmp/sshd.log
+        run: wsl --distribution agent-manager-ci --user root --exec cat /tmp/sshd.log
+
+  # The jobs from here on cover the other architectures, macOS terminals, WSL 2, every tmux release from the oldest
+  # supported one on, and every supported agent CLI. No CLI is signed in. They run on pull requests and every night.
+  real-clis-linux:
+    name: real-clis (${{ matrix.os }})
+    needs: [environments, build-linux-x64, build-linux-arm64]
+    if: ${{ !cancelled() && github.event_name != 'push' && github.event_name != 'merge_group' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu, runner: ubuntu-latest, layers: linux-x64/go linux-x64/clis }
+          - { os: ubuntu-arm, runner: ubuntu-26.04-arm, layers: linux-arm64/go linux-arm64/clis }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ needs.environments.outputs.sources }}
+          layers: ${{ matrix.layers }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build
+        run: go build -o bin/am-real.exe .
+      - name: Drive every agent CLI
+        run: python tools/e2e/real_clis.py --own-home --binary bin/am-real.exe --evidence real-cli-evidence
+        env:
+          PYTHONUTF8: '1'
+      - name: Keep the first screens
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: real-clis-${{ matrix.os }}
+          path: real-cli-evidence
+          retention-days: 7
+          if-no-files-found: ignore
+
+  real-clis-macos:
+    name: real-clis (${{ matrix.os }})
+    needs: [environments, build-macos-arm64, build-macos-x64]
+    if: ${{ !cancelled() && github.event_name != 'push' && github.event_name != 'merge_group' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos, runner: macos-latest, layers: macos-arm64/go macos-arm64/mux macos-arm64/clis }
+          - { os: macos-intel, runner: macos-26-intel, layers: macos-x64/go macos-x64/mux macos-x64/clis }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ needs.environments.outputs.sources }}
+          layers: ${{ matrix.layers }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build
+        run: go build -o bin/am-real.exe .
+      # In this job, since GitHub is short of macOS machines.
+      - name: Terminal and SSH scenarios
+        env:
+          AM_E2E_SHELLS: sh bash zsh fish dash
+        run: bash tools/e2e/all_scenarios.sh
+      - name: Drive every agent CLI
+        run: python tools/e2e/real_clis.py --own-home --binary bin/am-real.exe --evidence real-cli-evidence
+        env:
+          PYTHONUTF8: '1'
+      - name: Keep the first screens
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: real-clis-${{ matrix.os }}
+          path: real-cli-evidence
+          retention-days: 7
+          if-no-files-found: ignore
+
+  real-clis-windows:
+    name: real-clis (${{ matrix.os }})
+    needs: [environments, build-windows-x64, build-windows-arm64]
+    if: ${{ !cancelled() && github.event_name != 'push' && github.event_name != 'merge_group' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows, runner: windows-latest, layers: windows-x64/go windows-x64/mux windows-x64/clis }
+          - { os: windows-arm, runner: windows-11-arm, layers: windows-arm64/go windows-arm64/mux windows-arm64/clis }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ needs.environments.outputs.sources }}
+          layers: ${{ matrix.layers }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build
+        run: go build -o bin/am-real.exe .
+      - name: Terminal scenario
+        run: python tools/e2e/windows_smoke.py --binary bin/am-real.exe --artifacts real-cli-evidence/terminal
+        env:
+          PYTHONUTF8: '1'
+      - name: Drive every agent CLI
+        run: python tools/e2e/real_clis.py --own-home --binary bin/am-real.exe --evidence real-cli-evidence
+        env:
+          PYTHONUTF8: '1'
+      - name: Keep the first screens
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: real-clis-${{ matrix.os }}
+          path: real-cli-evidence
+          retention-days: 7
+          if-no-files-found: ignore
+
+  tmux:
+    name: tmux ${{ matrix.version }}
+    needs: [environments, build-linux-x64]
+    if: ${{ !cancelled() && github.event_name != 'push' && github.event_name != 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest supported release, and the last of each series since. test-linux covers the 3.6 of
+        # ubuntu-latest and test-macos the one of Homebrew. tools/ci-env/install_tmux.sh builds them.
+        version: [3.1c, 3.2a, 3.3a, '3.4', 3.5a, 3.7c, 3.8a]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ needs.environments.outputs.sources }}
+          layers: linux-x64/go linux-x64/mux
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Select tmux
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          test "$("$HOME/tmux/$VERSION/bin/tmux" -V)" = "tmux $VERSION"
+          echo "$HOME/tmux/$VERSION/bin" >> "$GITHUB_PATH"
+      # -p 2 keeps the heavy packages from starving the timing-sensitive ones, as on Windows.
+      - name: Tests
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          test "$(tmux -V)" = "tmux $VERSION"
+          mkdir -p /tmp/am/zsh
+          env -u TMUX -u TMUX_PANE TMUX_TMPDIR=/tmp/am ZDOTDIR=/tmp/am/zsh SHELL=/bin/sh go test -p 2 -timeout 40m ./...
+      - name: Terminal and SSH scenarios
+        if: always()
+        run: bash tools/e2e/all_scenarios.sh
+
+  # The jobs above run the suite on x64 Linux and Windows and on Apple silicon.
+  tests-linux-arm:
+    name: tests (linux arm64)
+    needs: [environments, build-linux-arm64]
+    if: ${{ !cancelled() && github.event_name != 'push' && github.event_name != 'merge_group' }}
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ needs.environments.outputs.sources }}
+          layers: linux-arm64/go
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Tests
+        run: |
+          mkdir -p /tmp/am/zsh
+          env -u TMUX -u TMUX_PANE TMUX_TMPDIR=/tmp/am ZDOTDIR=/tmp/am/zsh SHELL=/bin/sh go test -p 2 -timeout 40m ./...
+      - name: Terminal and SSH scenarios
+        if: always()
+        run: bash tools/e2e/all_scenarios.sh
+
+  tests-macos-intel:
+    name: tests (macos x64)
+    needs: [environments, build-macos-x64]
+    if: ${{ !cancelled() && github.event_name != 'push' && github.event_name != 'merge_group' }}
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ needs.environments.outputs.sources }}
+          layers: macos-x64/go macos-x64/mux
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # test-macos says why one test is left out.
+      - name: Tests
+        run: |
+          mkdir -p /tmp/am/zsh
+          env -u TMUX -u TMUX_PANE TMUX_TMPDIR=/tmp/am ZDOTDIR=/tmp/am/zsh SHELL=/bin/sh go test -p 2 -timeout 40m -skip TestFocusWatchEchoesRepeatedInputBeforeTheFrameBudget ./...
+
+  tests-windows-arm:
+    name: tests (windows arm64, ${{ matrix.shard }})
+    needs: [environments, build-windows-arm64]
+    if: ${{ !cancelled() && github.event_name != 'push' && github.event_name != 'merge_group' }}
+    runs-on: windows-11-arm
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        # The shards of test-windows.
+        include:
+          - { shard: ui A-L, suite: ui, tests: '^Test[A-L]' }
+          - { shard: ui M-Z, suite: ui, tests: '^Test[^A-L]' }
+          - { shard: other packages, suite: rest, tests: . }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ needs.environments.outputs.sources }}
+          layers: windows-arm64/go windows-arm64/mux
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Tests
+        env:
+          SUITE: ${{ matrix.suite }}
+          TESTS: ${{ matrix.tests }}
+        run: |
+          $ui = 'github.com/YoanWai/agent-manager/internal/ui'
+          $packages = if ($env:SUITE -eq 'ui') { $ui } else { go list ./... | Where-Object { $_ -ne $ui } }
+          go test -p 2 -timeout 60m -run $env:TESTS $packages
+
+  wsl2:
+    name: wsl2 (${{ matrix.suite }})
+    needs: [environments, build-wsl2]
+    if: ${{ !cancelled() && github.event_name != 'push' && github.event_name != 'merge_group' }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { suite: tests, layer: wsl2/base }
+          - { suite: scenarios, layer: wsl2/base }
+          - { suite: real-clis, layer: wsl2/clis }
+    env:
+      WSL_UTF8: '1'
+    steps:
+      - name: Keep Linux line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ needs.environments.outputs.sources }}
+          layers: ${{ matrix.layer }}
+      - name: Confirm WSL 2 and copy the code
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          wsl --distribution agent-manager-ci --user root --exec grep -i microsoft-standard /proc/version
+          wsl --distribution agent-manager-ci --user root --exec copy-code code
+      - name: Tests
+        if: matrix.suite == 'tests'
+        run: >-
+          wsl --distribution agent-manager-ci --user root --exec as-tester code
+          'mkdir -p /tmp/am-wsl/zsh && go vet ./... &&
+          TMUX_TMPDIR=/tmp/am-wsl ZDOTDIR=/tmp/am-wsl/zsh SHELL=/bin/sh go test -p 2 -timeout 40m ./...'
+      - name: Terminal and SSH scenarios
+        if: matrix.suite == 'scenarios'
+        run: >-
+          wsl --distribution agent-manager-ci --user root --exec as-tester code
+          'AM_E2E_SHELLS="sh bash zsh fish dash" bash tools/e2e/all_scenarios.sh'
+      - name: Every agent CLI
+        if: matrix.suite == 'real-clis'
+        run: >-
+          wsl --distribution agent-manager-ci --user root --exec as-tester code
+          'go build -o /tmp/am-real . && python3 tools/e2e/real_clis.py --binary /tmp/am-real'

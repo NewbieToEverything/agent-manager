@@ -111,7 +111,8 @@ func TestPreviewFollowsPaneWithoutCursorMoves(t *testing.T) {
 
 	waitForPane := func(marker string) {
 		t.Helper()
-		if !testenv.WaitFor(5*time.Second, func() bool {
+		// On Windows the agent is a shell, which can look for the command it was sent for seconds.
+		if !testenv.WaitFor(30*time.Second, func() bool {
 			// Only the poll cycle runs here; nothing selects or moves.
 			m.applyCmd(t, m.refreshCmd())
 			return strings.Contains(ansi.Strip(m.workspace.preview), marker)

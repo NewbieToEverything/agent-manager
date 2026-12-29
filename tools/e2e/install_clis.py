@@ -2,10 +2,11 @@
 """Installs every agent CLI with the command its clis/<name>/cli.toml gives users.
 
 For a disposable machine only: the installers change the home folder. Prints the PATH entries the
-installers added, or appends them to $GITHUB_PATH. Python 3.11+ standard library only.
+installers added, appends them to $GITHUB_PATH, or writes them to --path-file. Python 3.11+ standard library only.
 """
 import argparse
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -38,9 +39,12 @@ def install_command(install):
     return ['bash', '-c', install.get('unix_run') or install['unix']]
 
 
-def environment():
+def environment(name):
     # Windows PowerShell started below PowerShell 7 finds the wrong modules through its module path.
     kept = {name: value for name, value in os.environ.items() if name.upper() != 'PSMODULEPATH'}
+    if name == 'copilot' and (platform.system(), platform.machine()) == ('Darwin', 'x86_64'):
+        # Later releases do not start on an Intel Mac: https://github.com/github/copilot-cli/issues/5782
+        kept['VERSION'] = 'v1.0.127'
     return dict(kept, CI='1', KIRO_CLI_SKIP_SETUP='1')
 
 
@@ -57,7 +61,7 @@ def install(entry):
             # A session of its own has no terminal to ask questions on.
             running = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                        start_new_session=not WINDOWS,
-                                       env=environment())
+                                       env=environment(name))
             try:
                 code = running.wait(timeout=420)
             except subprocess.TimeoutExpired:
@@ -99,7 +103,8 @@ def search_path():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.parse_args()
+    parser.add_argument('--path-file', type=Path, help='store the PATH entries here, one on each line')
+    args = parser.parse_args()
     wanted = [(name, each) for name, each in definitions() if not (WINDOWS and each.get('not_on_windows'))]
     by_npm = [entry for entry in wanted if install_command(entry[1]['install'])[0] == 'npm']
     others = [entry for entry in wanted if entry not in by_npm]
@@ -118,7 +123,9 @@ def main():
         if not found or code != 0:
             print('\n'.join('    ' + line for line in output.splitlines()[-25:]))
     added = [each for each in path if each not in os.environ['PATH'].split(os.pathsep)]
-    if os.environ.get('GITHUB_PATH'):
+    if args.path_file:
+        args.path_file.write_text(''.join(each + '\n' for each in added), encoding='utf-8')
+    elif os.environ.get('GITHUB_PATH'):
         # The last line becomes the first entry.
         with open(os.environ['GITHUB_PATH'], 'a', encoding='utf-8') as out:
             out.write(''.join(each + '\n' for each in reversed(added)))
