@@ -731,11 +731,36 @@ func TestTurnEndedState(t *testing.T) {
 		{"plain response", "• Final response.\n\n", status.Finished},
 		{"question response", "• Which file should I edit, A or B?\n\n", status.Waiting},
 		{"question above trailing separator", "• Which file?\n\n────────────\n", status.Waiting},
+		{"async question block", "› request_user_input_async\n\n? Choose a color?\n\n  • Blue\n  • Green\n\n• Async question started\n", status.Waiting},
+		{"async question block with trailing separator", "› request_user_input_async\n▸ Worked for 4s • 8:31 PM\n\n? Choose a color?\n\n  • Blue\n  • Green\n\n• Async question started\n\n────────────\n", status.Waiting},
+		{"answered async question", "› request_user_input_async\n? Choose a color?\n\n  • Blue\n  • Green\n• Asked\n› Blue\n▸ Worked for 1s • 1:00 PM\n• Thanks, you prefer blue.\n", status.Finished},
+		{"skipped async question", "› request_user_input_async\n? Choose a color?\n\n  • Blue\n  • Green\n• Asked\n› Skip this question and reply done.\n▸ Worked for 1s • 1:00 PM\n• Skipped\n", status.Finished},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := engine.TurnEndedState("codex", tc.region); got != tc.want {
 				t.Fatalf("TurnEndedState = %q want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCodexAsyncQuestionTurnState(t *testing.T) {
+	engine := engine(t)
+	cases := []struct {
+		name string
+		pane string
+		want string
+	}{
+		{"async question followed by non-question completion", "› request_user_input_async\n\n▸ Worked for 4s • 8:31 PM\n\n? Which color do you prefer?\n\n  • Blue\n  • Green\n\n• Async question started\n\n────────────────────────────────\n› Ask Codex to do anything\n────────────────────────────────\n  GPT-6.2 Sol low", status.Waiting},
+		{"answered question with retained options", "› request_user_input_async\n\n? Which color do you prefer?\n\n  • Blue\n  • Green\n\n• Async question started\n\n› Blue\n\n▸ Worked for 1s • 8:32 PM\n\n• Thanks, you prefer blue.\n\n────────────────────────────────\n› Ask Codex to do anything\n────────────────────────────────\n  GPT-6.2 Sol low", status.Finished},
+		{"skipped question with retained options", "› request_user_input_async\n\n? Which weather do you prefer?\n\n  • Sunny\n  • Rainy\n\n• Second async question started\n\n› Skip this question and reply done.\n\n▸ Worked for 1s • 8:34 PM\n\n• Skipped\n\n────────────────────────────────\n› Ask Codex to do anything\n────────────────────────────────\n  GPT-6.2 Sol low", status.Finished},
+		{"ordinary question and bullets are not a block", "› Explain this\n\n▸ Worked for 1s • 8:35 PM\n\n• Is `?` punctuation useful?\n\n  • This is ordinary prose.\n  • It is not a question block.\n\n• Done.\n\n────────────────────────────────\n› Ask Codex to do anything\n────────────────────────────────\n  GPT-6.2 Sol low", status.Finished},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, ok := engine.Match("codex", tc.pane); !ok || got != tc.want {
+				t.Fatalf("Match = %q, %v; want %q, true", got, ok, tc.want)
 			}
 		})
 	}

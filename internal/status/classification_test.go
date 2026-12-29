@@ -49,3 +49,91 @@ func TestTypingHold(t *testing.T) {
 		})
 	}
 }
+
+func TestTurnQuestion(t *testing.T) {
+	question := `(?m)^\? [^\n]+\n[ \t]*\n  • [^\n]+(?:\n  • [^\n]+)+`
+	newEngine := func(pattern string) *Engine {
+		t.Helper()
+		engine, err := NewEngine(config.Config{CLIs: map[string]config.CLI{
+			"agent": {
+				ActivityCutoff: `(?m)^› Ask`,
+				TurnEnd:        `(?m)^▸ Worked for [^\n]+$`,
+				TurnQuestion:   pattern,
+				MessageStart:   `^• `,
+				ChromeLine:     `^\s*─*\s*$|^▸ Worked for .*$`,
+				UserEcho:       `^› `,
+			},
+		}})
+		if err != nil {
+			t.Fatalf("NewEngine: %v", err)
+		}
+		return engine
+	}
+	asyncPane := "› request an async question\n▸ Worked for 1s • 1:00 PM\n\n? Choose a color?\n\n  • Blue\n  • Green\n\n• Asked the question\n\n────────────\n› Ask\n────────────"
+	asyncLines := []string{"› request an async question", "▸ Worked for 1s • 1:00 PM", "", "? Choose a color?", "", "  • Blue", "  • Green", "", "• Asked the question"}
+	if !newEngine(question).tools["agent"].turnEndHeadsReply(asyncLines, 1) {
+		t.Fatal("turnEndHeadsReply did not recognize the configured question block after the turn header")
+	}
+	for _, tc := range []struct {
+		name    string
+		pattern string
+		pane    string
+		want    string
+	}{
+		{"configured question block waits", question, asyncPane, Waiting},
+		{"configured pattern miss keeps finished", question, "› request\n▸ Worked for 1s • 1:00 PM\n\n• Is `?` punctuation useful?\n• Done.\n\n────────────\n› Ask\n────────────", Finished},
+		{"old question before latest prompt does not wait", question, "› first request\n? Choose?\n\n  • Blue\n  • Green\n• Asked\n› answer\n▸ Worked for 1s • 1:00 PM\n\n• Received the answer.\n\n────\n› Ask\n────", Finished},
+		{"old question block before newer completed turn does not wait", question, "› first request\n▸ Worked for 1s • 1:00 PM\n\n? Choose a color?\n\n  • Blue\n  • Green\n• Asked the question\n› Blue\n▸ Worked for 2s • 1:01 PM\n\n• The color is blue.\n\n────\n› Ask\n────", Finished},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			engine := newEngine(tc.pattern)
+			if got, ok := engine.Match("agent", tc.pane); !ok || got != tc.want {
+				t.Fatalf("Match = %q, %v; want %q, true", got, ok, tc.want)
+			}
+		})
+	}
+
+	engine := newEngine("")
+	lines := []string{"› request an async question", "▸ Worked for 1s • 1:00 PM", "", "? Choose a color?", "", "  • Blue", "  • Green", "• Asked the question"}
+	if engine.tools["agent"].turnEndHeadsReply(lines, 1) {
+		t.Fatal("turnEndHeadsReply treated an unconfigured question block as a reply head")
+	}
+}
+
+func TestTurnEndedStateTurnQuestion(t *testing.T) {
+	question := `(?m)^\? [^\n]+\n[ \t]*\n  • [^\n]+(?:\n  • [^\n]+)+`
+	newEngine := func(pattern string) *Engine {
+		t.Helper()
+		engine, err := NewEngine(config.Config{CLIs: map[string]config.CLI{
+			"agent": {
+				ActivityCutoff: `(?m)^› Ask`,
+				TurnEnd:        `(?m)^▸ Worked for [^\n]+$`,
+				TurnQuestion:   pattern,
+				ChromeLine:     `^\s*─*\s*$|^▸ Worked for .*$`,
+				UserEcho:       `^› `,
+			},
+		}})
+		if err != nil {
+			t.Fatalf("NewEngine: %v", err)
+		}
+		return engine
+	}
+	for _, tc := range []struct {
+		name    string
+		pattern string
+		region  string
+		want    string
+	}{
+		{"configured block waits without turn end", question, "› request_user_input_async\n\n? Choose a color?\n\n  • Blue\n  • Green\n\n• Async question started\n", Waiting},
+		{"configured block waits below trailing separator", question, "› request_user_input_async\n▸ Worked for 4s • 8:31 PM\n\n? Choose a color?\n\n  • Blue\n  • Green\n\n• Async question started\n\n────────────\n", Waiting},
+		{"unconfigured block keeps prior finished behavior", "", "› request_user_input_async\n\n? Choose a color?\n\n  • Blue\n  • Green\n\n• Async question started\n", Finished},
+		{"older block after answer does not wait", question, "› request_user_input_async\n? Choose a color?\n\n  • Blue\n  • Green\n• Asked\n› Blue\n▸ Worked for 1s • 1:00 PM\n• Thanks, you prefer blue.\n", Finished},
+		{"older block after skip does not wait", question, "› request_user_input_async\n? Choose a color?\n\n  • Blue\n  • Green\n• Asked\n› Skip this question and reply done.\n▸ Worked for 1s • 1:00 PM\n• Skipped\n", Finished},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := newEngine(tc.pattern).TurnEndedState("agent", tc.region); got != tc.want {
+				t.Fatalf("TurnEndedState = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

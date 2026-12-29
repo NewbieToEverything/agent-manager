@@ -45,6 +45,7 @@ type toolRules struct {
 	activityCutoff *regexp.Regexp
 	inputPrefix    *regexp.Regexp
 	turnEnd        *regexp.Regexp
+	turnQuestion   *regexp.Regexp
 	chromeLine     *regexp.Regexp
 	chromeBlock    *regexp.Regexp
 	blockedLine    *regexp.Regexp
@@ -97,6 +98,7 @@ func NewEngine(cfg config.Config) (*Engine, error) {
 			{tool.ActivityCutoff, &tr.activityCutoff},
 			{tool.InputPrefix, &tr.inputPrefix},
 			{tool.TurnEnd, &tr.turnEnd},
+			{tool.TurnQuestion, &tr.turnQuestion},
 			{tool.ChromeLine, &tr.chromeLine},
 			{tool.ChromeBlock, &tr.chromeBlock},
 			{tool.BlockedLine, &tr.blockedLine},

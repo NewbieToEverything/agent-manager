@@ -308,7 +308,7 @@ func (tr toolRules) turnEndHeadsReply(lines []string, end int) bool {
 	if composerRule(marker) || !tr.chromeLine.MatchString(marker) {
 		return false
 	}
-	for _, raw := range lines[end+1:] {
+	for i, raw := range lines[end+1:] {
 		line := strings.TrimRight(raw, " \t")
 		if strings.TrimSpace(line) == "" || tr.chromeLine.MatchString(line) {
 			continue
@@ -316,7 +316,7 @@ func (tr toolRules) turnEndHeadsReply(lines []string, end int) bool {
 		if tr.inputRow(line) {
 			return false
 		}
-		return tr.messageStart.MatchString(line)
+		return tr.messageStart.MatchString(line) || tr.turnQuestion != nil && tr.turnQuestion.MatchString(strings.Join(lines[end+1+i:], "\n"))
 	}
 	return false
 }
@@ -388,6 +388,9 @@ func (tr toolRules) turnState(pane string) (string, bool) {
 		if tr.inputRowAfter(lines, lastEnd) >= 0 {
 			return "", false
 		}
+		if tr.turnQuestion != nil && tr.turnQuestion.MatchString(strings.Join(lines[lastEnd+1:], "\n")) {
+			return Waiting, true
+		}
 		if strings.Contains(lines[last], "?") {
 			return Waiting, true
 		}
@@ -395,6 +398,12 @@ func (tr toolRules) turnState(pane string) (string, bool) {
 	}
 	if !tr.turnIsNewest(lines[lastEnd+1:]) {
 		return "", false
+	}
+	if tr.turnQuestion != nil {
+		start := tr.lastEchoIndex(lines) + 1
+		if start < lastEnd && tr.turnQuestion.MatchString(strings.Join(lines[start:lastEnd], "\n")) {
+			return Waiting, true
+		}
 	}
 	question := lastContentIndex(lines, lastEnd-1, nil)
 	if question >= 0 && strings.Contains(lines[question], "?") {
@@ -436,6 +445,15 @@ func (e *Engine) TurnEndedState(tool, region string) string {
 	}
 	lines := strings.Split(region, "\n")
 	last := lastContentIndex(lines, len(lines)-1, tr.chromeLine)
+	if tr.turnQuestion != nil {
+		start := tr.lastEchoIndex(lines) + 1
+		if lastEnd := tr.lastTurnEndIndex(lines); last >= 0 && last > lastEnd && lastEnd+1 > start {
+			start = lastEnd + 1
+		}
+		if start < len(lines) && tr.turnQuestion.MatchString(strings.Join(lines[start:], "\n")) {
+			return Waiting
+		}
+	}
 	if last >= 0 && strings.Contains(lines[last], "?") {
 		return Waiting
 	}

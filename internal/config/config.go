@@ -103,9 +103,11 @@ type CLI struct {
 	DefaultStatus  string   `toml:"default_status"`
 	ActivityCutoff string   `toml:"activity_cutoff"`
 	TurnEnd        string   `toml:"turn_end"`
-	ChromeLine     string   `toml:"chrome_line"`
-	BlockedLine    string   `toml:"blocked_line"`
-	TrailingNote   string   `toml:"trailing_note"`
+	// TurnQuestion marks a question block in a turn that has already ended.
+	TurnQuestion string `toml:"turn_question"`
+	ChromeLine   string `toml:"chrome_line"`
+	BlockedLine  string `toml:"blocked_line"`
+	TrailingNote string `toml:"trailing_note"`
 	// ChromeBlock marks a row that owns the rows drawn under it, up to the
 	// next blank row. Prompt echoes also own deeper-indented rows across
 	// blank paragraphs. Quotes step over the whole block.

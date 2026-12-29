@@ -21,6 +21,7 @@ activity_cutoff = "(?m)^›"
 # heads the final reply with "▸ Worked for 39s • 13:55"; releases before
 # 0.154 drew a "─ Worked for 12s ─" or bare divider instead
 turn_end = "(?m)^(?:─+ Worked for [\\dhms. ]+─+|─+|(?:  |▸ )(?:Worked for (?:<1s|[\\dhms ]+) [·•] )?(?:done )?(?:[A-Z][a-z]{2} \\d{1,2}(?:, \\d{4})? at )?\\d{1,2}:\\d{2}(?: [AP]M)?(?: [·•] (?:Local tools: |Inference: |WebSocket: |Streams?: |\\d+ events received |Responses API |TTFT: |TBT: )[^\\n]*)?)$"
+turn_question = "(?m)^\\? [^\\n]+\\n[ \\t]*\\n  • [^\\n]+(?:\\n  • [^\\n]+)+"
 # hint rows (usage warning, tip, scroll and copy notices) sit right-aligned
 # between the transcript and the composer; a background terminal still open
 # after the turn adds its own row there; 0.179's summary header also sits
