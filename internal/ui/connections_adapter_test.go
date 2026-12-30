@@ -290,6 +290,23 @@ func TestQuickBarRefusesAShellOnAConnection(t *testing.T) {
 	}
 }
 
+// A spawn on a connection takes no environment profile, so the bar must not
+// offer one it would drop.
+func TestQuickBarOffersNoEnvironmentInARemoteGroup(t *testing.T) {
+	m := connectedModel(t, &fakeSSH{})
+	defineEnvs(t, m, "team")
+	m.applyCmd(t, m.refreshCmd())
+	m.rail.Focus(boxGroup)
+	m.openQuickMode()
+	if view := m.viewQuickBar(120, 10); strings.Contains(view, "env") {
+		t.Fatalf("the bar offers an environment on a connection: %q", view)
+	}
+	m.handleQuickKey(tea.KeyMsg{Type: tea.KeyCtrlG})
+	if want := "env: profiles apply to sessions on this machine"; m.errBar.text != want {
+		t.Fatalf("status = %q, want %q", m.errBar.text, want)
+	}
+}
+
 func TestQuickBarSpawnsInARemoteGroup(t *testing.T) {
 	fake := &fakeSSH{}
 	m := connectedModel(t, fake)

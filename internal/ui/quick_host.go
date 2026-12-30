@@ -19,7 +19,7 @@ func (h quickBarHost) Prompt() spawn.Prompt {
 
 func (h quickBarHost) Target() (uiquick.Target, bool) {
 	if row, ok := h.m.remoteQuickTarget(); ok {
-		return uiquick.Target{Group: row.Group, IsGroup: row.Kind != uiconnections.SessionRow}, true
+		return uiquick.Target{Group: row.Group, IsGroup: row.Kind != uiconnections.SessionRow, Remote: true}, true
 	}
 	entry, ok := h.m.selectedRow()
 	if !ok {
