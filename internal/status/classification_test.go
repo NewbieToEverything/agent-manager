@@ -137,3 +137,18 @@ func TestTurnEndedStateTurnQuestion(t *testing.T) {
 		})
 	}
 }
+
+func TestTurnEndedStateTurnQuestionWithoutTurnEnd(t *testing.T) {
+	engine, err := NewEngine(config.Config{CLIs: map[string]config.CLI{
+		"agent": {
+			TurnQuestion: `(?m)^\? [^\n]+\n[ \t]*\n  • [^\n]+(?:\n  • [^\n]+)+`,
+		},
+	}})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	region := "? Choose a color?\n\n  • Blue\n  • Green\n\nQuestion started"
+	if got := engine.TurnEndedState("agent", region); got != Waiting {
+		t.Fatalf("TurnEndedState = %q, want %q", got, Waiting)
+	}
+}

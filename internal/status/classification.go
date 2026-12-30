@@ -447,7 +447,11 @@ func (e *Engine) TurnEndedState(tool, region string) string {
 	last := lastContentIndex(lines, len(lines)-1, tr.chromeLine)
 	if tr.turnQuestion != nil {
 		start := tr.lastEchoIndex(lines) + 1
-		if lastEnd := tr.lastTurnEndIndex(lines); last >= 0 && last > lastEnd && lastEnd+1 > start {
+		lastEnd := -1
+		if tr.turnEnd != nil {
+			lastEnd = tr.lastTurnEndIndex(lines)
+		}
+		if last >= 0 && last > lastEnd && lastEnd+1 > start {
 			start = lastEnd + 1
 		}
 		if start < len(lines) && tr.turnQuestion.MatchString(strings.Join(lines[start:], "\n")) {
