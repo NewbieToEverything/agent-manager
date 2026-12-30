@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/YoanWai/agent-manager/internal/store"
@@ -42,7 +41,7 @@ func runPromptsList(out io.Writer, args []string, configDir string) error {
 	if _, err := parseCommand(out, set, args, 0, 0); err != nil {
 		return err
 	}
-	st, err := openPromptStore(configDir)
+	st, err := openSettingsStore(configDir)
 	if err != nil {
 		return err
 	}
@@ -67,7 +66,7 @@ func runPromptsAdd(out io.Writer, args []string, configDir string) error {
 	if err != nil {
 		return err
 	}
-	st, err := openPromptStore(configDir)
+	st, err := openSettingsStore(configDir)
 	if err != nil {
 		return err
 	}
@@ -93,7 +92,7 @@ func runPromptsRm(out io.Writer, args []string, configDir string) error {
 	if err != nil {
 		return err
 	}
-	st, err := openPromptStore(configDir)
+	st, err := openSettingsStore(configDir)
 	if err != nil {
 		return err
 	}
@@ -106,8 +105,4 @@ func runPromptsRm(out io.Writer, args []string, configDir string) error {
 		return fmt.Errorf("saved prompt %q does not exist", operands[0])
 	}
 	return emit(out, *asJSON, savedPromptRecord{Name: operands[0]}, "removed "+operands[0])
-}
-
-func openPromptStore(configDir string) (*store.Store, error) {
-	return store.Open(filepath.Join(configDir, "state.db"))
 }
