@@ -126,6 +126,32 @@ func TestTurnEndHeadsReplyKeepsActiveWorkingSignal(t *testing.T) {
 	}
 }
 
+func TestTurnEndHeadsReplyIgnoresQuestionAfterReplyHead(t *testing.T) {
+	engine, err := NewEngine(config.Config{CLIs: map[string]config.CLI{
+		"agent": {
+			TurnEnd:      `(?m)^▸ Worked for [^\n]+$`,
+			TurnQuestion: `(?m)^\? [^\n]+\n[ \t]*\n  • [^\n]+(?:\n  • [^\n]+)+`,
+			MessageStart: `^• `,
+			ChromeLine:   `^▸ Worked for .*$`,
+		},
+	}})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	lines := []string{
+		"▸ Worked for 1s • 1:00 PM",
+		"Completed response without a message marker.",
+		"",
+		"? Choose a color?",
+		"",
+		"  • Blue",
+		"  • Green",
+	}
+	if engine.tools["agent"].turnEndHeadsReply(lines, 0) {
+		t.Fatal("turnEndHeadsReply treated a later question block as the reply head")
+	}
+}
+
 func TestTurnEndedStateTurnQuestion(t *testing.T) {
 	question := `(?m)^\? [^\n]+\n[ \t]*\n  • [^\n]+(?:\n  • [^\n]+)+`
 	newEngine := func(pattern string) *Engine {
