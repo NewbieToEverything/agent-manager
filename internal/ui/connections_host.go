@@ -196,6 +196,7 @@ func (m *Model) remoteContentLines(width, height int) ([]contentLine, bool) {
 	}
 	lines, ok := m.ssh.Content(row, width, height, uiconnections.Look{
 		StatusGlyph: m.glyphs().StatusGlyph,
+		Inbox:       func(count int) string { return inboxBadge(m.glyphs(), count) },
 		Prompt:      func() string { return m.listGlyph(keybind.Prompt) },
 	})
 	if !ok {

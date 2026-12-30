@@ -37,9 +37,11 @@ func (c *Connections) Selected(selection uirail.Selection) (Row, bool) {
 }
 
 // Look is what the rows paint with that lives outside this package: the
-// glyph a status is marked with and the list key that starts an agent.
+// glyph a status is marked with, the badge for waiting messages, and the
+// list key that starts an agent.
 type Look struct {
 	StatusGlyph func(status string) string
+	Inbox       func(count int) string
 	Prompt      func() string
 }
 
@@ -58,7 +60,7 @@ func (c *Connections) Content(row Row, width, height int, look Look) ([]Line, bo
 			uitheme.SubtleStyle().Render("  on ") + lipgloss.NewStyle().Foreground(uitheme.ColorRemote()).Render(row.Host)}
 		body = []string{uitheme.MutedStyle().Render("press " + look.Prompt() + " to start an agent here")}
 	default:
-		head = c.sessionDetail(row, inner, look.StatusGlyph)
+		head = c.sessionDetail(row, inner, look)
 		body = c.Preview.Screen(inner, height-len(head)-1, ScreenView{Err: uitheme.ErrStyle(), Muted: uitheme.MutedStyle(), ExpandTabs: uipreview.ExpandTabs})
 	}
 	var lines []Line
@@ -111,18 +113,21 @@ func (c *Connections) connectionDetail(host string, width int) []string {
 	return lines
 }
 
-func (c *Connections) sessionDetail(row Row, width int, glyph func(string) string) []string {
+func (c *Connections) sessionDetail(row Row, width int, look Look) []string {
 	state := row.Status
 	if row.Archived {
 		state = "archived"
 	}
 	tint := lipgloss.NewStyle().Foreground(StatusColor(row.Status))
 	name := lipgloss.NewStyle().Foreground(uitheme.ColorBright()).Bold(true).Render(presentation.EscapeControlsInline(row.Name))
+	if row.Queued > 0 {
+		name = look.Inbox(row.Queued) + " " + name
+	}
 	host := lipgloss.NewStyle().Foreground(uitheme.ColorRemote()).Render(row.Host)
 	group := lipgloss.NewStyle().Foreground(uitheme.ColorAccent2()).Render(presentation.EscapeControlsInline(uiframe.DisplayGroup(row.Group)))
 	return []string{
 		uipreview.FitColumns([]string{name + uitheme.SubtleStyle().Render("  on ") + host, name},
-			[]string{tint.Render(glyph(row.Status) + " " + presentation.EscapeControlsInline(StatusLabel(state)))}, width),
+			[]string{tint.Render(look.StatusGlyph(row.Status) + " " + presentation.EscapeControlsInline(StatusLabel(state)))}, width),
 		uipreview.FactRow(factLabel("group"), uipreview.PlainValue(group), "", width),
 	}
 }

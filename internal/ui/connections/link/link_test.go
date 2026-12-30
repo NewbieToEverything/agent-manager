@@ -182,6 +182,23 @@ func TestRailHostsNameTheTrouble(t *testing.T) {
 	}
 }
 
+// The inbox badge on a host's row and in its detail reads the count the
+// host's snapshot sent.
+func TestAHostsQueuedMessagesReachItsRows(t *testing.T) {
+	state := listedState(t, &ssh{})
+	state.Refreshed("box", state.Gen(), Facts(remote.HostState{OK: true, Snapshot: sessioncmd.Snapshot{
+		Sessions: []sessioncmd.Session{{ID: "s1", Name: "api", Status: "working", Queued: 2}, {ID: "s2", Name: "web", Status: "idle"}},
+	}}))
+	sessions := state.RailHosts()[0].Sessions
+	if len(sessions) != 2 || sessions[0].Queued != 2 || sessions[1].Queued != 0 {
+		t.Fatalf("rail sessions = %+v", sessions)
+	}
+	row, ok := state.Row(uirail.Selection{Kind: uirail.SessionRow, Host: "box", SessionID: "s1"})
+	if !ok || row.Queued != 2 {
+		t.Fatalf("row = %+v, found %v", row, ok)
+	}
+}
+
 // A remote row's copy menu offers the branch and conversation id the host
 // reported.
 func TestRailHostsCarryTheCopyMenuValues(t *testing.T) {

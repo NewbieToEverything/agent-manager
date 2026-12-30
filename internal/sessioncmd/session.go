@@ -32,6 +32,7 @@ type Session struct {
 	AgentSessionID string `json:"agent_session_id,omitempty" jsonschema:"the agent CLI's own id for the conversation this session holds, once known"`
 	SpawnedBy      string `json:"spawned_by,omitempty" jsonschema:"id of the session that created this Manager session, when recorded"`
 	Self           bool   `json:"self" jsonschema:"whether this row is the calling session itself"`
+	Queued         int    `json:"queued,omitempty" jsonschema:"messages from other agents waiting to be typed in once this session is at rest; set in session lists"`
 	Warning        string `json:"warning,omitempty" jsonschema:"set when the session started without the agent-manager tools because registering them timed out; it registers again on the next launch"`
 }
 
@@ -154,13 +155,19 @@ func (s *Sessions) List(sessionID string, includeArchived bool) ([]Session, erro
 	if err != nil {
 		return nil, err
 	}
+	queued, err := runtime.store.QueuedCounts()
+	if err != nil {
+		return nil, err
+	}
 	sessions := make([]Session, 0)
 	for _, sess := range stored {
 		if runtime.cfg.IsTool(sess.Tool) {
 			continue
 		}
 		pane, running := panes[sess.ID]
-		sessions = append(sessions, sessionRow(sess, running, sess.ID == sessionID, pane.Path))
+		row := sessionRow(sess, running, sess.ID == sessionID, pane.Path)
+		row.Queued = queued[sess.ID]
+		sessions = append(sessions, row)
 	}
 	return sessions, nil
 }

@@ -45,6 +45,10 @@ func (s *Sessions) Snapshot(sessionID string) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
+	queued, err := runtime.store.QueuedCounts()
+	if err != nil {
+		return Snapshot{}, err
+	}
 	names := make(map[string]string, len(stored))
 	for _, sess := range stored {
 		names[sess.ID] = sess.Name
@@ -62,7 +66,9 @@ func (s *Sessions) Snapshot(sessionID string) (Snapshot, error) {
 			snapshot.Terminals = append(snapshot.Terminals, terminalRow(sess, running, names[sess.ParentID], pane.Path))
 			continue
 		}
-		snapshot.Sessions = append(snapshot.Sessions, sessionRow(sess, running, sess.ID == sessionID, pane.Path))
+		row := sessionRow(sess, running, sess.ID == sessionID, pane.Path)
+		row.Queued = queued[sess.ID]
+		snapshot.Sessions = append(snapshot.Sessions, row)
 	}
 	return snapshot, nil
 }
