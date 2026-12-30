@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/YoanWai/agent-manager/internal/store"
 )
@@ -34,6 +35,16 @@ func transferArgs(out io.Writer, usage string, args []string) (store.Configurati
 	set.BoolVar(&sections.Presets, "presets", false, "include session presets")
 	set.BoolVar(&sections.Groups, "groups", false, "include groups in their saved order")
 	set.BoolVar(&sections.Connections, "connections", false, "include SSH connections")
+	// The shared parser accepts dash-prefixed prose. Here a typo would
+	// become a filename, possibly exporting every section into it.
+	for _, arg := range args {
+		if arg == "--" || arg == "-h" || arg == "--help" {
+			break
+		}
+		if arg != "-" && strings.HasPrefix(arg, "-") && !namesFlag(set, arg) {
+			return sections, "", fmt.Errorf("unknown flag %q (use -- before a literal filename); usage: agent-manager %s", arg, usage)
+		}
+	}
 	operands, err := parseCommand(out, set, args, 0, 1)
 	if err != nil {
 		if errors.Is(err, ErrUsageShown) {

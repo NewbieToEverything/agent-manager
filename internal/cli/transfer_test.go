@@ -72,6 +72,48 @@ func TestExportImportFilesAndStreams(t *testing.T) {
 	}
 }
 
+func TestTransferRejectsMisspelledFlagsBeforeOpeningFiles(t *testing.T) {
+	t.Chdir(t.TempDir())
+	dir := filepath.Join(t.TempDir(), "profile")
+	for _, args := range [][]string{
+		{"--setings"}, {"--setings", "--groups"}, {"--groups", "--setings"},
+		{"-setings"}, {"--setings=true"}, {"--setings", "--"},
+	} {
+		var out, warnings bytes.Buffer
+		if err := runExport(&out, &warnings, sampleSpecs, args, dir); err == nil || !strings.Contains(err.Error(), "setings") {
+			t.Fatalf("export %q: %v", args, err)
+		}
+		if err := runImport(&out, nil, sampleSpecs, args, dir); err == nil || !strings.Contains(err.Error(), "setings") || errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("import %q: %v", args, err)
+		}
+		if out.Len() != 0 || warnings.Len() != 0 {
+			t.Fatalf("%q: unexpected output %q, warnings %q", args, &out, &warnings)
+		}
+	}
+	if files, err := os.ReadDir("."); err != nil || len(files) != 0 {
+		t.Fatalf("unexpected export files: %v, %v", files, err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("invalid option touched profile: %v", err)
+	}
+}
+
+func TestTransferLiteralPathAndStream(t *testing.T) {
+	t.Chdir(t.TempDir())
+	source, target := t.TempDir(), t.TempDir()
+	testenv.Must(t, settingsStore(t, source).SetEditor("code"))
+	args := []string{"--settings", "--", "--setings"}
+	testenv.Must(t, runExport(io.Discard, io.Discard, sampleSpecs, args, source))
+	testenv.Must(t, runImport(io.Discard, nil, sampleSpecs, args, target))
+	for _, args := range [][]string{{"--settings", "-"}, {"-", "--settings"}, {"--settings=true"}} {
+		var out bytes.Buffer
+		testenv.Must(t, runExport(&out, io.Discard, sampleSpecs, args, target))
+		if !json.Valid(out.Bytes()) || !strings.Contains(out.String(), "code") {
+			t.Fatalf("export %q: %s", args, &out)
+		}
+	}
+}
+
 func TestTransferSectionSelection(t *testing.T) {
 	source := t.TempDir()
 	st := settingsStore(t, source)
