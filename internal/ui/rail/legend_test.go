@@ -73,6 +73,40 @@ func TestRootLegendOnlyOffersApplicableActions(t *testing.T) {
 	}
 }
 
+func TestRemoteLegendActionsByView(t *testing.T) {
+	model := rail.New(nil)
+	ctx := rail.LegendContext{ListKeys: keybind.DefaultList()}
+	for _, tc := range []struct {
+		name             string
+		row              rail.RemoteRow
+		active, archived []string
+	}{
+		{"connection", rail.RemoteRow{Kind: rail.ConnectionRow}, []string{"quick prompt mode", "terminal"}, nil},
+		{"group", rail.RemoteRow{Kind: rail.GroupRow}, []string{"quick prompt mode", "terminal"}, nil},
+		{"agent", rail.RemoteRow{Kind: rail.SessionRow}, []string{"quick prompt mode", "attach over SSH", "kill", "archive"}, []string{"attach over SSH", "restore"}},
+		{"exited agent", rail.RemoteRow{Kind: rail.SessionRow, Dead: true}, []string{"kill", "revive", "archive"}, []string{"restore"}},
+		{"shell", rail.RemoteRow{Kind: rail.SessionRow, Terminal: true}, []string{"attach over SSH", "close"}, []string{"attach over SSH"}},
+		{"exited shell", rail.RemoteRow{Kind: rail.SessionRow, Terminal: true, Dead: true}, []string{"close"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, archived := range []bool{false, true} {
+				legend := model.RemoteLegendInView(ctx, tc.row, false, archived)
+				want := tc.active
+				if archived {
+					want = tc.archived
+				}
+				for _, label := range []string{"quick prompt mode", "terminal", "attach over SSH", "kill", "close", "revive", "archive", "restore"} {
+					match := func(pair [2]string) bool { return pair[1] == label }
+					got := slices.ContainsFunc(legend.Leads, match) || slices.ContainsFunc(legend.Pairs, match)
+					if got != slices.Contains(want, label) {
+						t.Errorf("archived=%v: %q present=%v, want actions %v", archived, label, got, want)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestRemoteLegendOffersDeleteOnAnAgentOnly(t *testing.T) {
 	model := rail.New(nil)
 	ctx := rail.LegendContext{ListKeys: keybind.DefaultList()}

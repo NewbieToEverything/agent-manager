@@ -358,8 +358,10 @@ func (m *Model) legendReference() [][]legendSection {
 	}
 	for _, row := range []uirail.RemoteRow{
 		{Kind: uirail.ConnectionRow},
+		// A live row offers attach and a dead agent offers revive instead.
+		{Kind: uirail.SessionRow, Host: widestHost},
 		{Kind: uirail.SessionRow, Host: widestHost, Dead: true},
-		{Kind: uirail.SessionRow, Host: widestHost, Terminal: true, Dead: true},
+		{Kind: uirail.SessionRow, Host: widestHost, Terminal: true},
 	} {
 		for _, archived := range []bool{false, true} {
 			remote := legendOf(m.rail.RemoteLegendInView(ctx, row, true, archived))

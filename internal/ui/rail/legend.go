@@ -281,14 +281,21 @@ func (m Model) RemoteLegend(ctx LegendContext, row RemoteRow, collapsed bool) Le
 	if collapsed {
 		fold = "unfold"
 	}
-	leads := [][2]string{ctx.quickModeLead()}
+	var leads [][2]string
+	var terminalKey, killKey string
+	if !m.showArchived {
+		terminalKey, killKey = k(keybind.Terminal), k(keybind.Kill)
+		if !row.Terminal && !row.Dead {
+			leads = boundPairs([][2]string{ctx.quickModeLead()})
+		}
+	}
 	switch row.Kind {
 	case ConnectionRow:
 		return Legend{Title: "SSH connection", Leads: leads, Pairs: boundPairs([][2]string{
-			{k(keybind.Open), fold}, {k(keybind.Terminal), "terminal"}, {k(keybind.NewGroup), "group"}, {k(keybind.Rename), "edit"}, {k(keybind.Delete), "remove"},
+			{k(keybind.Open), fold}, {terminalKey, "terminal"}, {k(keybind.NewGroup), "group"}, {k(keybind.Rename), "edit"}, {k(keybind.Delete), "remove"},
 		})}
 	case GroupRow:
-		pairs := [][2]string{{k(keybind.Open), fold}, {k(keybind.Terminal), "terminal"}, {k(keybind.NewGroup), "group"}, {k(keybind.Rename), "rename"}}
+		pairs := [][2]string{{k(keybind.Open), fold}, {terminalKey, "terminal"}, {k(keybind.NewGroup), "group"}, {k(keybind.Rename), "rename"}}
 		if !m.showArchived {
 			pairs = append(pairs, [2]string{k(keybind.Delete), "delete"})
 		}
@@ -296,19 +303,20 @@ func (m Model) RemoteLegend(ctx LegendContext, row RemoteRow, collapsed bool) Le
 	}
 	title, kill := "Session", "kill"
 	if row.Terminal {
-		title, kill, leads = "Shell", "close", nil
+		title, kill = "Shell", "close"
 	}
-	pairs := [][2]string{{k(keybind.Open, keybind.Attach), "attach over SSH"}, {k(keybind.Kill), kill}, {k(keybind.Rename), "rename"}, {k(keybind.CopyReply), "copy"}}
+	var attachKey string
+	if !row.Dead {
+		attachKey = k(keybind.Open, keybind.Attach)
+	}
+	pairs := [][2]string{{attachKey, "attach over SSH"}, {killKey, kill}, {k(keybind.Rename), "rename"}, {k(keybind.CopyReply), "copy"}}
 	if !row.Terminal {
 		pairs = append(pairs, [2]string{k(keybind.Delete), "delete"})
+		if row.Dead && !m.showArchived {
+			pairs = append(pairs, [2]string{k(keybind.Revive), "revive"})
+		}
+		pairs = append(pairs, [2]string{k(keybind.Move), "move"}, m.archiveRestoreLegend(ctx))
 	}
-	if row.Dead {
-		pairs = append(pairs, [2]string{k(keybind.Revive), "revive"})
-	}
-	if !row.Terminal {
-		pairs = append(pairs, [2]string{k(keybind.Move), "move"})
-	}
-	pairs = append(pairs, m.archiveRestoreLegend(ctx))
 	return Legend{Title: title + " on " + row.Host, Leads: leads, Pairs: boundPairs(pairs)}
 }
 

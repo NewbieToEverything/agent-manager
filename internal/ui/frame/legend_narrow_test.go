@@ -55,7 +55,7 @@ func narrowConnectionTier() legendSection {
 
 func narrowRemoteShellTier() legendSection {
 	return legendSection{Title: "Shell on build-host", Pairs: [][2]string{
-		{"↵/A", "attach over SSH"}, {"x", "close"}, {"v", "revive"}, {"a", "archive"},
+		{"↵/A", "attach over SSH"}, {"x", "close"}, {"r", "rename"}, {"y", "copy"},
 	}}
 }
 
