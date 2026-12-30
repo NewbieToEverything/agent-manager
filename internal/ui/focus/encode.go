@@ -13,41 +13,45 @@ func init() {
 		namedKeys[tea.KeyType(i)] = "C-" + string(rune('a'+i-1))
 	}
 	for keyType, name := range map[tea.KeyType]string{
-		tea.KeyEnter:      "Enter",
-		tea.KeyTab:        "Tab",
-		tea.KeyShiftTab:   "BTab",
-		tea.KeyBackspace:  "BSpace",
-		tea.KeyEsc:        "Escape",
-		tea.KeyUp:         "Up",
-		tea.KeyDown:       "Down",
-		tea.KeyLeft:       "Left",
-		tea.KeyRight:      "Right",
-		tea.KeyShiftUp:    "S-Up",
-		tea.KeyShiftDown:  "S-Down",
-		tea.KeyShiftLeft:  "S-Left",
-		tea.KeyShiftRight: "S-Right",
-		tea.KeyCtrlUp:     "C-Up",
-		tea.KeyCtrlDown:   "C-Down",
-		tea.KeyCtrlLeft:   "C-Left",
-		tea.KeyCtrlRight:  "C-Right",
-		tea.KeyHome:       "Home",
-		tea.KeyEnd:        "End",
-		tea.KeyPgUp:       "PPage",
-		tea.KeyPgDown:     "NPage",
-		tea.KeyDelete:     "DC",
-		tea.KeyInsert:     "IC",
-		tea.KeyF1:         "F1",
-		tea.KeyF2:         "F2",
-		tea.KeyF3:         "F3",
-		tea.KeyF4:         "F4",
-		tea.KeyF5:         "F5",
-		tea.KeyF6:         "F6",
-		tea.KeyF7:         "F7",
-		tea.KeyF8:         "F8",
-		tea.KeyF9:         "F9",
-		tea.KeyF10:        "F10",
-		tea.KeyF11:        "F11",
-		tea.KeyF12:        "F12",
+		tea.KeyCtrlAt:           "C-@",
+		tea.KeyCtrlCloseBracket: "C-]",
+		tea.KeyCtrlCaret:        "C-^",
+		tea.KeyCtrlUnderscore:   "C-_",
+		tea.KeyEnter:            "Enter",
+		tea.KeyTab:              "Tab",
+		tea.KeyShiftTab:         "BTab",
+		tea.KeyBackspace:        "BSpace",
+		tea.KeyEsc:              "Escape",
+		tea.KeyUp:               "Up",
+		tea.KeyDown:             "Down",
+		tea.KeyLeft:             "Left",
+		tea.KeyRight:            "Right",
+		tea.KeyShiftUp:          "S-Up",
+		tea.KeyShiftDown:        "S-Down",
+		tea.KeyShiftLeft:        "S-Left",
+		tea.KeyShiftRight:       "S-Right",
+		tea.KeyCtrlUp:           "C-Up",
+		tea.KeyCtrlDown:         "C-Down",
+		tea.KeyCtrlLeft:         "C-Left",
+		tea.KeyCtrlRight:        "C-Right",
+		tea.KeyHome:             "Home",
+		tea.KeyEnd:              "End",
+		tea.KeyPgUp:             "PPage",
+		tea.KeyPgDown:           "NPage",
+		tea.KeyDelete:           "DC",
+		tea.KeyInsert:           "IC",
+		tea.KeyF1:               "F1",
+		tea.KeyF2:               "F2",
+		tea.KeyF3:               "F3",
+		tea.KeyF4:               "F4",
+		tea.KeyF5:               "F5",
+		tea.KeyF6:               "F6",
+		tea.KeyF7:               "F7",
+		tea.KeyF8:               "F8",
+		tea.KeyF9:               "F9",
+		tea.KeyF10:              "F10",
+		tea.KeyF11:              "F11",
+		tea.KeyF12:              "F12",
 	} {
 		namedKeys[keyType] = name
 	}
@@ -75,6 +79,15 @@ func EncodeKey(msg tea.KeyMsg) (raw []byte, name string, ok bool) {
 			raw = append(raw, 0x1b)
 		}
 		return append(raw, text...), "", true
+	}
+	if msg.Type == tea.KeyCtrlBackslash {
+		// C-\ ends with a backslash, which tmux's control-mode parser rejects
+		// as a syntax error, while C-\\ types literal characters over SendRaw.
+		// Sending byte 0x1c via -H works on both transports.
+		if msg.Alt {
+			return []byte{0x1b, 0x1c}, "", true
+		}
+		return []byte{0x1c}, "", true
 	}
 	name, ok = namedKeys[msg.Type]
 	if !ok {

@@ -23,7 +23,14 @@ func TestEncodeKey(t *testing.T) {
 		{"tab-not-ctrl-i", tea.KeyMsg{Type: tea.KeyTab}, "", "Tab", true},
 		{"alt-up", tea.KeyMsg{Type: tea.KeyUp, Alt: true}, "", "M-Up", true},
 		{"pgup", tea.KeyMsg{Type: tea.KeyPgUp}, "", "PPage", true},
-		{"unnamed", tea.KeyMsg{Type: tea.KeyCtrlBackslash}, "", "", false},
+		{"ctrl-at", tea.KeyMsg{Type: tea.KeyCtrlAt}, "", "C-@", true},
+		{"ctrl-backslash", tea.KeyMsg{Type: tea.KeyCtrlBackslash}, "\x1c", "", true},
+		{"alt-ctrl-backslash", tea.KeyMsg{Type: tea.KeyCtrlBackslash, Alt: true}, "\x1b\x1c", "", true},
+		{"ctrl-close-bracket", tea.KeyMsg{Type: tea.KeyCtrlCloseBracket}, "", "C-]", true},
+		{"alt-ctrl-close-bracket", tea.KeyMsg{Type: tea.KeyCtrlCloseBracket, Alt: true}, "", "M-C-]", true},
+		{"ctrl-caret", tea.KeyMsg{Type: tea.KeyCtrlCaret}, "", "C-^", true},
+		{"ctrl-underscore", tea.KeyMsg{Type: tea.KeyCtrlUnderscore}, "", "C-_", true},
+		{"unnamed", tea.KeyMsg{Type: tea.KeyF13}, "", "", false},
 		// A bracketed paste never rides the raw-bytes path: its newlines
 		// would reach the agent as bare Enter presses and submit the prompt.
 		{"paste", tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("do it\n"), Paste: true}, "", "", false},

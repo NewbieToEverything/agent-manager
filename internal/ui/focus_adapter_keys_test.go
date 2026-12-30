@@ -13,6 +13,8 @@ import (
 
 	"github.com/YoanWai/agent-manager/clis"
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/keybind"
+	"github.com/YoanWai/agent-manager/internal/keybind/keybindtest"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/testenv"
 	"github.com/YoanWai/agent-manager/internal/testfixture"
@@ -1886,6 +1888,74 @@ func TestKillingTheFocusedSessionReportsNoLoss(t *testing.T) {
 			}
 		case <-quiet:
 			return
+		}
+	}
+}
+
+// Turning off resize or moving detach off ctrl+\ hands ctrl+], ctrl+\,
+// ctrl+^, ctrl+_ and ctrl+@ back to the focused agent without error on
+// either control mode or SendRaw.
+func TestFocusedCtrlSymbolKeysReachTheAgent(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	createSession(t, m, "focus-ctrl-symbols", t.TempDir(), "")
+	m.selectSessionRow(t, "focus-ctrl-symbols")
+	sess := railSelectedSession(m)
+
+	m.services.keys = m.services.keys.
+		With(keybind.Resize, keybind.Binding{}).
+		With(keybind.Detach, keybindtest.Binding(t, "ctrl+q"))
+	m.services.tmux.SetSessionKeys(m.services.keys)
+
+	if runtime.GOOS != "windows" {
+		m.focus.runtime.Watch = newFocusWatch(m.services.tmux, func(tea.Msg) {})
+		t.Cleanup(m.focus.runtime.Watch.Close)
+	}
+
+	updated, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	*m = *updated.(*Model)
+	m.drainEffects(t)
+	if !m.focused() {
+		t.Fatalf("after enter, screen = %v, err = %q", m.screenID(), m.errBar.text)
+	}
+	if m.focus.runtime.Watch != nil {
+		deadline := time.Now().Add(5 * time.Second)
+		for !m.focus.runtime.Watch.Serving(sess.ID) {
+			if time.Now().After(deadline) {
+				t.Fatal("control client never served the session")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	target := tmux.PaneTarget(sess.ID)
+	cases := []struct {
+		name string
+		msg  tea.KeyMsg
+		want string
+	}{
+		{"ctrl+]", tea.KeyMsg{Type: tea.KeyCtrlCloseBracket}, "send-keys -t " + target + " C-]"},
+		{"ctrl+\\", tea.KeyMsg{Type: tea.KeyCtrlBackslash}, "send-keys -t " + target + " -H 1c"},
+		{"ctrl+^", tea.KeyMsg{Type: tea.KeyCtrlCaret}, "send-keys -t " + target + " C-^"},
+		{"ctrl+_", tea.KeyMsg{Type: tea.KeyCtrlUnderscore}, "send-keys -t " + target + " C-_"},
+		{"ctrl+@", tea.KeyMsg{Type: tea.KeyCtrlAt}, "send-keys -t " + target + " C-@"},
+	}
+	for _, tc := range cases {
+		updated, _ := m.handleKey(tc.msg)
+		*m = *updated.(*Model)
+		if !m.focused() {
+			t.Fatalf("%s left focus: screen = %v", tc.name, m.screenID())
+		}
+		request, ok := focusruntime.InputRequest{}, false
+		if job := m.effects.Input.Active; job != nil {
+			request, ok = job.Request.(focusruntime.InputRequest)
+		}
+		if !ok || request.Value.Kind != focusruntime.Keys || request.Value.Command != tc.want {
+			t.Fatalf("%s queued %q (ok=%t), want %q", tc.name, request.Value.Command, ok, tc.want)
+		}
+		m.drainEffects(t)
+		if m.errBar.text != "" {
+			t.Fatalf("%s forwarding set err: %q", tc.name, m.errBar.text)
 		}
 	}
 }
