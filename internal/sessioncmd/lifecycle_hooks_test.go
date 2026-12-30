@@ -271,6 +271,39 @@ func TestLifecycleHooksRollBackTheConversationTheStartAnnounced(t *testing.T) {
 	}
 }
 
+func TestLifecycleHooksRollBackAConversationSwitchThatFailed(t *testing.T) {
+	h := newSessionHarness(t)
+	lifecycle, rec := recordingLifecycle(t, h)
+	sess := store.Session{ID: "revived", Name: "revived", Tool: "echoer", Cwd: t.TempDir(), Status: status.Dead,
+		AgentSessionID: "old-conversation", PendingInputs: []string{"original note"}}
+	testenv.Must(t, h.store.CreateSession(sess))
+	tool := lifecycle.runtime.Config.CLIs[sess.Tool]
+	tool.ResumeByIDCommand = "echo resumed {id}"
+	lifecycle.runtime.Config.CLIs[sess.Tool] = tool
+	db, err := sql.Open("sqlite", filepath.Join(h.sessions.configDir, "state.db"))
+	testenv.Must(t, err)
+	defer db.Close()
+	_, err = db.Exec(`CREATE TRIGGER refuse_switch BEFORE UPDATE OF agent_session_id ON sessions
+		WHEN NEW.agent_session_id = 'new-conversation' BEGIN SELECT RAISE(ABORT, 'switch refused'); END`)
+	testenv.Must(t, err)
+	if _, err := lifecycle.ReviveConversation(sess, PaneSize{Width: 80, Height: 24}, "new-conversation"); err == nil {
+		t.Fatal("a launch whose conversation switch failed succeeded")
+	}
+	row, err := h.store.Get(sess.ID)
+	testenv.Must(t, err)
+	if h.driver.Exists(sess.ID) || row.AgentSessionID != sess.AgentSessionID || !slices.Equal(row.PendingInputs, sess.PendingInputs) {
+		t.Fatalf("rolled back switch: conversation=%q inputs=%q", row.AgentSessionID, row.PendingInputs)
+	}
+	var got []string
+	for _, ev := range rec.Events() {
+		got = append(got, ev.Name+":"+ev.Reason+":"+ev.Session.AgentSessionID)
+	}
+	want := []string{"session_start:revive:new-conversation", "session_kill:rollback:new-conversation"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("events = %q, want %q", got, want)
+	}
+}
+
 func TestLifecycleHooksKillReportsTheStoredPreviousStatus(t *testing.T) {
 	h := newSessionHarness(t)
 	lifecycle, rec := recordingLifecycle(t, h)

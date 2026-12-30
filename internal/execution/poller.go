@@ -640,18 +640,19 @@ func (p *Runner) step(ctx context.Context) Result {
 			// The row can be claimed by the manager that can see its pane
 			// between this pass listing it and reaching here, and a status
 			// derived without that pane must not land on top of the claim.
-			stored, changed, previous, err := p.store.UpdateStatusOnSocket(sess.ID, newStatus, socket)
+			stored, changed, previous, err := p.store.UpdateStatusOnSocket(sess, newStatus, socket)
 			if err != nil {
 				return Result{Err: err}
 			}
-			if stored != "" {
-				sessions[i].Status = stored
+			if stored == "" {
+				continue // the rest we observed cannot authorize this row's end
 			}
+			sessions[i].Status = stored
 			// Managers sharing a server derive the same transition; only
 			// the one whose write moved the stored status announces it.
 			// A claim or a delivery can move the stored status while the
 			// listed row already matches, and that move is announced too.
-			if stored != "" && changed {
+			if changed {
 				var banner notify.Event
 				triggered := false
 				if newStatus != sess.Status {
@@ -803,10 +804,27 @@ func (p *Runner) afterTurnDue(sess store.Session, current string) (bool, error) 
 	if sess.AfterTurn == "" {
 		return false, nil
 	}
-	if sess.AfterTurnAt.Before(sess.LaunchTime()) {
-		return false, ignoreDeletedSession(p.store.ClearAfterTurn(sess.ID))
+	if sess.StaleAfterTurn() {
+		return false, ignoreDeletedSession(p.store.ClearStaleAfterTurn(sess))
 	}
-	return slices.Contains(status.Resting, current), nil
+	if !slices.Contains(status.Resting, current) {
+		return false, nil
+	}
+	// A vanished pane, queued launch note or busy run can defer
+	// settlement. Don't let teardown remove the report it needs.
+	msg, queued, err := p.store.HeadMessage(sess.ID)
+	if err != nil {
+		return false, err
+	}
+	if queued && !msg.SubmittedAt.IsZero() {
+		return p.settleSubmit(sess, msg, current, false)
+	}
+	// A send claimed before the stop can still record a submit. Even a
+	// dead pane must wait for that verdict or expire an abandoned claim.
+	if queued && !msg.ClaimedAt.IsZero() {
+		return false, p.reconcileInboxClaim(sess, msg)
+	}
+	return true, nil
 }
 
 const (

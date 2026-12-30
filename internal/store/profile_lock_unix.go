@@ -1,6 +1,6 @@
 //go:build unix
 
-package app
+package store
 
 import (
 	"errors"
@@ -9,10 +9,12 @@ import (
 	"syscall"
 )
 
-func tryServeLock(path string) (release func(), acquired bool, err error) {
+// TryProfileLock takes an exclusive lock until release. A competing
+// holder returns acquired=false without waiting.
+func TryProfileLock(path string) (release func(), acquired bool, err error) {
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
-		return nil, false, fmt.Errorf("open serve lock: %w", err)
+		return nil, false, fmt.Errorf("open profile lock: %w", err)
 	}
 	for {
 		err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)

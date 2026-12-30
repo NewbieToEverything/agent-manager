@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -1797,6 +1796,23 @@ func TestPendingInputWaitsForBetweenTurn(t *testing.T) {
 	}
 }
 
+func TestLaunchInputLockFailureLeavesInputUnclaimed(t *testing.T) {
+	m := buildModel(t)
+	testenv.Must(t, m.spawnSession("ready-tool", "ready-tool-abcd", t.TempDir(), "", "", true, false))
+	sess, err := m.store.Get(m.sessionRows()[0].ID)
+	testenv.Must(t, err)
+	pane := settledPane(t, m, sess.ID, "❯")
+	testenv.Must(t, os.WriteFile(m.dbPath+".locks", nil, 0o600))
+	if sent, err := m.poller.maybeSendPendingInput(sess, pane, true); sent || err == nil || !strings.Contains(err.Error(), ".locks") {
+		t.Fatalf("unusable lock directory: sent=%v err=%v", sent, err)
+	}
+	current, err := m.store.Get(sess.ID)
+	testenv.Must(t, err)
+	if len(current.PendingInputs) == 0 || current.PendingInputClaimed {
+		t.Fatal("a lock failure must leave pending input unclaimed")
+	}
+}
+
 func TestPendingInputWaitsForTypedText(t *testing.T) {
 	m := buildModel(t)
 	testenv.Must(t, m.spawnSession("ready-tool", "ready-tool-abcd", t.TempDir(), "", "", true, false))
@@ -2530,7 +2546,7 @@ func TestDeliveryFailureContinuesWithoutStaleReadAhead(t *testing.T) {
 	testenv.Must(t, err)
 	settledPane(t, m, bravo.ID, "❯")
 	for _, pending := range bravo.PendingInputs {
-		_, err = m.store.ClaimPendingInput(bravo.ID, pending)
+		_, err = m.store.ClaimPendingInput(bravo, pending)
 		testenv.Must(t, err)
 		_, err = m.store.ConsumeClaimedPendingInput(bravo.ID, pending)
 		testenv.Must(t, err)
@@ -2557,7 +2573,7 @@ func TestDeliveryFailureContinuesWithoutStaleReadAhead(t *testing.T) {
 	// Clear charlie's default pending inputs so fresh capture depends solely on
 	// bravo's failed delivery invalidating readAhead.
 	for _, pending := range charlie.PendingInputs {
-		_, err = m.store.ClaimPendingInput(charlie.ID, pending)
+		_, err = m.store.ClaimPendingInput(charlie, pending)
 		testenv.Must(t, err)
 		_, err = m.store.ConsumeClaimedPendingInput(charlie.ID, pending)
 		testenv.Must(t, err)
@@ -2579,55 +2595,10 @@ func TestDeliveryFailureContinuesWithoutStaleReadAhead(t *testing.T) {
 	if len(result.Snapshot.Sessions) < 2 || result.Snapshot.Sessions[0].ID != bravo.ID {
 		t.Fatalf("pass order = %+v, want bravo (%s) before charlie (%s)", result.Snapshot.Sessions, bravo.ID, charlie.ID)
 	}
-	if result.Snapshot.DeliveryErr == nil || !strings.Contains(result.Snapshot.DeliveryErr.Error(), "dropped an unconfirmed message") {
-		t.Fatalf("DeliveryErr = %v, want dropped unconfirmed message error", result.Snapshot.DeliveryErr)
+	if result.Snapshot.DeliveryErr == nil || !strings.Contains(result.Snapshot.DeliveryErr.Error(), "marked unsubmitted") {
+		t.Fatalf("DeliveryErr = %v, want the stale claim reported as unsubmitted", result.Snapshot.DeliveryErr)
 	}
 	if !strings.Contains(result.Snapshot.PaneLines[charlie.ID], marker) {
 		t.Fatalf("charlie PaneLines = %q, want fresh capture containing %q after bravo delivery failure", result.Snapshot.PaneLines[charlie.ID], marker)
-	}
-}
-
-func TestSuccessfulInboxDeliveryInvalidatesAfterTurnObservation(t *testing.T) {
-	m := buildModel(t)
-	if err := m.spawnSession("collapsing-tool", "worker", t.TempDir(), "", "", false, false); err != nil {
-		t.Fatalf("spawn worker: %v", err)
-	}
-	worker, err := m.store.Get(m.sessionRows()[0].ID)
-	testenv.Must(t, err)
-	settledPane(t, m, worker.ID, "❯")
-	for _, pending := range worker.PendingInputs {
-		_, err = m.store.ClaimPendingInput(worker.ID, pending)
-		testenv.Must(t, err)
-		_, err = m.store.ConsumeClaimedPendingInput(worker.ID, pending)
-		testenv.Must(t, err)
-	}
-	grace := quietEndGrace
-	quietEndGrace = 0
-	t.Cleanup(func() { quietEndGrace = grace })
-	if initRes := m.poller.Step(); initRes.Err != nil {
-		t.Fatalf("initial Step: %v", initRes.Err)
-	}
-	testenv.Must(t, m.store.RequestAfterTurn(worker.ID, store.AfterTurnArchive, time.Now()))
-	queueMessage(t, m, worker.ID, "keep working")
-
-	result := m.poller.Step()
-	if result.Err != nil {
-		t.Fatalf("Step returned fatal err: %v", result.Err)
-	}
-	if result.Snapshot.DeliveryErr != nil {
-		t.Fatalf("DeliveryErr = %v, want nil", result.Snapshot.DeliveryErr)
-	}
-	queued, err := m.store.QueuedCount(worker.ID)
-	testenv.Must(t, err)
-	if queued != 0 {
-		t.Fatalf("queued messages = %d, want 0 after delivery", queued)
-	}
-	stored, err := m.store.Get(worker.ID)
-	testenv.Must(t, err)
-	if stored.Status != status.Working || result.Snapshot.Sessions[0].Status != status.Working {
-		t.Fatalf("status = stored %q / snapshot %q, want working", stored.Status, result.Snapshot.Sessions[0].Status)
-	}
-	if slices.Contains(result.Snapshot.TurnsEnded, worker.ID) {
-		t.Fatalf("TurnsEnded = %v, want successful inbox delivery to suppress after-turn end", result.Snapshot.TurnsEnded)
 	}
 }

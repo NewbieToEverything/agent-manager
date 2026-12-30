@@ -218,6 +218,92 @@ func TestAnEndAfterTheTurnWaitsOnATurnBegunAfterThePassBegan(t *testing.T) {
 	}
 }
 
+// The session id and tmux socket can outlive both a request and its run.
+func TestOldRestCannotEndAReplacementRequest(t *testing.T) {
+	disableQuietEndGrace(t)
+	for _, restart := range []bool{false, true} {
+		m := buildModel(t)
+		sess := spawnedSession(t, m, "ready-tool")
+		settledPane(t, m, sess.ID, "❯")
+		pollSession(t, m, sess.ID, status.Finished)
+		now := time.Now()
+		testenv.Must(t, m.store.RequestAfterTurn(sess.ID, store.AfterTurnKill, now))
+		prev := followDuringPoll
+		t.Cleanup(func() { followDuringPoll = prev })
+		followDuringPoll = func(p *Runner, row *store.Session, _, _ bool) error {
+			followDuringPoll = prev
+			if restart {
+				testenv.Must(t, p.store.RestartAgent(row.ID, "next", now.Add(time.Second)))
+			}
+			return p.store.RequestAfterTurn(row.ID, store.AfterTurnArchive, now.Add(2*time.Second))
+		}
+		result := m.poller.Step()
+		testenv.Must(t, result.Err)
+		got, err := m.store.Get(sess.ID)
+		testenv.Must(t, err)
+		if got.AfterTurn != store.AfterTurnArchive || got.Status != status.Working || slices.Contains(result.Snapshot.TurnsEnded, sess.ID) {
+			t.Errorf("restart=%v: stale rest left %s, request %q, ended %v", restart, got.Status, got.AfterTurn, result.Snapshot.TurnsEnded)
+		}
+	}
+}
+
+func TestAStaleEndCannotClearANewerRequest(t *testing.T) {
+	p, sess := newTestPollerWithSession(t)
+	now := time.Now()
+	testenv.Must(t, p.store.RequestAfterTurn(sess.ID, store.AfterTurnKill, now))
+	testenv.Must(t, p.store.RestartAgent(sess.ID, "next", now.Add(time.Second)))
+	listed, err := p.store.Get(sess.ID)
+	testenv.Must(t, err)
+	testenv.Must(t, p.store.RequestAfterTurn(sess.ID, store.AfterTurnArchive, now.Add(2*time.Second)))
+	if due, err := p.afterTurnDue(listed, status.Idle); err != nil || due {
+		t.Fatalf("the old end is due: %v, %v", due, err)
+	}
+	got, err := p.store.Get(sess.ID)
+	testenv.Must(t, err)
+	if got.AfterTurn != store.AfterTurnArchive {
+		t.Fatalf("the stale pass left %q, want the new archive request", got.AfterTurn)
+	}
+}
+
+// A message queued for a session that asked to end after its turn would
+// start another turn and put the end off, so the end acts on the rest and
+// the message stays queued, where its sender sees it held.
+func TestAnEndAfterTheTurnComesBeforeAQueuedMessage(t *testing.T) {
+	disableQuietEndGrace(t)
+	m := buildModel(t)
+	sess := spawnedSession(t, m, "ready-tool")
+	settledPane(t, m, sess.ID, "❯")
+	for deadline := time.Now().Add(30 * time.Second); m.poller.Step().Snapshot.Sessions[0].Status != status.Finished; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the session never came to rest")
+		}
+	}
+	queueMessage(t, m, sess.ID, "rebase on main")
+
+	// The request arrives after the poller listed the session but before
+	// it claims the message. Only the next pass sees the request.
+	prev := followDuringPoll
+	t.Cleanup(func() { followDuringPoll = prev })
+	followDuringPoll = func(p *Runner, row *store.Session, agentAlive, paneGone bool) error {
+		followDuringPoll = prev
+		return p.store.RequestAfterTurn(row.ID, store.AfterTurnArchive, time.Now())
+	}
+	testenv.Must(t, m.poller.Step().Err)
+	if msg, queued, err := m.store.HeadMessage(sess.ID); err != nil || !queued || !msg.ClaimedAt.IsZero() {
+		t.Fatalf("the stale pass took the message: %+v, queued=%v, err=%v", msg, queued, err)
+	}
+	result := m.poller.Step()
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	if !slices.Contains(result.Snapshot.TurnsEnded, sess.ID) {
+		t.Fatalf("the end was put off; the session reads %s", result.Snapshot.Sessions[0].Status)
+	}
+	if queued, err := m.store.QueuedCount(sess.ID); err != nil || queued != 1 {
+		t.Fatalf("queued = %d, err = %v; the message started a turn the session asked not to have", queued, err)
+	}
+}
+
 type launchRecorder struct{ launches []agentsession.Launch }
 
 func (r *launchRecorder) Capture(launch agentsession.Launch, _ time.Time, _ map[string]bool, _ string) (string, bool) {

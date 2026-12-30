@@ -489,7 +489,7 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 		Description: "Check what happened to a message send_session queued: still queued, held, submitted, delivered into the agent's prompt, unsubmitted, dropped, or answered. " +
 			"Call it when you need to know a handoff landed before you build on it, instead of reading the other agent's screen. " +
 			"Held means nothing will type it in as things stand: the recipient's screen is showing a dialog that has to be answered first, its prompt holds text that has to be sent or cleared first, or its session is archived or no longer running, and reason says which. " +
-			"Submitted means it was typed in and sent, and the recipient has not reported a turn on it yet, since a hook there can still turn a prompt away. Check again later. Unsubmitted means it was pasted into the prompt and was last seen still sitting there unsent, or the recipient came to rest without reporting a turn on it. It will not be retried, and an Enter pressed in that session may still send it, so read that session before sending it again. " +
+			"Submitted means it was typed in and sent, and the recipient has not reported a turn on it yet, since a hook there can still turn a prompt away. Check again later. Unsubmitted means Agent Manager could not confirm submission. It may still be in the prompt or the draft may already have changed. It will not be retried. Read the recipient's screen before sending it again. " +
 			"Dropped means it never reached the prompt and will not be retried, so send it again.",
 		Annotations: toolAnnotations(true, false, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args messageStatusArgs) (*mcp.CallToolResult, sessioncmd.MessageState, error) {

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -8,6 +9,22 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/testenv"
 )
+
+func TestSessionRunLockLeavesOtherSessionsFree(t *testing.T) {
+	st := newTestStore(t)
+	release, err := st.LockSessionRun("first")
+	testenv.Must(t, err)
+	defer release()
+	other, err := st.LockSessionRun("second")
+	testenv.Must(t, err)
+	other()
+}
+
+func TestProfileLockPropagatesOpenFailure(t *testing.T) {
+	if _, ok, err := TryProfileLock(filepath.Join(t.TempDir(), "missing", "lock")); !errors.Is(err, os.ErrNotExist) || ok {
+		t.Fatalf("lock in a missing directory: acquired=%v err=%v", ok, err)
+	}
+}
 
 func newTestStore(t *testing.T) *Store {
 	t.Helper()

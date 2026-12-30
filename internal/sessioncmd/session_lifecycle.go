@@ -173,63 +173,56 @@ type AfterTurn struct {
 // agent is still writing, and the agent cannot outlive its own kill to
 // finish the bookkeeping, so the manager does it.
 func (s *Sessions) EndAfterTurn(sessionID, action string) (AfterTurn, error) {
+	return s.changeAfterTurn(sessionID, action)
+}
+
+// CancelAfterTurn withdraws whichever end the calling session has pending.
+func (s *Sessions) CancelAfterTurn(sessionID string) (AfterTurn, error) {
+	return s.changeAfterTurn(sessionID, "")
+}
+
+// The read naming the action we replaced or canceled belongs under the
+// same lock as the write. An end already in progress cannot be withdrawn.
+func (s *Sessions) changeAfterTurn(sessionID, action string) (AfterTurn, error) {
 	runtime, err := s.open()
 	if err != nil {
 		return AfterTurn{}, err
 	}
 	defer runtime.Close()
-	self, err := runtime.agentCaller(sessionID)
+	if err := validSession(sessionID); err != nil {
+		return AfterTurn{}, err
+	}
+	release, err := runtime.store.LockSessionRun(sessionID)
 	if err != nil {
 		return AfterTurn{}, err
 	}
-	now := time.Now()
-	if err := runtime.store.RequestAfterTurn(self.ID, action, now); err != nil {
+	defer release()
+	self, err := runtime.caller(sessionID)
+	if err != nil {
 		return AfterTurn{}, err
 	}
+	if runtime.cfg.IsTool(self.Tool) {
+		return AfterTurn{}, errors.New("this session is a terminal, which has no turns to end")
+	}
+	now := time.Now()
 	awake, err := runtime.managerAwake(now)
 	if err != nil {
 		return AfterTurn{}, err
 	}
 	result := AfterTurn{Pending: action, ManagerAwake: awake}
-	if self.AfterTurn != action {
-		result.Replaced = self.AfterTurn
+	if action == "" {
+		if self.AfterTurn != "" {
+			err = runtime.store.ClearAfterTurn(self.ID)
+			result.Canceled = self.AfterTurn
+		}
+	} else {
+		err = runtime.store.RequestAfterTurn(self.ID, action, now)
+		if self.AfterTurn != action {
+			result.Replaced = self.AfterTurn
+		}
+	}
+	if err != nil {
+		return AfterTurn{}, err
 	}
 	return result, nil
-}
-
-// CancelAfterTurn withdraws whichever end the calling session has pending.
-func (s *Sessions) CancelAfterTurn(sessionID string) (AfterTurn, error) {
-	runtime, err := s.open()
-	if err != nil {
-		return AfterTurn{}, err
-	}
-	defer runtime.Close()
-	self, err := runtime.agentCaller(sessionID)
-	if err != nil {
-		return AfterTurn{}, err
-	}
-	awake, err := runtime.managerAwake(time.Now())
-	if err != nil {
-		return AfterTurn{}, err
-	}
-	if self.AfterTurn == "" {
-		return AfterTurn{ManagerAwake: awake}, nil
-	}
-	if err := runtime.store.ClearAfterTurn(self.ID); err != nil {
-		return AfterTurn{}, err
-	}
-	return AfterTurn{Canceled: self.AfterTurn, ManagerAwake: awake}, nil
-}
-
-// agentCaller is the calling session when it is an agent, the only kind
-// with turns to end.
-func (r *runtime) agentCaller(sessionID string) (store.Session, error) {
-	caller, err := r.caller(sessionID)
-	if err != nil {
-		return store.Session{}, err
-	}
-	if r.cfg.IsTool(caller.Tool) {
-		return store.Session{}, errors.New("this session is a terminal, which has no turns to end")
-	}
-	return caller, nil
 }

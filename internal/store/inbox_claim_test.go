@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/testenv"
 )
 
@@ -103,6 +104,27 @@ func TestStaleInflightClaimIsRetiredNotRedelivered(t *testing.T) {
 	}
 }
 
+func TestReleaseUnsentClaimLeavesALaterClaimAlone(t *testing.T) {
+	st := openTwoManagerStore(t)
+	first := time.Now()
+	id, err := st.Enqueue(message("next task", first), DefaultInboxLimits)
+	testenv.Must(t, err)
+	claim := func(at time.Time, want bool) {
+		t.Helper()
+		if got, err := st.ClaimMessage(id, at); err != nil || got != want {
+			t.Fatalf("claim = %v, %v, want %v", got, err, want)
+		}
+	}
+	claim(first, true)
+	testenv.Must(t, st.ReleaseUnsentClaim(id, first))
+	claim(first.Add(time.Second), true)
+	testenv.Must(t, st.ReleaseUnsentClaim(id, first))
+	if retired, err := st.RetireAbandonedClaim(id, first, time.Now()); err != nil || retired {
+		t.Fatalf("expired the wrong claim: %v, %v", retired, err)
+	}
+	claim(first.Add(2*time.Second), false)
+}
+
 func TestClaimMessageIsSingleWinnerUnderConcurrentClaims(t *testing.T) {
 	st := openTwoManagerStore(t)
 	var seq int
@@ -170,5 +192,28 @@ func TestManagerAwakeAgesWithTheNewestStamp(t *testing.T) {
 	awake, err = st.ManagerAwake(now.Add(41 * time.Second))
 	if err != nil || !awake {
 		t.Fatalf("competitor stamp awake = %v, %v; want the profile to stay awake", awake, err)
+	}
+}
+
+func TestInboxWaitsForReviveAfterAnEnd(t *testing.T) {
+	st := newTestStore(t)
+	row := sample("target01", "")
+	testenv.Must(t, st.CreateSession(row))
+	now := time.Now()
+	id, err := st.Enqueue(message("next task", now), DefaultInboxLimits)
+	testenv.Must(t, err)
+	testenv.Must(t, st.RequestAfterTurn(row.ID, AfterTurnKill, now))
+	ending, err := st.Get(row.ID)
+	testenv.Must(t, err)
+	testenv.Must(t, st.UpdateStatus(row.ID, status.Dead))
+	_, err = st.CompleteAfterTurn(ending)
+	testenv.Must(t, err)
+	if claimed, err := st.ClaimMessage(id, now); err != nil || claimed {
+		t.Fatalf("a stale poll claimed mail for a dead session: %v, %v", claimed, err)
+	}
+	testenv.Must(t, st.SetAgentLaunchedAt(row.ID, now.Add(time.Second)))
+	testenv.Must(t, st.UpdateStatus(row.ID, status.Idle))
+	if claimed, err := st.ClaimMessage(id, now); err != nil || !claimed {
+		t.Fatalf("claim after revive = %v, %v", claimed, err)
 	}
 }

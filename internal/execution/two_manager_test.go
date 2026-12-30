@@ -193,8 +193,8 @@ func TestStaleClaimFromABlockedManagerIsRetiredNotRedelivered(t *testing.T) {
 	if res.Err != nil {
 		t.Fatalf("B step returned fatal err: %v", res.Err)
 	}
-	if res.Snapshot.DeliveryErr == nil || !strings.Contains(res.Snapshot.DeliveryErr.Error(), "dropped an unconfirmed message") {
-		t.Fatalf("B step DeliveryErr = %v, want the stale claim retired with a drop report", res.Snapshot.DeliveryErr)
+	if res.Snapshot.DeliveryErr == nil || !strings.Contains(res.Snapshot.DeliveryErr.Error(), "marked unsubmitted") {
+		t.Fatalf("B step DeliveryErr = %v, want the stale claim reported as unsubmitted", res.Snapshot.DeliveryErr)
 	}
 	state, err := p.store.Message(id, "sender01")
 	testenv.Must(t, err)

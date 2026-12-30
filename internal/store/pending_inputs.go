@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/YoanWai/agent-manager/internal/status"
 )
 
-func (s *Store) ClaimPendingInput(id, expected string) (bool, error) {
-	encoded, inputs, claimed, err := s.pendingInputState(id)
+// A deferred launch note would start another turn. Like an inbox message
+// it waits behind an end, even one requested since the poller read the row.
+func (s *Store) ClaimPendingInput(sess Session, expected string) (bool, error) {
+	encoded, inputs, claimed, err := s.pendingInputState(sess.ID)
 	if err != nil {
 		return false, err
 	}
@@ -17,7 +21,9 @@ func (s *Store) ClaimPendingInput(id, expected string) (bool, error) {
 	}
 	res, err := s.db.Exec(
 		`UPDATE sessions SET pending_claimed = 1
-		 WHERE id = ? AND pending_inputs = ? AND pending_claimed = 0`, id, encoded)
+		 WHERE id = ? AND pending_inputs = ? AND pending_claimed = 0 AND agent_launched_at = ?
+		   AND after_turn = '' AND archived = 0 AND status != ?`,
+		sess.ID, encoded, encodeTime(sess.AgentLaunchedAt), status.Dead)
 	if err != nil {
 		return false, err
 	}
@@ -26,7 +32,7 @@ func (s *Store) ClaimPendingInput(id, expected string) (bool, error) {
 		return false, err
 	}
 	if affected == 0 {
-		return false, s.requireRowOrNoop(res, id)
+		return false, s.requireRowOrNoop(res, sess.ID)
 	}
 	return true, nil
 }

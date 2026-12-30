@@ -1,6 +1,6 @@
 //go:build windows
 
-package app
+package store
 
 import (
 	"errors"
@@ -10,10 +10,12 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func tryServeLock(path string) (release func(), acquired bool, err error) {
+// TryProfileLock takes an exclusive lock until release. A competing
+// holder returns acquired=false without waiting.
+func TryProfileLock(path string) (release func(), acquired bool, err error) {
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
-		return nil, false, fmt.Errorf("open serve lock: %w", err)
+		return nil, false, fmt.Errorf("open profile lock: %w", err)
 	}
 	// Like flock, the lock belongs to this handle and ends when it closes,
 	// including when the process holding it dies.

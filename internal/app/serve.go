@@ -56,7 +56,7 @@ func LockServe(profileDir string) (release func(), acquired bool, err error) {
 	if err := os.MkdirAll(profileDir, 0o755); err != nil {
 		return nil, false, err
 	}
-	return tryServeLock(filepath.Join(profileDir, ServeLock))
+	return store.TryProfileLock(filepath.Join(profileDir, ServeLock))
 }
 
 // ServeBackground starts a detached `serve` unless one holds the profile's

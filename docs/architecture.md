@@ -226,10 +226,19 @@ Nothing is remembered between reads, so the hold outlives the manager, and
 A message to a session whose hooks report its prompts is recorded
 submitted once they report the submit, since a submit hook can still turn
 it away. It is settled as delivered once the hooks report an event inside
-a turn, and as unsubmitted if the session comes to rest without one. A claim left behind by a manager that died between
-the two is retired, never typed again: a message once its claim is older than
-`inboxClaimGrace`, a pending input on the next poll. Older and newer binaries
-can share a profile: an unsubmitted message is dropped as well, which is how
-an older binary reads it. A submitted message is stamped delivered as well,
-at the time it was sent, so an older binary reads it as delivered and
-leaves it for a newer one to settle.
+a turn, and as unsubmitted if the session comes to rest without one.
+An end waits for any send already in flight. If a manager dies during
+delivery, the message is retired as unsubmitted by the first delivery check
+after its claim is older than `inboxClaimGrace`. A pending launch input is
+retired by the next poll that reads its pane.
+Neither is typed again.
+
+Older binaries can still read the inbox. An unsubmitted message is dropped
+as well, which is how an older binary reads it. A submitted message is
+stamped delivered as well, at the time it was sent, so an older binary
+reads it as delivered and leaves it for a newer one to settle.
+
+An older manager can still start a delivery after a stop request or end
+a session during a send. For the stop and relaunch safeguards to hold,
+upgrade every client sharing the profile and restart all running TUIs
+and `serve` processes.

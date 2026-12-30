@@ -45,7 +45,7 @@ func TestFlaggedSessionWaitsUntilTheNextTurn(t *testing.T) {
 	// A poll that read the row before the flag was set leaves it standing.
 	current, err := m.store.Get(sess.ID)
 	testenv.Must(t, err)
-	_, _, _, err = m.store.UpdateStatusOnSocket(sess.ID, status.Idle, current.TmuxSocket)
+	_, _, _, err = m.store.UpdateStatusOnSocket(current, status.Idle, current.TmuxSocket)
 	testenv.Must(t, err)
 	step(status.Flagged, true)
 	if calls := banners.all(); len(calls) != 0 {

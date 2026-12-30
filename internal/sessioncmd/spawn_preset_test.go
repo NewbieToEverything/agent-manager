@@ -146,7 +146,7 @@ func TestSessionsCreatePresetReadsFreshWithoutRewritingQueuedPrompt(t *testing.T
 		t.Fatalf("catalog edits rewrote queued instructions: %+v %v", unchanged, err)
 	}
 	// The actual pending-delivery store path receives the already composed bytes.
-	claimed, err := h.store.ClaimPendingInput(old.ID, expectedOld)
+	claimed, err := h.store.ClaimPendingInput(original, expectedOld)
 	if err != nil || !claimed {
 		t.Fatalf("claim composed prompt: %v %v", claimed, err)
 	}

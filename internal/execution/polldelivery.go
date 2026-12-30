@@ -66,7 +66,17 @@ func (p *Runner) maybeSendPendingInput(sess store.Session, pane string, agentAli
 	if !ready || !launchPromptTaken(sess, region) {
 		return false, nil
 	}
-	claimed, err := p.store.ClaimPendingInput(sess.ID, input)
+	// A relaunch creates its pane before recording the new launch. Keep
+	// that pane from replacing the one we just checked mid-delivery.
+	release, err := p.store.LockSessionRun(sess.ID)
+	if errors.Is(err, store.ErrRunBusy) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	claimed, err := p.store.ClaimPendingInput(sess, input)
 	if err != nil {
 		return false, fmt.Errorf("claim pending input for %s: %w", sess.Name, err)
 	}
@@ -142,6 +152,20 @@ func inboxDeliverable(derived string) bool {
 	return derived == status.Idle || derived == status.Finished || derived == status.Waiting
 }
 
+// The other manager may be between Enter and recording the submit.
+// Once its claim expires we can't tell what reached the pane, so retire
+// only that claim and never risk typing the same instruction twice.
+func (p *Runner) reconcileInboxClaim(sess store.Session, msg store.InboxMessage) error {
+	if time.Since(msg.ClaimedAt) < inboxClaimGrace {
+		return nil
+	}
+	retired, err := p.store.RetireAbandonedClaim(msg.ID, msg.ClaimedAt, time.Now())
+	if err != nil || !retired {
+		return err
+	}
+	return fmt.Errorf("unconfirmed message to %s from %s marked unsubmitted to avoid delivering it twice", sess.Name, msg.SenderName)
+}
+
 // maybeDeliverInbox types one queued message into a session that is at
 // rest. The activity region alone is not enough of a gate: several tools
 // keep their input line drawn underneath an approval dialog, so a message
@@ -159,7 +183,8 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 	// doing, and holds the queue until then: the next one typed in behind
 	// it would land on a prompt a hook is still checking.
 	if !msg.SubmittedAt.IsZero() {
-		return false, p.settleSubmit(sess, msg, derived, agentAlive)
+		_, err := p.settleSubmit(sess, msg, derived, agentAlive)
+		return false, err
 	}
 	if !agentAlive || !pendingDeliverable(derived) {
 		return false, nil
@@ -168,29 +193,23 @@ func (p *Runner) maybeDeliverInbox(sess store.Session, pane, derived string, age
 	if p.engine.TypingHold(sess.Tool, clean) != "" {
 		return false, nil
 	}
-	// A claim this old with no delivery means the manager died between the
-	// claim and the send. Whether it reached the pane is unknowable, so it
-	// is retired rather than risking the same instruction twice.
 	if !msg.ClaimedAt.IsZero() {
-		if time.Since(msg.ClaimedAt) < inboxClaimGrace {
-			return false, nil
-		}
-		if err := p.store.MarkDropped(msg.ID, time.Now()); err != nil {
-			return false, err
-		}
-		return false, fmt.Errorf("dropped an unconfirmed message to %s from %s to avoid delivering it twice", sess.Name, msg.SenderName)
+		return false, p.reconcileInboxClaim(sess, msg)
 	}
 	typing, err := p.promptCarriesTypedText(sess)
 	if err != nil || typing {
 		return false, err
 	}
-	before, reporting, err := p.submitBaseline(sess)
-	if err != nil {
-		return false, err
-	}
-	claimed, err := p.store.ClaimMessage(msg.ID, time.Now())
+	claimedAt := time.Now()
+	claimed, err := p.store.ClaimMessage(msg.ID, claimedAt)
 	if err != nil || !claimed {
 		return false, err
+	}
+	// Only the winning sender may clear a submit report. A refused claim
+	// needs that evidence when the session can take messages again.
+	before, reporting, err := p.submitBaseline(sess)
+	if err != nil {
+		return false, errors.Join(err, p.store.ReleaseUnsentClaim(msg.ID, claimedAt))
 	}
 	// The claim already keeps this message from being typed again, so
 	// recording the drop is the only thing that stops its sender being told
@@ -269,23 +288,43 @@ func (p *Runner) awaitSubmitReport(ctx context.Context, sess store.Session, befo
 // submitReportPoll is how often a send rereads the hooks for its submit.
 const submitReportPoll = 25 * time.Millisecond
 
-// settleSubmit decides a message whose submit the recipient's hooks
-// reported. The report read submitted when the message was recorded, so an
-// event inside a turn can only have been written after it, and proves the
-// prompt was taken. A prompt a hook turned away fires nothing more and goes
-// back into the composer, so a session that comes to rest without such an
-// event reported no turn on it.
-func (p *Runner) settleSubmit(sess store.Session, msg store.InboxMessage, derived string, agentAlive bool) error {
-	if report, ok := p.submitReport(sess); ok && report.TurnStarted() {
-		if err := ignoreDeletedSession(p.store.SetLastPrompt(sess.ID, msg.Body)); err != nil {
-			return err
+// settleSubmit reports whether teardown can proceed. A revive can write
+// its first hook before recording its launch. Hold the same lock from
+// rechecking the run and its outstanding message through the verdict.
+func (p *Runner) settleSubmit(sess store.Session, msg store.InboxMessage, derived string, agentAlive bool) (bool, error) {
+	release, err := p.store.LockSessionRun(sess.ID)
+	if errors.Is(err, store.ErrRunBusy) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	current, err := p.store.RequireSession(sess.ID)
+	if err != nil {
+		return false, ignoreDeletedSession(err)
+	}
+	if current.Archived || !current.LaunchTime().Equal(sess.LaunchTime()) || !current.AfterTurnAt.Equal(sess.AfterTurnAt) {
+		return false, nil
+	}
+	head, queued, err := p.store.HeadMessage(sess.ID)
+	if err != nil || !queued || head.ID != msg.ID {
+		return false, err
+	}
+	// A later launch can report a turn of its own. It cannot confirm
+	// an outstanding submit whose pane is gone.
+	if !msg.SubmittedAt.Before(sess.LaunchTime()) {
+		if report, ok := p.submitReport(sess); ok && report.TurnStarted() {
+			if err := ignoreDeletedSession(p.store.SetLastPrompt(sess.ID, msg.Body)); err != nil {
+				return false, err
+			}
+			return true, p.store.ConfirmSubmitted(msg.ID)
 		}
-		return p.store.ConfirmSubmitted(msg.ID)
+		if agentAlive && !pendingDeliverable(derived) {
+			return false, nil
+		}
 	}
-	if agentAlive && !pendingDeliverable(derived) {
-		return nil
-	}
-	return errors.Join(
+	return false, errors.Join(
 		fmt.Errorf("%s came to rest without reporting a turn on a message from %s, which may be back in its prompt unsent", sess.Name, msg.SenderName),
 		p.store.RetireSubmitted(msg.ID, time.Now()))
 }

@@ -2272,6 +2272,25 @@ func TestTheCancelKeyKeepsTheSessionPastItsTurn(t *testing.T) {
 	}
 }
 
+func TestCancelEndLeavesAnEndInProgressAlone(t *testing.T) {
+	t.Parallel()
+	m := buildModel(t)
+	createSession(t, m, "alpha", t.TempDir(), "")
+	sess := askAfterTurn(t, m, "alpha", store.AfterTurnArchive)
+	loadStoredRows(t, m)
+	m.selectSessionRow(t, "alpha")
+	release, err := m.services.store.LockSessionRun(sess.ID)
+	testenv.Must(t, err)
+	defer release()
+	m.cancelEndSelected()
+	m.drainEffects(t)
+	got, err := m.services.store.Get(sess.ID)
+	testenv.Must(t, err)
+	if got.AfterTurn != store.AfterTurnArchive {
+		t.Fatalf("the manager cleared an end already under way: %q", got.AfterTurn)
+	}
+}
+
 // The cancel runs on the effect lane: Update returns before the row is
 // cleared, and the cleared row is the one the rail paints afterwards.
 func TestCancelEndClearsTheRowThroughTheEffectLane(t *testing.T) {

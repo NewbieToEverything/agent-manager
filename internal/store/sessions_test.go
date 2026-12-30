@@ -102,8 +102,10 @@ func TestUpdateStatusOnSocketFollowsTheStoredFlag(t *testing.T) {
 	st.CreateSession(sample("a", "g1"))
 	testenv.Must(t, st.UpdateStatus("a", "idle"))
 	testenv.Must(t, st.Flag("a"))
+	listed, err := st.Get("a")
+	testenv.Must(t, err)
 	for _, want := range []string{"waiting", "idle"} {
-		stored, _, _, err := st.UpdateStatusOnSocket("a", "idle", "")
+		stored, _, _, err := st.UpdateStatusOnSocket(listed, "idle", "")
 		testenv.Must(t, err)
 		if got, err := st.Get("a"); err != nil || stored != want || got.Status != want {
 			t.Fatalf("stored %q, row %q (%v), want %q", stored, got.Status, err, want)
@@ -113,7 +115,7 @@ func TestUpdateStatusOnSocketFollowsTheStoredFlag(t *testing.T) {
 
 	// A question reads waiting too, and still counts as a move to announce.
 	testenv.Must(t, st.Flag("a"))
-	_, changed, previous, err := st.UpdateStatusOnSocket("a", "waiting", "")
+	_, changed, previous, err := st.UpdateStatusOnSocket(listed, "waiting", "")
 	testenv.Must(t, err)
 	if got, err := st.Get("a"); err != nil || !changed || previous != "idle" || got.Status != "waiting" || got.Flagged || got.Acked {
 		t.Fatalf("question: changed=%v from %q, row %+v (%v), want a move from idle that ends the flag", changed, previous, got, err)
@@ -1046,7 +1048,7 @@ func TestUpdateStatusOnSocketWritesOnlyWhatThisServerOwns(t *testing.T) {
 	sess := Session{ID: "sess-1", Name: "one", Tool: "claude", Cwd: "/tmp", Status: "working"}
 	testenv.Must(t, st.CreateSession(sess))
 
-	stored, _, previous, err := st.UpdateStatusOnSocket(sess.ID, "idle", mine)
+	stored, _, previous, err := st.UpdateStatusOnSocket(sess, "idle", mine)
 	testenv.Must(t, err)
 	if stored != "idle" {
 		t.Fatal("an unclaimed row is the polling manager's to write")
@@ -1056,7 +1058,7 @@ func TestUpdateStatusOnSocketWritesOnlyWhatThisServerOwns(t *testing.T) {
 	}
 
 	testenv.Must(t, st.SetTmuxSocket(sess.ID, theirs))
-	stored, _, _, err = st.UpdateStatusOnSocket(sess.ID, "dead", mine)
+	stored, _, _, err = st.UpdateStatusOnSocket(sess, "dead", mine)
 	testenv.Must(t, err)
 	if stored != "" {
 		t.Fatal("a row claimed by another server must keep its status")
@@ -1067,7 +1069,7 @@ func TestUpdateStatusOnSocketWritesOnlyWhatThisServerOwns(t *testing.T) {
 		t.Fatalf("status = %q, want the claim to have held it at idle", got.Status)
 	}
 
-	stored, _, _, err = st.UpdateStatusOnSocket(sess.ID, "dead", theirs)
+	stored, _, _, err = st.UpdateStatusOnSocket(sess, "dead", theirs)
 	testenv.Must(t, err)
 	if stored != "dead" {
 		t.Fatal("the server holding the row writes it")
@@ -1102,7 +1104,7 @@ func TestUpdateStatusOnSocketReportsWhichWriteMovedTheStatus(t *testing.T) {
 	results := make(chan result, len(managers))
 	for _, manager := range managers {
 		go func() {
-			stored, changed, _, err := manager.UpdateStatusOnSocket(sess.ID, "waiting", socket)
+			stored, changed, _, err := manager.UpdateStatusOnSocket(sess, "waiting", socket)
 			results <- result{stored, changed, err}
 		}()
 	}

@@ -2,7 +2,9 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -108,6 +110,215 @@ func TestInboxDeliversAMessageASlowSubmitHookPasses(t *testing.T) {
 	pollSession(t, m, sess.ID, status.Finished)
 }
 
+// An end asked for while a message waits on its turn holds the next message,
+// not the verdict on that one: it still settles before the session ends.
+func TestInboxSettlesASubmittedMessageWhileAnEndIsPending(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	m := buildModel(t)
+	sess := restingHookedSession(t, m, "claude-slow-hook")
+	sender := senderSession(t, m)
+	id := sendFrom(t, m, sender, sess.ID, "rebase on main\nthen run the suite")
+
+	pollMessage(t, m, sess.ID, sender, id, "submitted")
+	testenv.Must(t, m.store.RequestAfterTurn(sess.ID, store.AfterTurnArchive, time.Now()))
+	next := sendFrom(t, m, sender, sess.ID, "then open a PR")
+	pollMessage(t, m, sess.ID, sender, id, "delivered")
+	if behind, err := m.store.Message(next, sender); err != nil || !behind.ClaimedAt.IsZero() {
+		t.Fatalf("a message was typed into a session waiting to end: %+v, %v", behind, err)
+	}
+}
+
+func submittedMessage(t *testing.T, m *harness) (store.Session, store.InboxMessage) {
+	t.Helper()
+	reportThroughHooks(t, m, "claude")
+	sess := store.Session{ID: uuid.NewString()[:8], Name: "worker", Tool: "claude", Cwd: t.TempDir(), Status: status.Working, CreatedAt: time.Now()}
+	testenv.Must(t, m.store.CreateSession(sess))
+	sender := senderSession(t, m)
+	id := sendFrom(t, m, sender, sess.ID, "rebase on main")
+	sent := time.Now()
+	if claimed, err := m.store.ClaimMessage(id, sent); err != nil || !claimed {
+		t.Fatalf("ClaimMessage: %v, %v", claimed, err)
+	}
+	testenv.Must(t, m.store.MarkSubmitted(id, sent))
+	msg, err := m.store.Message(id, sender)
+	testenv.Must(t, err)
+	return sess, msg
+}
+
+// Another manager can have pressed Enter without recording the submit
+// when this one sees the recipient end. A dead pane can't drain a queue.
+func TestEndWaitsForAnInflightClaimEvenWithoutAPane(t *testing.T) {
+	for _, step := range []string{"submit", "abandon"} {
+		t.Run(step, func(t *testing.T) {
+			m := buildModel(t)
+			reportThroughHooks(t, m, "claude")
+			sess := store.Session{ID: "worker01", Tool: "claude", Cwd: t.TempDir(), Status: status.Working}
+			testenv.Must(t, m.store.CreateSession(sess))
+			sender := senderSession(t, m)
+			id := sendFrom(t, m, sender, sess.ID, "run tests")
+			peer, err := store.Open(m.dbPath)
+			testenv.Must(t, err)
+			defer peer.Close()
+			at := time.Now()
+			if step == "abandon" {
+				at = at.Add(-2 * inboxClaimGrace)
+			}
+			if claimed, err := peer.ClaimMessage(id, at); err != nil || !claimed {
+				t.Fatalf("claim = %v, %v", claimed, err)
+			}
+			testenv.Must(t, m.store.RequestAfterTurn(sess.ID, store.AfterTurnArchive, time.Now()))
+			result := m.poller.Step()
+			if slices.Contains(result.Snapshot.TurnsEnded, sess.ID) {
+				t.Fatal("archive overtook an unsettled claim")
+			}
+			want := "delivered"
+			if step == "abandon" {
+				want = "unsubmitted"
+				if result.Err == nil || !strings.Contains(result.Err.Error(), "marked unsubmitted") {
+					t.Fatalf("abandoned send: %v", result.Err)
+				}
+			} else {
+				testenv.Must(t, result.Err)
+				writeHookStatus(t, m, sess.ID, status.Finished)
+			}
+			testenv.Must(t, peer.MarkSubmitted(id, at))
+			result = m.poller.Step()
+			testenv.Must(t, result.Err)
+			if got := messageStatus(t, m, sender, id); got.State != want || !slices.Contains(result.Snapshot.TurnsEnded, sess.ID) {
+				t.Fatalf("receipt=%q want %q, ended=%v", got.State, want, result.Snapshot.TurnsEnded)
+			}
+		})
+	}
+}
+
+func TestEndSettlesASubmittedMessageEvenIfThePaneIsGone(t *testing.T) {
+	for _, tc := range []struct {
+		report, want string
+		relaunched   bool
+	}{
+		{hooks.Submitted, "unsubmitted", false},
+		{status.Finished, "delivered", false},
+		{status.Working, "unsubmitted", true},
+	} {
+		t.Run(tc.report, func(t *testing.T) {
+			m := buildModel(t)
+			sess, msg := submittedMessage(t, m)
+			if tc.relaunched {
+				testenv.Must(t, m.store.SetAgentLaunchedAt(sess.ID, msg.SubmittedAt.Add(time.Second)))
+			}
+			writeHookStatus(t, m, sess.ID, tc.report)
+			testenv.Must(t, m.store.RequestAfterTurn(sess.ID, store.AfterTurnArchive, msg.SubmittedAt.Add(2*time.Second)))
+			result := m.poller.Step()
+			if result.Err != nil && strings.Contains(result.Err.Error(), "without reporting a turn") {
+				result = m.poller.Step()
+			}
+			testenv.Must(t, result.Err)
+			if !slices.Contains(result.Snapshot.TurnsEnded, sess.ID) {
+				t.Fatalf("the agent never ended: %+v", result.Snapshot.TurnsEnded)
+			}
+			if got := messageStatus(t, m, msg.SenderID, msg.ID); got.State != tc.want {
+				t.Fatalf("receipt when teardown can delete the report = %q, want %s", got.State, tc.want)
+			}
+		})
+	}
+}
+
+// A revive can start writing hooks before it records the new launch.
+func TestOldPollCannotUseARevivedAgentsTurn(t *testing.T) {
+	for _, stage := range []string{"creating", "recorded"} {
+		t.Run(stage, func(t *testing.T) {
+			m := buildModel(t)
+			sess, msg := submittedMessage(t, m)
+			testenv.Must(t, m.store.RequestAfterTurn(sess.ID, store.AfterTurnKill, msg.SubmittedAt.Add(time.Second)))
+			listed, err := m.store.Get(sess.ID)
+			testenv.Must(t, err)
+			if stored, _, _, err := m.store.UpdateStatusOnSocket(listed, status.Dead, ""); err != nil || stored != status.Dead {
+				t.Fatalf("record dead pane: stored=%q err=%v", stored, err)
+			}
+			release, err := m.store.LockSessionRun(sess.ID)
+			testenv.Must(t, err)
+			writeHookStatus(t, m, sess.ID, status.Working)
+			testenv.Must(t, m.store.SetLastPrompt(sess.ID, "new task"))
+			if stage == "recorded" {
+				sess.AgentLaunchedAt = msg.SubmittedAt.Add(2 * time.Second)
+				testenv.Must(t, m.store.SetAgentLaunchedAt(sess.ID, sess.AgentLaunchedAt))
+				testenv.Must(t, m.store.UpdateStatus(sess.ID, status.Starting))
+				release()
+			} else {
+				defer release()
+			}
+
+			if due, err := m.poller.afterTurnDue(listed, status.Dead); err != nil || due {
+				t.Errorf("stale end: due=%v err=%v", due, err)
+			}
+			if _, err := m.poller.maybeDeliverInbox(listed, "", status.Working, true); err != nil {
+				t.Fatal(err)
+			}
+			current, err := m.store.Get(sess.ID)
+			testenv.Must(t, err)
+			if state := messageStatus(t, m, msg.SenderID, msg.ID); state.State != "submitted" || current.LastPrompt != "new task" {
+				t.Fatalf("old poll left receipt %q and prompt %q", state.State, current.LastPrompt)
+			}
+			// A fresh pass retires the old submit after a completed revive.
+			if stage == "recorded" {
+				_, err := m.poller.maybeDeliverInbox(current, "", status.Working, true)
+				if err == nil || messageStatus(t, m, msg.SenderID, msg.ID).State != "unsubmitted" {
+					t.Fatalf("new poll failed to retire the old submit: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestSubmitPreparationFailureReleasesTheUnsentClaim(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	if os.Geteuid() == 0 {
+		t.Skip("root can remove a file in a read-only directory")
+	}
+	m := buildModel(t)
+	sess := restingHookedSession(t, m, "claude-fast-hook")
+	sender := senderSession(t, m)
+	id := sendFrom(t, m, sender, sess.ID, "rebase on main")
+	pane, err := m.tmux.CapturePane(sess.ID)
+	testenv.Must(t, err)
+	writeHookStatus(t, m, sess.ID, hooks.Submitted)
+	dir := filepath.Dir(m.hooks.StatusFile(sess.ID))
+	testenv.Must(t, os.Chmod(dir, 0o500))
+	defer os.Chmod(dir, 0o700)
+	if sent, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true); sent || !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("delivery without permission to clear the hook: %v, %v", sent, err)
+	}
+	msg, err := m.store.Message(id, sender)
+	testenv.Must(t, err)
+	if !msg.ClaimedAt.IsZero() || !msg.DeliveredAt.IsZero() {
+		t.Fatalf("failed preparation stranded the message: %+v", msg)
+	}
+}
+
+// The session was listed before the end request. A refused claim must
+// leave the last submit report for the send that follows cancellation.
+func TestRefusedClaimPreservesTheSubmitReport(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	m := buildModel(t)
+	sess := restingHookedSession(t, m, "claude-fast-hook")
+	sender := senderSession(t, m)
+	id := sendFrom(t, m, sender, sess.ID, "BLOCKME rebase on main")
+	pane, err := m.tmux.CapturePane(sess.ID)
+	testenv.Must(t, err)
+	writeHookStatus(t, m, sess.ID, hooks.Submitted)
+	testenv.Must(t, m.store.RequestAfterTurn(sess.ID, store.AfterTurnKill, time.Now()))
+	if sent, err := m.poller.maybeDeliverInbox(sess, pane, status.Idle, true); sent || err != nil {
+		t.Fatalf("delivery during end = %v, %v", sent, err)
+	}
+	if report, ok := m.hooks.Read(sess.ID); !ok || report.State != hooks.Submitted {
+		t.Fatal("a refused claim cleared the previous submit report")
+	}
+	testenv.Must(t, m.store.ClearAfterTurn(sess.ID))
+	if seen := pollMessage(t, m, sess.ID, sender, id, "unsubmitted"); slices.Contains(seen, "delivered") {
+		t.Fatalf("a blocked prompt read delivered after cancel: %v", seen)
+	}
+}
+
 // With no hook of the user's in the way the turn reports at once, and the
 // message is delivered without ever reading unsubmitted.
 func TestInboxDeliversAMessageAFastSubmitHookPasses(t *testing.T) {
@@ -193,27 +404,18 @@ func TestASubmittedMessageSettlesOnATurnEventOrARestWithoutOne(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := buildModel(t)
-			reportThroughHooks(t, m, "claude")
-			sess := store.Session{ID: uuid.NewString()[:8], Name: "worker", Tool: "claude", Cwd: t.TempDir(), Status: status.Working, CreatedAt: time.Now()}
-			testenv.Must(t, m.store.CreateSession(sess))
-			sender := senderSession(t, m)
-			id := sendFrom(t, m, sender, sess.ID, "rebase on main")
-			sent := time.Now()
-			if claimed, err := m.store.ClaimMessage(id, sent); err != nil || !claimed {
-				t.Fatalf("ClaimMessage: %v, %v", claimed, err)
-			}
-			testenv.Must(t, m.store.MarkSubmitted(id, sent))
-			next := sendFrom(t, m, sender, sess.ID, "then run the suite")
+			sess, msg := submittedMessage(t, m)
+			next := sendFrom(t, m, msg.SenderID, sess.ID, "then run the suite")
 			writeHookStatus(t, m, sess.ID, tc.report)
 
 			delivered, err := m.poller.maybeDeliverInbox(sess, "", tc.derived, tc.alive)
 			if delivered || (err != nil) != (tc.want == "unsubmitted") {
 				t.Fatalf("settling returned %v, %v", delivered, err)
 			}
-			if state := messageStatus(t, m, sender, id); state.State != tc.want {
+			if state := messageStatus(t, m, msg.SenderID, msg.ID); state.State != tc.want {
 				t.Fatalf("the message reads %q, want %s", sessioncmd.FormatMessageState(state), tc.want)
 			}
-			if behind, err := m.store.Message(next, sender); err != nil || !behind.ClaimedAt.IsZero() {
+			if behind, err := m.store.Message(next, msg.SenderID); err != nil || !behind.ClaimedAt.IsZero() {
 				t.Fatalf("the message behind it was typed in the same pass: %+v, %v", behind, err)
 			}
 		})

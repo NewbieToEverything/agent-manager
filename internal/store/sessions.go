@@ -369,15 +369,19 @@ func (s *Store) SwapStatus(id, newStatus string) (previous string, err error) {
 // An idle verdict keeps a flag and is stored as flagged. Any other ends the
 // flag and counts as a move from idle. The flag is read here because the user
 // can set or clear it after the caller listed the row. stored is the status
-// written, empty when the write did not land.
-func (s *Store) UpdateStatusOnSocket(id, newStatus, socket string) (stored string, changed bool, previous string, err error) {
+// written, empty when the write did not land. It lands only for the launch and
+// the end request the poll saw: a pane on the same socket can already belong
+// to a replacement.
+func (s *Store) UpdateStatusOnSocket(sess Session, newStatus, socket string) (stored string, changed bool, previous string, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return "", false, "", err
 	}
 	defer tx.Rollback()
 	var flagged bool
-	err = tx.QueryRow(`SELECT status, flagged FROM sessions WHERE id = ? AND tmux_socket IN ('', ?)`, id, socket).Scan(&previous, &flagged)
+	err = tx.QueryRow(`SELECT status, flagged FROM sessions WHERE id = ? AND tmux_socket IN ('', ?)
+		AND agent_launched_at = ? AND after_turn_at = ?`,
+		sess.ID, socket, encodeTime(sess.AgentLaunchedAt), encodeTime(sess.AfterTurnAt)).Scan(&previous, &flagged)
 	if err == sql.ErrNoRows {
 		return "", false, "", nil
 	}
@@ -392,7 +396,7 @@ func (s *Store) UpdateStatusOnSocket(id, newStatus, socket string) (stored strin
 	}
 	if _, err := tx.Exec(`UPDATE sessions SET status = ?, last_status_at = ?,
 		acked = CASE WHEN ? THEN 0 ELSE acked END, flagged = ? WHERE id = ?`,
-		newStatus, encodeTime(time.Now()), ended, boolToInt(flagged && !ended), id); err != nil {
+		newStatus, encodeTime(time.Now()), ended, boolToInt(flagged && !ended), sess.ID); err != nil {
 		return "", false, "", err
 	}
 	return newStatus, previous != newStatus, previous, tx.Commit()
@@ -692,28 +696,6 @@ func (s *Store) Snapshot(id string) (string, error) {
 		return "", nil
 	}
 	return snapshot, err
-}
-
-// RequestAfterTurn files action to run once the session's current turn
-// ends. The caller is mid-turn, so the row is stamped working with it: a
-// resting status the poll has yet to move off would otherwise read as the
-// end of a turn still running.
-func (s *Store) RequestAfterTurn(id, action string, at time.Time) error {
-	res, err := s.db.Exec(
-		`UPDATE sessions SET after_turn = ?, after_turn_at = ?, status = ?, last_status_at = ? WHERE id = ?`,
-		action, encodeTime(at), status.Working, encodeTime(at), id)
-	if err != nil {
-		return err
-	}
-	return requireRow(res, id)
-}
-
-func (s *Store) ClearAfterTurn(id string) error {
-	res, err := s.db.Exec(`UPDATE sessions SET after_turn = '', after_turn_at = 0 WHERE id = ?`, id)
-	if err != nil {
-		return err
-	}
-	return requireRow(res, id)
 }
 
 func (s *Store) SetArchived(id string, archived bool) error {

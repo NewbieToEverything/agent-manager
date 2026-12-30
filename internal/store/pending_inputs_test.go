@@ -33,11 +33,20 @@ func TestPendingInputsPersistAndConsumeInOrder(t *testing.T) {
 	if !slices.Equal(got.PendingInputs, []string{"first", "second"}) {
 		t.Fatalf("pending inputs = %q", got.PendingInputs)
 	}
-	claimed, err := st.ClaimPendingInput("a", "second")
+	if err := st.SetArchived(got.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.ClaimPendingInput(got, "first"); err != nil || ok {
+		t.Fatalf("claim after archive = %v, %v", ok, err)
+	}
+	if err := st.SetArchived(got.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := st.ClaimPendingInput(got, "second")
 	if err != nil || claimed {
 		t.Fatalf("claim out of order = %v, %v", claimed, err)
 	}
-	claimed, err = st.ClaimPendingInput("a", "first")
+	claimed, err = st.ClaimPendingInput(got, "first")
 	if err != nil || !claimed {
 		t.Fatalf("claim first = %v, %v", claimed, err)
 	}

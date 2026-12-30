@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strconv"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/status"
 )
 
 // InboxMessage is one agent-to-agent message waiting to be typed into a
@@ -221,11 +223,40 @@ SELECT id, sender_id, sender_name, body, fingerprint, sent_at, claimed_at, submi
 	return msg, true, nil
 }
 
-// invalidate the pending-input one, because the guard is a single row.
+// ClaimMessage must see an end requested since the poller listed the
+// session, even if another manager has already acted on it.
 func (s *Store) ClaimMessage(id int64, at time.Time) (bool, error) {
 	res, err := s.db.Exec(
-		`UPDATE session_inbox SET claimed_at = ? WHERE id = ? AND claimed_at = 0 AND delivered_at = 0`,
-		encodeTime(at), id)
+		`UPDATE session_inbox SET claimed_at = ?
+		 WHERE id = ? AND claimed_at = 0 AND delivered_at = 0
+		   AND NOT EXISTS (
+		       SELECT 1 FROM sessions WHERE id = session_inbox.session_id
+		         AND (after_turn != '' OR archived = 1 OR status = ?)
+		   )`, encodeTime(at), id, status.Dead)
+	if err != nil {
+		return false, err
+	}
+	affected, err := res.RowsAffected()
+	return affected == 1, err
+}
+
+// ReleaseUnsentClaim returns a message to the queue only if preparation
+// failed before any paste was attempted. Never release a later claim.
+func (s *Store) ReleaseUnsentClaim(id int64, claimedAt time.Time) error {
+	_, err := s.db.Exec(
+		`UPDATE session_inbox SET claimed_at = 0 WHERE id = ? AND claimed_at = ? AND delivered_at = 0`,
+		id, encodeTime(claimedAt))
+	return err
+}
+
+// RetireAbandonedClaim records an uncertain send as unsubmitted. Only
+// expire that exact claim, never a later claim or a recorded submission.
+func (s *Store) RetireAbandonedClaim(id int64, claimedAt, at time.Time) (bool, error) {
+	stamp := encodeTime(at)
+	res, err := s.db.Exec(
+		`UPDATE session_inbox SET delivered_at = ?, dropped_at = ?, unsubmitted_at = ?
+		 WHERE id = ? AND claimed_at = ? AND claimed_at != 0 AND delivered_at = 0`,
+		stamp, stamp, stamp, id, encodeTime(claimedAt))
 	if err != nil {
 		return false, err
 	}

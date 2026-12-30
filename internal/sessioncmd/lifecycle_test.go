@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -320,21 +321,250 @@ func TestLifecycleEndAfterTurnArchivesTheSessionAndItsShells(t *testing.T) {
 	}
 }
 
+func TestSelfArchiveRetiresOnlyTheRequestingSessionsNotes(t *testing.T) {
+	h := newSessionHarness(t)
+	owner, err := NewLifecycle(harnessRuntime(t, h))
+	testenv.Must(t, err)
+	parent := store.Session{ID: "parent", Tool: "echoer", Cwd: t.TempDir(), PendingInputs: []string{"old note"}}
+	child := store.Session{ID: "nested", ParentID: parent.ID, Tool: "echoer", Cwd: parent.Cwd, PendingInputs: []string{"keep me"}}
+	testenv.Must(t, h.store.CreateSession(parent))
+	testenv.Must(t, h.store.CreateSession(child))
+	at := time.Now()
+	for _, row := range []store.Session{parent, child} {
+		testenv.Must(t, h.store.RequestAfterTurn(row.ID, store.AfterTurnArchive, at))
+		testenv.Must(t, h.store.UpdateStatus(row.ID, status.Dead))
+	}
+	// The next poll has not yet cleared this child's older request.
+	testenv.Must(t, h.store.SetAgentLaunchedAt(child.ID, at.Add(time.Second)))
+	ended, err := owner.EndAfterTurn(parent.ID)
+	testenv.Must(t, err)
+	if ended.Action != store.AfterTurnArchive || len(ended.Sessions) != 2 || len(ended.Sessions[0].PendingInputs) > 0 {
+		t.Fatalf("self-archive = %+v", ended)
+	}
+	got, err := h.store.Get(child.ID)
+	testenv.Must(t, err)
+	if !got.Archived || !slices.Equal(got.PendingInputs, child.PendingInputs) {
+		t.Fatalf("nested session archived=%v, inputs=%q", got.Archived, got.PendingInputs)
+	}
+}
+
+func TestSelfArchiveCannotPublishOldLaunchNotes(t *testing.T) {
+	h := newSessionHarness(t)
+	sess := store.Session{ID: "archived", Name: "archived", Tool: "echoer", Cwd: t.TempDir(), Status: status.Dead,
+		PendingInputs: []string{"setup note"}}
+	testenv.Must(t, h.store.CreateSession(sess))
+	testenv.Must(t, h.store.RequestAfterTurn(sess.ID, store.AfterTurnArchive, time.Now()))
+	testenv.Must(t, h.store.UpdateStatus(sess.ID, status.Dead))
+	db, err := sql.Open("sqlite", filepath.Join(h.sessions.configDir, "state.db"))
+	testenv.Must(t, err)
+	defer db.Close()
+	_, err = db.Exec(`CREATE TRIGGER refuse_retire BEFORE UPDATE OF pending_inputs ON sessions
+		BEGIN SELECT RAISE(ABORT, 'retire refused'); END`)
+	testenv.Must(t, err)
+	owner, err := NewLifecycle(harnessRuntime(t, h))
+	testenv.Must(t, err)
+	if _, err := owner.EndAfterTurn(sess.ID); err == nil || !strings.Contains(err.Error(), "retire refused") {
+		t.Fatalf("archive: %v", err)
+	}
+	got, err := h.store.Get(sess.ID)
+	testenv.Must(t, err)
+	if got.Archived || got.AfterTurn != store.AfterTurnArchive || !slices.Equal(got.PendingInputs, sess.PendingInputs) {
+		t.Fatalf("archive escaped a failed write: archived=%v, request=%q, inputs=%q", got.Archived, got.AfterTurn, got.PendingInputs)
+	}
+	_, err = db.Exec("DROP TRIGGER refuse_retire")
+	testenv.Must(t, err)
+	ended, err := owner.EndAfterTurn(sess.ID)
+	testenv.Must(t, err)
+	if ended.Action != store.AfterTurnArchive || !ended.Sessions[0].Archived || len(ended.Sessions[0].PendingInputs) > 0 {
+		t.Fatalf("archive retry = %+v", ended)
+	}
+}
+
 func TestLifecycleEndAfterTurnKillsAndKeepsTheRow(t *testing.T) {
 	h := newSessionHarness(t)
-	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "resting", Name: "alpha"})
+	// A slash command leaves the naming note for a later turn.
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "resting", Prompt: "/review"})
 	testenv.Must(t, err)
 	lifecycle, err := NewLifecycle(harnessRuntime(t, h))
 	testenv.Must(t, err)
+	before, err := h.store.Get(created.ID)
+	testenv.Must(t, err)
+	if len(before.PendingInputs) == 0 {
+		t.Fatal("expected a deferred launch note")
+	}
+	// A delayed end notification can arrive after a cancel and a fresh
+	// request. That request must wait for any send claimed in between.
+	sent, err := h.sessions.Send(h.caller.ID, created.ID, "run tests")
+	testenv.Must(t, err)
+	if claimed, err := h.store.ClaimMessage(sent.MessageID, time.Now()); err != nil || !claimed {
+		t.Fatalf("claim = %v, %v", claimed, err)
+	}
 	testenv.Must(t, h.store.RequestAfterTurn(created.ID, store.AfterTurnKill, time.Now()))
 	testenv.Must(t, h.store.UpdateStatus(created.ID, status.Finished))
-	if result, err := lifecycle.EndAfterTurn(created.ID); err != nil || result.Action != store.AfterTurnKill {
+	if ended, err := lifecycle.EndAfterTurn(created.ID); err != nil || ended.Action != "" || !h.driver.Exists(created.ID) {
+		t.Fatalf("ended during a send: %+v, %v", ended, err)
+	}
+	testenv.Must(t, h.store.MarkDelivered(sent.MessageID, time.Now()))
+	result, err := lifecycle.EndAfterTurn(created.ID)
+	if err != nil || result.Action != store.AfterTurnKill {
 		t.Fatalf("EndAfterTurn = %+v, %v", result, err)
 	}
 	got, err := h.store.Get(created.ID)
 	testenv.Must(t, err)
 	if h.driver.Exists(created.ID) || got.Status != status.Dead || got.Archived || got.AfterTurn != "" {
 		t.Fatalf("after its turn: running=%v status=%q archived=%v pending=%q", h.driver.Exists(created.ID), got.Status, got.Archived, got.AfterTurn)
+	}
+	if len(got.PendingInputs) != 0 || len(result.Sessions[0].PendingInputs) != 0 {
+		t.Fatal("a deferred launch note survived the end")
+	}
+	restarted, err := lifecycle.Restart(got, PaneSize{Width: 80, Height: 24})
+	testenv.Must(t, err)
+	if len(restarted.Session.PendingInputs) != 0 {
+		t.Fatal("the next conversation inherited the launch note")
+	}
+}
+
+// An agent can stall before it takes the task it was launched with. The
+// next launch still gets it, whichever way the session is brought back.
+func TestARelaunchKeepsLaunchInputTheAgentNeverReceived(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	for _, action := range []string{"restart", "switch", "revive"} {
+		t.Run(action, func(t *testing.T) {
+			h := newSessionHarness(t)
+			created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "reporter", Prompt: "/review"})
+			testenv.Must(t, err)
+			waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "launched")
+			waitForAgentGone(t, h.driver, created.ID)
+			testenv.Must(t, h.store.SetAgentSessionID(created.ID, "conv-old"))
+			before, err := h.store.Get(created.ID)
+			testenv.Must(t, err)
+			if len(before.PendingInputs) == 0 {
+				t.Fatalf("missing launch note: %q", before.PendingInputs)
+			}
+			_, err = h.sessions.Send(h.caller.ID, created.ID, "next task")
+			testenv.Must(t, err)
+			owner, err := NewLifecycle(harnessRuntime(t, h))
+			testenv.Must(t, err)
+			var result RelaunchResult
+			switch action {
+			case "restart":
+				result, err = owner.Restart(before, PaneSize{Width: 80, Height: 24})
+			case "switch":
+				result, err = owner.ReviveConversation(before, PaneSize{}, "conv-new")
+			case "revive":
+				result, err = owner.Revive(before, PaneSize{})
+			}
+			testenv.Must(t, err)
+			row, err := h.store.Get(created.ID)
+			testenv.Must(t, err)
+			for _, got := range []store.Session{row, result.Session} {
+				if !slices.Equal(got.PendingInputs, before.PendingInputs) || got.PendingInputClaimed {
+					t.Fatalf("%s left pending inputs %q, claimed=%v", action, got.PendingInputs, got.PendingInputClaimed)
+				}
+			}
+			if queued, err := h.store.QueuedCount(created.ID); err != nil || queued != 1 {
+				t.Fatalf("session mail after %s = %d, %v", action, queued, err)
+			}
+		})
+	}
+}
+
+func TestFailedRestartLeavesLaunchInputForRevive(t *testing.T) {
+	h := newSessionHarness(t)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "echoer", Prompt: "/review"})
+	testenv.Must(t, err)
+	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "/review")
+	before, err := h.store.Get(created.ID)
+	testenv.Must(t, err)
+	if len(before.PendingInputs) == 0 {
+		t.Fatal("wanted a deferred launch note")
+	}
+
+	runtime := harnessRuntime(t, h)
+	tool := runtime.Config.CLIs[before.Tool]
+	tool.Command = "am-missing-restart-binary"
+	runtime.Config.CLIs[before.Tool] = tool
+	owner, err := NewLifecycle(runtime)
+	testenv.Must(t, err)
+	if _, err := owner.Restart(before, PaneSize{}); err == nil || !strings.Contains(err.Error(), tool.Command) || h.driver.Exists(before.ID) {
+		t.Fatalf("restart with missing binary: %v", err)
+	}
+	if ok, err := h.store.ClaimPendingInput(before, before.PendingInputs[0]); err != nil || ok {
+		t.Fatalf("a stale poll claimed launch input after a failed restart: %v, %v", ok, err)
+	}
+	revived, err := owner.Revive(before, PaneSize{})
+	testenv.Must(t, err)
+	if !slices.Equal(revived.Session.PendingInputs, before.PendingInputs) || revived.Session.PendingInputClaimed {
+		t.Fatal("failed restart lost the launch input")
+	}
+}
+
+// The last screen is saved between reading the request and killing the
+// pane. A second manager must not launch into that gap.
+func TestEndHoldsTheSessionThroughTheKill(t *testing.T) {
+	for _, action := range []string{store.AfterTurnArchive, store.AfterTurnKill} {
+		t.Run(action, func(t *testing.T) {
+			h := newSessionHarness(t)
+			created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "alpha", Prompt: "ready"})
+			testenv.Must(t, err)
+			waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "ready")
+			waitForAgentGone(t, h.driver, created.ID)
+			testenv.Must(t, h.store.RequestAfterTurn(created.ID, action, time.Now()))
+			testenv.Must(t, h.store.UpdateStatus(created.ID, status.Finished))
+			other, err := NewLifecycle(harnessRuntime(t, h))
+			testenv.Must(t, err)
+			runtime := harnessRuntime(t, h)
+			attempted := false
+			runtime.Snapshot = func(id, pane string) error {
+				attempted = true
+				// Like the CLI, these calls each open another store.
+				if result, err := h.sessions.CancelAfterTurn(id); !errors.Is(err, store.ErrRunBusy) || result.Canceled != "" {
+					t.Errorf("cancel during end: %+v, %v", result, err)
+				}
+				if _, err := h.sessions.EndAfterTurn(id, store.AfterTurnKill); !errors.Is(err, store.ErrRunBusy) {
+					t.Errorf("replacement during end: %v", err)
+				}
+				if _, err := h.sessions.Revive(h.caller.ID, id); !errors.Is(err, store.ErrRunBusy) {
+					t.Fatalf("revive during end: %v", err)
+				}
+				if _, err := other.Restart(store.Session{ID: id}, PaneSize{}); !errors.Is(err, store.ErrRunBusy) {
+					t.Fatalf("restart during end: %v", err)
+				}
+				return h.store.SetSnapshot(id, pane)
+			}
+			owner, err := NewLifecycle(runtime)
+			testenv.Must(t, err)
+			ended, err := owner.EndAfterTurn(created.ID)
+			testenv.Must(t, err)
+			if !attempted || ended.Action != action || h.driver.Exists(created.ID) {
+				t.Fatalf("end with a competing launch: attempted=%v, action=%q", attempted, ended.Action)
+			}
+		})
+	}
+}
+
+func TestLifecycleEndAfterTurnIgnoresARequestFromThePreviousRun(t *testing.T) {
+	h := newSessionHarness(t)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Tool: "resting", Name: "alpha"})
+	testenv.Must(t, err)
+	lifecycle, err := NewLifecycle(harnessRuntime(t, h))
+	testenv.Must(t, err)
+	testenv.Must(t, h.store.RequestAfterTurn(created.ID, store.AfterTurnKill, time.Now()))
+	row, err := h.store.Get(created.ID)
+	testenv.Must(t, err)
+	release, err := h.store.LockSessionRun(row.ID)
+	testenv.Must(t, err)
+	testenv.Must(t, h.store.UpdateStatus(created.ID, status.Idle))
+	result, err := lifecycle.EndAfterTurn(created.ID)
+	release()
+	if err != nil || result.Action != "" || !h.driver.Exists(created.ID) {
+		t.Fatalf("end during restart = %+v, %v", result, err)
+	}
+	_, err = lifecycle.Restart(row, PaneSize{Width: 80, Height: 24})
+	testenv.Must(t, err)
+	testenv.Must(t, h.store.UpdateStatus(created.ID, status.Idle))
+	if result, err := lifecycle.EndAfterTurn(created.ID); err != nil || result.Action != "" || !h.driver.Exists(created.ID) {
+		t.Fatalf("a delayed end killed the new run: %+v, %v", result, err)
 	}
 }
 

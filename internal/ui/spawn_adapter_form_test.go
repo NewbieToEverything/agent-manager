@@ -837,7 +837,7 @@ func TestSendModeReconcilesAmbiguousDeliveryWithoutResending(t *testing.T) {
 	}
 	sess := m.sessionRows()[0]
 	input := sessionPendingInputs(t, m, sess.ID)[0]
-	claimed, err := m.services.store.ClaimPendingInput(sess.ID, input)
+	claimed, err := m.services.store.ClaimPendingInput(sess, input)
 	if err != nil || !claimed {
 		t.Fatalf("claim pending input = %v, %v", claimed, err)
 	}

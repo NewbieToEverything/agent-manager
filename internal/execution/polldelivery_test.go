@@ -81,6 +81,62 @@ func TestPendingInputCountsAsSentOnceTheComposerEmpties(t *testing.T) {
 	}
 }
 
+// A restart can create its pane before recording the new launch. A
+// plain revive keeps the input, but only a poll of that new pane may send it.
+func TestPendingInputWaitsForAPollOfTheNewRun(t *testing.T) {
+	m := buildModel(t)
+	if err := m.spawnSession("send-tool", "worker", t.TempDir(), "", "old prompt", false, false); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := m.store.Get(m.sessionRows()[0].ID)
+	testenv.Must(t, err)
+	pane := settledPane(t, m, sess.ID, "❯")
+	release, err := m.store.LockSessionRun(sess.ID)
+	testenv.Must(t, err)
+	sent, err := m.poller.maybeSendPendingInput(sess, pane, true)
+	release()
+	if sent || err != nil {
+		t.Fatalf("delivery during relaunch = %v, %v", sent, err)
+	}
+	testenv.Must(t, m.store.SetAgentLaunchedAt(sess.ID, time.Now()))
+	if sent, err := m.poller.maybeSendPendingInput(sess, pane, true); sent || err != nil {
+		t.Fatalf("delivery from a stale poll = %v, %v", sent, err)
+	}
+	current, err := m.store.Get(sess.ID)
+	testenv.Must(t, err)
+	if sent, err := m.poller.maybeSendPendingInput(current, pane, true); !sent || err != nil {
+		t.Fatalf("delivery after revive = %v, %v", sent, err)
+	}
+}
+
+// A launch input left behind the opening prompt would start another turn in
+// a session that asked to end after this one.
+func TestPendingInputWaitsBehindAnEndAfterTheTurn(t *testing.T) {
+	m := buildModel(t)
+	sendMode := m.cfg.CLIs["collapsing-tool"]
+	sendMode.PromptMode = "send"
+	m.cfg.CLIs["collapsing-tool"] = sendMode
+	if err := m.spawnSession("collapsing-tool", "worker", t.TempDir(), "", "rebase on main", false, false); err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	sess, err := m.store.Get(m.sessionRows()[0].ID)
+	testenv.Must(t, err)
+	pane := settledPane(t, m, sess.ID, "❯")
+	// The agent requests the end after the poller read this row.
+	testenv.Must(t, m.store.RequestAfterTurn(sess.ID, store.AfterTurnArchive, time.Now()))
+
+	if sent, err := m.poller.maybeSendPendingInput(sess, pane, true); sent || err != nil {
+		t.Fatalf("maybeSendPendingInput = %v, %v", sent, err)
+	}
+	if inputs := sessionPendingInputs(t, m, sess.ID); len(inputs) != 1 {
+		t.Fatalf("pending inputs = %q, want the one left queued", inputs)
+	}
+	testenv.Must(t, m.store.ClearAfterTurn(sess.ID))
+	if sent, err := m.poller.maybeSendPendingInput(sess, pane, true); !sent || err != nil {
+		t.Fatalf("after cancel: sent=%v, err=%v", sent, err)
+	}
+}
+
 // A dialog leaves the tool's input line drawn underneath it, so the
 // activity region reports ready while typing would answer the dialog.
 // The rule pass is what tells the two apart.
@@ -311,7 +367,7 @@ func TestInboxDeliveryReadsTheRecipientAsWorking(t *testing.T) {
 			// A launch input is typed ahead of anything queued, so the one the
 			// spawn left goes first, the way it did long ago in a session at rest.
 			for _, input := range sess.PendingInputs {
-				if claimed, err := m.store.ClaimPendingInput(sess.ID, input); err != nil || !claimed {
+				if claimed, err := m.store.ClaimPendingInput(sess, input); err != nil || !claimed {
 					t.Fatalf("claim launch input: claimed=%v err=%v", claimed, err)
 				}
 				if _, err := m.store.ConsumeClaimedPendingInput(sess.ID, input); err != nil {
@@ -498,7 +554,8 @@ func TestThePollerResolvesTheReplyFrontPerTool(t *testing.T) {
 // A claim left undelivered long after any paste could still be running is
 // a manager that died mid-send. Whether the text reached the pane is
 // unknowable, so it is retired rather than risk running the same
-// instruction twice.
+// instruction twice. An end asked for after the turn holds new messages,
+// not this verdict.
 func TestInboxRetiresAMessageItCannotProveWasDelivered(t *testing.T) {
 	m := buildModel(t)
 	sess := spawnedSession(t, m, "claude-hooked")
@@ -507,8 +564,11 @@ func TestInboxRetiresAMessageItCannotProveWasDelivered(t *testing.T) {
 	if claimed, err := m.store.ClaimMessage(id, abandoned); err != nil || !claimed {
 		t.Fatalf("claim: %v, claimed=%v", err, claimed)
 	}
+	testenv.Must(t, m.store.RequestAfterTurn(sess.ID, store.AfterTurnArchive, time.Now()))
+	sess, err := m.store.Get(sess.ID)
+	testenv.Must(t, err)
 
-	_, err := m.poller.maybeDeliverInbox(sess, "❯ ", status.Idle, true)
+	_, err = m.poller.maybeDeliverInbox(sess, "❯ ", status.Idle, true)
 	if err == nil || !strings.Contains(err.Error(), "unconfirmed message") {
 		t.Fatalf("reconcile error = %v", err)
 	}
@@ -923,7 +983,7 @@ func TestPollerIsolatesDeliveryErrorAndKeepsSnapshot(t *testing.T) {
 	testenv.Must(t, err)
 	settledPane(t, m, bravo.ID, "❯")
 	for _, pending := range bravo.PendingInputs {
-		_, err = m.store.ClaimPendingInput(bravo.ID, pending)
+		_, err = m.store.ClaimPendingInput(bravo, pending)
 		testenv.Must(t, err)
 		_, err = m.store.ConsumeClaimedPendingInput(bravo.ID, pending)
 		testenv.Must(t, err)
@@ -940,8 +1000,8 @@ func TestPollerIsolatesDeliveryErrorAndKeepsSnapshot(t *testing.T) {
 	if result.Err != nil {
 		t.Fatalf("Step returned fatal err: %v", result.Err)
 	}
-	if result.Snapshot.DeliveryErr == nil || !strings.Contains(result.Snapshot.DeliveryErr.Error(), "dropped an unconfirmed message") {
-		t.Fatalf("DeliveryErr = %v (sessions=%+v), want dropped unconfirmed message error", result.Snapshot.DeliveryErr, result.Snapshot.Sessions)
+	if result.Snapshot.DeliveryErr == nil || !strings.Contains(result.Snapshot.DeliveryErr.Error(), "marked unsubmitted") {
+		t.Fatalf("DeliveryErr = %v (sessions=%+v), want the stale claim reported as unsubmitted", result.Snapshot.DeliveryErr, result.Snapshot.Sessions)
 	}
 	gotStatus := make(map[string]string, len(result.Snapshot.Sessions))
 	for _, s := range result.Snapshot.Sessions {

@@ -330,7 +330,12 @@ type AfterTurnResult struct {
 func RunAfterTurn(services Services, request AfterTurnRequest) (AfterTurnResult, error) {
 	result := AfterTurnResult{}
 	if request.Cancel {
-		err := services.Store.ClearAfterTurn(request.ID)
+		release, err := services.Store.LockSessionRun(request.ID)
+		if err != nil {
+			return result, err
+		}
+		defer release()
+		err = services.Store.ClearAfterTurn(request.ID)
 		result.Cleared = err == nil
 		return result, err
 	}
