@@ -304,6 +304,9 @@ func (tr toolRules) turnEndHeadsReply(lines []string, end int) bool {
 	if tr.messageStart == nil || tr.chromeLine == nil {
 		return false
 	}
+	if state, ok := tr.matchRules(strings.Join(lines[end+1:], "\n")); ok && state == Working {
+		return false
+	}
 	marker := strings.TrimRight(lines[end], " \t")
 	if composerRule(marker) || !tr.chromeLine.MatchString(marker) {
 		return false
@@ -316,7 +319,14 @@ func (tr toolRules) turnEndHeadsReply(lines []string, end int) bool {
 		if tr.inputRow(line) {
 			return false
 		}
-		return tr.messageStart.MatchString(line) || tr.turnQuestion != nil && tr.turnQuestion.MatchString(strings.Join(lines[end+1+i:], "\n"))
+		if tr.messageStart.MatchString(line) {
+			return true
+		}
+		if tr.turnQuestion != nil {
+			question := tr.turnQuestion.FindStringIndex(strings.Join(lines[end+1+i:], "\n"))
+			return question != nil && question[0] == 0
+		}
+		return false
 	}
 	return false
 }

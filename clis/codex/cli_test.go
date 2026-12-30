@@ -599,6 +599,33 @@ func TestCodex0179SummaryOnlyTurnIsFinished(t *testing.T) {
 	}
 }
 
+func TestCodex0179SummaryHeadDoesNotHideActiveWorkingRow(t *testing.T) {
+	engine := engine(t)
+	cases := map[string]string{
+		"async question": "▸ Worked for 3s • 13:55\n\n" +
+			"? Which color do you prefer?\n\n  • Blue\n  • Green\n\n" +
+			"• Async question started\n\n• Working (3s • esc to interrupt)",
+		"ordinary message": "▸ Worked for 3s • 13:55\n\n" +
+			"• A normal assistant update.\n\n• Working (3s • esc to interrupt)",
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			pane := codex0179Pane(body)
+			if got, ok := engine.Match("codex", pane); !ok || got != status.Working {
+				t.Fatalf("Match = %q, %v; want %q, true", got, ok, status.Working)
+			}
+			if hold := engine.TypingHold("codex", pane); hold != status.Working {
+				t.Fatalf("TypingHold = %q; want %q", hold, status.Working)
+			}
+		})
+	}
+	finished := codex0179Pane("▸ Worked for 3s • 13:55\n\n" +
+		"? Which color do you prefer?\n\n  • Blue\n  • Green\n\n• Async question started")
+	if got, ok := engine.Match("codex", finished); !ok || got != status.Waiting {
+		t.Fatalf("completed async question Match = %q, %v; want %q, true", got, ok, status.Waiting)
+	}
+}
+
 func TestCodex0179LegacyAdjacentRuleStillEndsTurn(t *testing.T) {
 	engine := engine(t)
 	pane := "• Fixed.\n────────\n› Ask Codex to do anything\n  GPT-6-Luna low · /workspace/demo"

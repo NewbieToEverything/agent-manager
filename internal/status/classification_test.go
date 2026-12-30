@@ -100,6 +100,32 @@ func TestTurnQuestion(t *testing.T) {
 	}
 }
 
+func TestTurnEndHeadsReplyKeepsActiveWorkingSignal(t *testing.T) {
+	engine, err := NewEngine(config.Config{CLIs: map[string]config.CLI{
+		"agent": {
+			TurnEnd:      `(?m)^▸ Worked for [^\n]+$`,
+			TurnQuestion: `(?m)^\? [^\n]+\n[ \t]*\n  • [^\n]+(?:\n  • [^\n]+)+`,
+			MessageStart: `^• `,
+			ChromeLine:   `^▸ Worked for .*$`,
+			Rules:        []config.Rule{{State: Working, Pattern: `(?m)^Working \(\d+s • esc to interrupt\)$`}},
+		},
+	}})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	lines := []string{
+		"▸ Worked for 1s • 1:00 PM",
+		"? Choose a color?",
+		"",
+		"  • Blue",
+		"  • Green",
+		"Working (3s • esc to interrupt)",
+	}
+	if engine.tools["agent"].turnEndHeadsReply(lines, 0) {
+		t.Fatal("turnEndHeadsReply treated a question block as the reply head across an active working row")
+	}
+}
+
 func TestTurnEndedStateTurnQuestion(t *testing.T) {
 	question := `(?m)^\? [^\n]+\n[ \t]*\n  • [^\n]+(?:\n  • [^\n]+)+`
 	newEngine := func(pattern string) *Engine {
