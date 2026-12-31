@@ -324,6 +324,28 @@ func TestMainPrintsHelpWithoutStartingTUI(t *testing.T) {
 	}
 }
 
+func TestMainRejectsUnknownCommandsBeforeStartingTheManager(t *testing.T) {
+	if prepareMainProcess() {
+		main()
+		return
+	}
+	for _, arg := range []string{"sessinos", "--hepl", "bad\ncommand"} {
+		cmd := mainTestCommand(t, arg)
+		empty := t.TempDir()
+		cmd.Env = replaceEnv(cmd.Env, "PATH", empty, "Path", empty)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		var exit *exec.ExitError
+		if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			t.Fatalf("%q: expected exit 1, got %v", arg, err)
+		}
+		if stdout.Len() != 0 || !strings.Contains(stderr.String(), fmt.Sprintf("unknown command %q", arg)) ||
+			!strings.Contains(stderr.String(), "agent-manager --help") {
+			t.Fatalf("%q: stdout = %q, stderr = %q", arg, stdout.String(), stderr.String())
+		}
+	}
+}
+
 func TestMainDispatchesNonInteractiveCommands(t *testing.T) {
 	if prepareMainProcess() {
 		main()
