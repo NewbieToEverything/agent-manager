@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/cellbuf"
 )
 
 // PromptRules are the focused tool's prompt rules, which the root resolves
@@ -54,6 +55,10 @@ type CaretContext struct {
 // A zero-width input_prefix declares a bare composer row (pi's). Its
 // painted cursor is the only thing locating that row, so tmux's position
 // stays meaningful when the application hides the terminal cursor.
+//
+// Claude hides the terminal cursor for a whole session where its feature
+// flags do not load (Bedrock) and paints a reverse-video caret on the cell
+// tmux reports, so a reversed cell there counts as a visible cursor.
 func (m Model) CaretAtInputStart(ctx CaretContext) bool {
 	pane := m.Pane()
 	if ctx.Rules == nil || pane.SessionID != ctx.SessionID || m.ScrolledBack() {
@@ -69,10 +74,11 @@ func (m Model) CaretAtInputStart(ctx CaretContext) bool {
 
 // CaretAtPromptHead is the prompt-head question asked of one frame, which
 // an attached client's ← binding asks with no focused model behind it.
+// preview keeps its escapes: a painted caret shows only in its pen.
 func CaretAtPromptHead(cursor Cursor, preview string, rules PromptRules) bool {
 	_, bareInput := rules.InputPrefix("")
 	caretCellKnown := cursor.Visible ||
-		(cursor.PositionKnown && (rules.ParksItsCaret() || bareInput))
+		(cursor.PositionKnown && (rules.ParksItsCaret() || bareInput || caretIsPainted(cursor, preview)))
 	if !caretCellKnown {
 		return false
 	}
@@ -93,6 +99,13 @@ func CaretAtPromptHead(cursor Cursor, preview string, rules PromptRules) bool {
 		return caretRowEndsAPromptHead(rules, rows, cursor.Y)
 	}
 	return false
+}
+
+func caretIsPainted(cursor Cursor, preview string) bool {
+	screen := cellbuf.NewBuffer(cursor.X+1, cursor.Y+1)
+	cellbuf.SetContent(screen, preview)
+	cell := screen.Cell(cursor.X, cursor.Y)
+	return cell != nil && cell.Style.Attrs&cellbuf.ReverseAttr != 0
 }
 
 // caretParksAndComposerIsEmpty serves tools that park the terminal cursor

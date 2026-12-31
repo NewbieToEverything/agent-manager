@@ -56,6 +56,9 @@ func TestPromptHeadReadsTheAttachedPane(t *testing.T) {
 	t.Cleanup(func() { st.Close() })
 	piPane(t, driver, st, "aa01", "")
 	piPane(t, driver, st, "aa02", "draft")
+	testenv.Must(t, driver.Create("aa03", t.TempDir(), `printf '\033[2J\033[H\033[?25l❯ \033[7mr\033[0;2mun the tests\033[0m\033[1;3H'; exec sleep 300`, nil, 80, 10))
+	t.Cleanup(func() { driver.Kill("aa03") })
+	testenv.Must(t, st.CreateSession(store.Session{ID: "aa03", Name: "aa03", Tool: "claude", Cwd: "/tmp", Status: "idle", CreatedAt: time.Now(), LastStatusAt: time.Now()}))
 
 	if err := PromptHead(profile, driver, []string{"am_aa01"}); !errors.Is(err, ErrNotAtPromptHead) {
 		t.Fatalf("arrow step unset: %v, want ErrNotAtPromptHead", err)
@@ -66,6 +69,13 @@ func TestPromptHeadReadsTheAttachedPane(t *testing.T) {
 	}
 	if err := PromptHead(profile, driver, []string{"am_aa02"}); !errors.Is(err, ErrNotAtPromptHead) {
 		t.Fatalf("pi's draft: %v, want ErrNotAtPromptHead", err)
+	}
+	var hintErr error
+	if !testenv.WaitFor(5*time.Second, func() bool {
+		hintErr = PromptHead(profile, driver, []string{"am_aa03"})
+		return hintErr == nil
+	}) {
+		t.Fatalf("claude's suggestion behind a painted caret: %v, want the caret at its head", hintErr)
 	}
 	for _, name := range []string{"am_ffff", "aa01", "user-session"} {
 		if err := PromptHead(profile, driver, []string{name}); err == nil {

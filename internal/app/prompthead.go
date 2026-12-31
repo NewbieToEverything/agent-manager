@@ -58,7 +58,7 @@ func PromptHead(profileDir string, driver *tmux.Driver, args []string) error {
 		return fmt.Errorf("tmux reported no cursor: %q", state)
 	}
 	cursor.Visible = shown == 1
-	if !uifocus.CaretAtPromptHead(cursor, engine.Plain(sess.Tool, pane), status.PromptRules{Engine: engine, Tool: sess.Tool}) {
+	if !uifocus.CaretAtPromptHead(cursor, pane, status.PromptRules{Engine: engine, Tool: sess.Tool}) {
 		return ErrNotAtPromptHead
 	}
 	return nil

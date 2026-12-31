@@ -1006,6 +1006,12 @@ func TestCaretAtInputStart(t *testing.T) {
 		{"unknown tool", "nosuch", paneCursor{x: 2, y: 0, ok: true}, []string{"❯"}, false},
 		{"no cursor report", "claude", paneCursor{x: 2, y: 1}, []string{"output", "❯"}, false},
 		{"hidden cursor on marked prompt", "claude", paneCursor{x: 2, y: 1, positionOK: true}, []string{"output", "❯"}, false},
+		// Claude Code 2.1.358 under Bedrock hides the cursor and paints its own.
+		{"painted caret on a suggestion", "claude", paneCursor{x: 2, y: 0, positionOK: true}, []string{"\x1b[39m❯\u00a0\x1b[7mr\x1b[0;2mun the tests\x1b[0m"}, true},
+		{"painted caret on an empty prompt", "claude", paneCursor{x: 2, y: 0, positionOK: true}, []string{"\x1b[39m❯\u00a0\x1b[7m \x1b[0m"}, true},
+		{"painted caret before typed text", "claude", paneCursor{x: 2, y: 0, positionOK: true}, []string{"\x1b[39m❯\u00a0\x1b[7mh\x1b[0mello"}, true},
+		{"painted caret after typed text", "claude", paneCursor{x: 7, y: 0, positionOK: true}, []string{"\x1b[39m❯\u00a0hello\x1b[7m \x1b[0m"}, false},
+		{"hidden cursor on a hint with no painted caret", "claude", paneCursor{x: 2, y: 0, positionOK: true}, []string{"\x1b[39m❯\u00a0\x1b[2mrun the tests\x1b[0m"}, false},
 		{"cursor row past the capture", "claude", paneCursor{x: 2, y: 9, ok: true}, []string{"❯"}, false},
 	}
 	for _, c := range cases {
