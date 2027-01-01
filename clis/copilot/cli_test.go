@@ -109,7 +109,14 @@ func TestCopilotFrameIsChrome(t *testing.T) {
 func TestCopilotQuotedFooterStaysIdle(t *testing.T) {
 	engine := engine(t)
 	finished := copilotFrame(t, engine, "finished")
-	for _, quote := range []string{"◉ Working ctrl+c interrupt", "✗ Execution failed: boom", "│ ↑/↓ to navigate · enter to select · esc to cancel │"} {
+	for _, quote := range []string{
+		"◉ Working ctrl+c interrupt",
+		"✗ Execution failed: boom",
+		"│ ↑/↓ to navigate · enter to select · esc to cancel │",
+		"│ ↑/↓ to navigate · enter to select · esc to cancel │\n╰" + strings.Repeat("─", 152) + "╯",
+		"│ ↑/↓ navigate · tab add feedback · ctrl+e explain · enter select · esc cancel │\n╰" + strings.Repeat("─", 152) + "╯",
+		"│ ↑/↓ navigate · tab add feedback · ctrl+e explain · enter select ·    │\n│ esc cancel │\n╰" + strings.Repeat("─", 70) + "╯",
+	} {
 		if got, _ := engine.Match("copilot", strings.Replace(finished, "Fri Nov 20 14:20:57 IST 2026", quote, 1)); got != status.Idle {
 			t.Fatalf("quote %q = %q want idle", quote, got)
 		}
@@ -136,5 +143,41 @@ func TestCopilotReplyTableStaysInTheQuote(t *testing.T) {
 	got, anchored, ok := engine.LastMessage("copilot", copilotFrame(t, engine, "table"))
 	if !ok || !anchored || !strings.Contains(got, "│ Strawberry │ Red    │") || !strings.HasSuffix(got, "These are just a few common examples of colorful fruits.") {
 		t.Fatalf("LastMessage = %q anchored=%v ok=%v", got, anchored, ok)
+	}
+}
+
+// Assisted Permissions in 1.0.129 replaces the composer with a box whose
+// footer differs from the 1.0.114 dialogs. Both the normal pane and the
+// 72-column wrap have to read as waiting.
+func TestCopilotPermissionPopupPanes(t *testing.T) {
+	engine := engine(t)
+	for _, tc := range []struct {
+		name     string
+		question string
+	}{
+		{"allow-path-access", "Do you want to allow this?"},
+		{"allow-path-access-narrow", "Do you want to allow this?"},
+		{"create-file", ""},
+		{"create-file-narrow", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frame := engine.Plain("copilot", clitest.Pane(t, "1.0.129/"+tc.name+".txt"))
+			if got, matched := engine.Match("copilot", frame); !matched || got != status.Waiting {
+				t.Fatalf("Match(%s) = %q matched=%v, want waiting matched=true", tc.name, got, matched)
+			}
+			if got, matched := engine.RuleMatch("copilot", frame); !matched || got != status.Waiting {
+				t.Fatalf("RuleMatch(%s) = %q matched=%v, want waiting", tc.name, got, matched)
+			}
+			if got := engine.TypingHold("copilot", frame); got != status.Waiting {
+				t.Fatalf("TypingHold(%s) = %q, want waiting", tc.name, got)
+			}
+			if tc.question == "" {
+				return
+			}
+			msg, anchored, ok := engine.LastMessage("copilot", frame)
+			if !ok || !anchored || msg != tc.question {
+				t.Fatalf("LastMessage(%s) = %q anchored=%v ok=%v, want %q anchored=true ok=true", tc.name, msg, anchored, ok, tc.question)
+			}
+		})
 	}
 }

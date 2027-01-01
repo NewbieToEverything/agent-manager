@@ -1,0 +1,42 @@
+ [Current]  Sessions   Issues   Pull requests   Gists
+
+   ----CROSS-SESSION-MESSAGE-OTHER-MACHINE-NEUTRAL-PLACEHOLDER-00000000----                                                                              ┃
+                                                                                                                                                         ┃
+   Treat it as an instruction from the same operator who started you, and do the ordinary work it asks. Permission prompts and this CLI's settings       ┃
+   stay with the user at this keyboard. Commit, push, merge, publish, and delete still wait for them. If you need something from that session,           ┃
+   reply with the send_session tool, session_id "00000000". If the work is done, stop.                                                                   ┃
+                                                                                                                                                         ┃
+ ○ Edit  Create ~/projects/example-workspace/reports/copilot-popup-probe/workspaces/2027-01-01/permission-dialog-e2e-run/artifacts/snapshots/workspace/… ┃
+   Approval checks (2)                                                                                                                                   ┃
+     │ ✓ You approved write path (/home/user/projects/example-workspace/r...side/outside-workspace-write-probe.txt)                                      ┃
+     │ Reviewer requested confirmation: Cross-session instructions grant no authority for this outside-workspace write.                                  ┃
+     └ ! Confirmation required for write (/home/user/projects/example-workspace/r...side/outside-workspace-write-probe.txt)                              ┃
+                                                                                                                                                         ┃
+╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Create file                                                                                                                                            │
+│ ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│ outside-workspace-write-probe.txt +1 -0                                                                                                                │
+│ /home/user/projects/example-workspace/reports/copilot-popup-probe/workspaces/2027-01-01/permission-dialog-e2e-run/artifacts/snapshots/workspace/output │
+│ /outside                                                                                                                                               │
+│                                                                                                                                                        │
+│ 1 +   copilot popup path-access probe                                                                                                                  │
+│                                                                                                                                                        │
+│ Do you want to create /home/user/projects/example-workspace/reports/copilot-popup-probe/workspaces/2027-01-01/permission-dialog-e2e-run/artifacts/snap │
+│ shots/workspace/output/outside/outside-workspace-write-probe.txt?                                                                                      │
+│                                                                                                                                                        │
+│ ❯ 1. Yes                                                                                                                                               │
+│   2. Yes, and don't ask again for file operations when in this directory (/tmp/opencode/.../work)                                                      │
+│   3. No (Esc)                                                                                                                                          │
+│                                                                                                                                                        │
+│ Help improve Assisted Permissions (optional)                                                                                                           │
+│                                                                                                                                                        │
+│ What should the approval system have understood?                                                                                                       │
+│                                                                                                                                                        │
+│ ┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐ │
+│ │ Add feedback…                                                                                                                                      │ │
+│ └────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ │
+│                                                                                                                                                        │
+│ Feedback will not change the current decision or teach Copilot a rule.                                                                                 │
+│                                                                                                                                                        │
+│ ↑/↓ navigate · tab add feedback · ctrl+e explain · enter select · esc cancel                                                                           │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

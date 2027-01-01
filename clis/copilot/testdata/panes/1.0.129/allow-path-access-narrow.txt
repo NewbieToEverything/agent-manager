@@ -1,0 +1,42 @@
+ [Current]  Sessions   Issues   Pull requests   Gists
+
+   If you need something from that session, reply with the             ┃
+   send_session tool, session_id "00000000". If the work is            ┃
+   done, stop.                                                         ┃
+                                                                       ┃
+ ○ Edit  Create ~/projects/example-workspace/reports/copilot-popup-pr… ┃
+   Approval check                                                      ┃
+     └ ! Confirmation required for write path (/home/user/projects/exa ┃
+       mple-workspace/r...side/outside-workspace-write-probe.txt)      ┃
+                                                                       ┃
+╭──────────────────────────────────────────────────────────────────────╮
+│ Allow path access                                                    │
+│ ──────────────────────────────────────────────────────────────────── │
+│ This action may write the following path outside the paths currently │
+│ allowed for this session.                                            │
+│ ╭──────────────────────────────────────────────────────────────────╮ │
+│ │ /home/user/projects/example-workspace/reports/copilot-popup-prob │ │
+│ │ e/workspaces/2027-01-01/permission-dialog-e2e-run/artifacts/snap │ │
+│ │ shots/workspace/output/outside/outside-workspace-write-probe.txt │ │
+│ ╰──────────────────────────────────────────────────────────────────╯ │
+│                                                                      │
+│ Do you want to allow this?                                           │
+│                                                                      │
+│ ❯ 1. Yes                                                             │
+│   2. Yes, and remember this path for this session                    │
+│   3. No (Esc)                                                        │
+│                                                                      │
+│ Help improve Assisted Permissions (optional)                         │
+│                                                                      │
+│ What should the approval system have understood?                     │
+│                                                                      │
+│ ┌──────────────────────────────────────────────────────────────────┐ │
+│ │ Add feedback…                                                    │ │
+│ └──────────────────────────────────────────────────────────────────┘ │
+│                                                                      │
+│ Feedback will not change the current decision or teach Copilot a     │
+│ rule.                                                                │
+│                                                                      │
+│ ↑/↓ navigate · tab add feedback · ctrl+e explain · enter select ·    │
+│ esc cancel                                                           │
+╰──────────────────────────────────────────────────────────────────────╯
