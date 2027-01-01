@@ -590,11 +590,6 @@ func TestCodex0179FinishedTurnWithSummaryAndComposerRule(t *testing.T) {
 			if hold := engine.TypingHold("codex", codex0179Pane(tc.body)); hold != "" {
 				t.Fatalf("TypingHold = %q; want none", hold)
 			}
-			if name == "quoted working row at end of final reply" {
-				if hold := engine.TypingHold("codex", codex0179Pane(tc.body)); hold == status.Working {
-					t.Fatalf("TypingHold = %q; quoted working row must not block", hold)
-				}
-			}
 		})
 	}
 }

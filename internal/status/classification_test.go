@@ -1,6 +1,7 @@
 package status
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/config"
@@ -149,6 +150,39 @@ func TestTurnEndHeadsReplyIgnoresQuestionAfterReplyHead(t *testing.T) {
 	}
 	if engine.tools["agent"].turnEndHeadsReply(lines, 0) {
 		t.Fatal("turnEndHeadsReply treated a later question block as the reply head")
+	}
+}
+
+func TestMatchRuleWithRowUsesMatchRulesPriority(t *testing.T) {
+	engine, err := NewEngine(config.Config{CLIs: map[string]config.CLI{
+		"agent": {Rules: []config.Rule{
+			{State: Working, Pattern: `working`},
+			{State: Waiting, Pattern: `waiting`},
+		}},
+	}})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	tr := engine.tools["agent"]
+
+	for _, tc := range []struct {
+		name string
+		rows []string
+		want string
+		row  int
+	}{
+		{"later waiting rule wins", []string{"working", "waiting"}, Waiting, 1},
+		{"working rule remains winner alone", []string{"working", "quiet"}, Working, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state, ok, row := tr.matchRuleWithRow(tc.rows)
+			if !ok || state != tc.want || row != tc.row {
+				t.Fatalf("matchRuleWithRow = %q, %v, %d; want %q, true, %d", state, ok, row, tc.want, tc.row)
+			}
+			if matchState, matched := tr.matchRules(strings.Join(tc.rows, "\n")); !matched || matchState != state {
+				t.Fatalf("matchRules = %q, %v; matchRuleWithRow = %q, %v", matchState, matched, state, ok)
+			}
+		})
 	}
 }
 

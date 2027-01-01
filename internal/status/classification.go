@@ -305,7 +305,7 @@ func (tr toolRules) turnEndHeadsReply(lines []string, end int) bool {
 		return false
 	}
 	reply := lines[end+1:]
-	if state, ok, row := tr.firstRuleMatch(reply); ok && state == Working {
+	if state, ok, row := tr.matchRuleWithRow(reply); ok && state == Working {
 		message := -1
 		for i := 0; i < row; i++ {
 			if tr.messageStart.MatchString(strings.TrimRight(reply[i], " \t")) {
@@ -340,14 +340,24 @@ func (tr toolRules) turnEndHeadsReply(lines []string, end int) bool {
 	return false
 }
 
-// firstRuleMatch returns the first configured rule that matches the reply
-// and the row containing that match. Rule order is significant to status.
-func (tr toolRules) firstRuleMatch(lines []string) (string, bool, int) {
+// matchRuleWithRow applies matchRules' priority and returns the winning row.
+func (tr toolRules) matchRuleWithRow(lines []string) (string, bool, int) {
 	scope := strings.Join(lines, "\n")
-	for _, rule := range tr.rules {
+	for i, rule := range tr.rules {
 		loc := rule.re.FindStringIndex(scope)
 		if loc == nil {
 			continue
+		}
+		if rule.state == Working {
+			for _, later := range tr.rules[i+1:] {
+				if later.state != Waiting {
+					continue
+				}
+				laterLoc := later.re.FindStringIndex(scope)
+				if laterLoc != nil {
+					return Waiting, true, strings.Count(scope[:laterLoc[0]], "\n")
+				}
+			}
 		}
 		return rule.state, true, strings.Count(scope[:loc[0]], "\n")
 	}
