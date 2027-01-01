@@ -574,6 +574,12 @@ func TestCodex0179FinishedTurnWithSummaryAndComposerRule(t *testing.T) {
 				"  ◦ Working (12s • esc to interrupt)",
 			want: status.Finished,
 		},
+		"quoted working row at end of final reply": {
+			body: "▸ Worked for 5s • 13:55\n\n" +
+				"• Here is the captured output:\n" +
+				"  • Working (12s • esc to interrupt)",
+			want: status.Finished,
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -583,6 +589,11 @@ func TestCodex0179FinishedTurnWithSummaryAndComposerRule(t *testing.T) {
 			}
 			if hold := engine.TypingHold("codex", codex0179Pane(tc.body)); hold != "" {
 				t.Fatalf("TypingHold = %q; want none", hold)
+			}
+			if name == "quoted working row at end of final reply" {
+				if hold := engine.TypingHold("codex", codex0179Pane(tc.body)); hold == status.Working {
+					t.Fatalf("TypingHold = %q; quoted working row must not block", hold)
+				}
 			}
 		})
 	}

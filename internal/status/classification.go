@@ -304,8 +304,17 @@ func (tr toolRules) turnEndHeadsReply(lines []string, end int) bool {
 	if tr.messageStart == nil || tr.chromeLine == nil {
 		return false
 	}
-	if state, ok := tr.matchRules(strings.Join(lines[end+1:], "\n")); ok && state == Working {
-		return false
+	reply := lines[end+1:]
+	if state, ok, row := tr.firstRuleMatch(reply); ok && state == Working {
+		message := -1
+		for i := 0; i < row; i++ {
+			if tr.messageStart.MatchString(strings.TrimRight(reply[i], " \t")) {
+				message = i
+			}
+		}
+		if message < 0 || !wrapsAbove(reply[row]) {
+			return false
+		}
 	}
 	marker := strings.TrimRight(lines[end], " \t")
 	if composerRule(marker) || !tr.chromeLine.MatchString(marker) {
@@ -329,6 +338,20 @@ func (tr toolRules) turnEndHeadsReply(lines []string, end int) bool {
 		return false
 	}
 	return false
+}
+
+// firstRuleMatch returns the first configured rule that matches the reply
+// and the row containing that match. Rule order is significant to status.
+func (tr toolRules) firstRuleMatch(lines []string) (string, bool, int) {
+	scope := strings.Join(lines, "\n")
+	for _, rule := range tr.rules {
+		loc := rule.re.FindStringIndex(scope)
+		if loc == nil {
+			continue
+		}
+		return rule.state, true, strings.Count(scope[:loc[0]], "\n")
+	}
+	return "", false, -1
 }
 
 // inputRowAfter returns the first prompt row below end, or -1 when none.
