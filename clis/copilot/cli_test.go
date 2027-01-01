@@ -3,6 +3,7 @@ package copilot
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/YoanWai/agent-manager/internal/clitest"
 	"github.com/YoanWai/agent-manager/internal/status"
@@ -106,17 +107,40 @@ func TestCopilotFrameIsChrome(t *testing.T) {
 	}
 }
 
+// dialogFooter draws a Copilot dialog's footer rows and box bottom at width,
+// padding every row with spaces before its right border like the pane does.
+func dialogFooter(width int, rows ...string) []string {
+	lines := make([]string, 0, len(rows)+1)
+	for _, row := range rows {
+		line := "│ " + row
+		line += strings.Repeat(" ", max(0, width-1-utf8.RuneCountInString(line)))
+		lines = append(lines, line+"│")
+	}
+	return append(lines, "╰"+strings.Repeat("─", width-2)+"╯")
+}
+
 func TestCopilotQuotedFooterStaysIdle(t *testing.T) {
 	engine := engine(t)
 	finished := copilotFrame(t, engine, "finished")
-	for _, quote := range []string{
+	quotes := []string{
 		"◉ Working ctrl+c interrupt",
 		"✗ Execution failed: boom",
 		"│ ↑/↓ to navigate · enter to select · esc to cancel │",
 		"│ ↑/↓ to navigate · enter to select · esc to cancel │\n╰" + strings.Repeat("─", 152) + "╯",
 		"│ ↑/↓ navigate · tab add feedback · ctrl+e explain · enter select · esc cancel │\n╰" + strings.Repeat("─", 152) + "╯",
 		"│ ↑/↓ navigate · tab add feedback · ctrl+e explain · enter select ·    │\n│ esc cancel │\n╰" + strings.Repeat("─", 70) + "╯",
+	}
+	for _, footer := range [][]string{
+		dialogFooter(76,
+			"↑/↓ navigate · tab add feedback · ctrl+e explain · enter select · esc",
+			"cancel"),
+		dialogFooter(56,
+			"↑/↓ navigate · tab add feedback · ctrl+e explain ·",
+			"enter select · esc cancel"),
 	} {
+		quotes = append(quotes, strings.Join(footer, "\n"))
+	}
+	for _, quote := range quotes {
 		if got, _ := engine.Match("copilot", strings.Replace(finished, "Fri Nov 20 14:20:57 IST 2026", quote, 1)); got != status.Idle {
 			t.Fatalf("quote %q = %q want idle", quote, got)
 		}
@@ -177,6 +201,55 @@ func TestCopilotPermissionPopupPanes(t *testing.T) {
 			msg, anchored, ok := engine.LastMessage("copilot", frame)
 			if !ok || !anchored || msg != tc.question {
 				t.Fatalf("LastMessage(%s) = %q anchored=%v ok=%v, want %q anchored=true ok=true", tc.name, msg, anchored, ok, tc.question)
+			}
+		})
+	}
+}
+
+// The 1.0.129 permission footer wraps at its word spaces as the pane narrows,
+// even inside esc cancel, and every wrapped footer still reads as waiting.
+func TestCopilotPermissionFooterWraps(t *testing.T) {
+	engine := engine(t)
+	base := strings.TrimSuffix(engine.Plain("copilot", clitest.Pane(t, "1.0.129/allow-path-access.txt")), "\n")
+	lines := strings.Split(base, "\n")
+	for _, tc := range []struct {
+		name  string
+		width int
+		rows  []string
+	}{
+		{
+			name:  "76",
+			width: 76,
+			rows: []string{
+				"↑/↓ navigate · tab add feedback · ctrl+e explain · enter select · esc",
+				"cancel",
+			},
+		},
+		{
+			name:  "56",
+			width: 56,
+			rows: []string{
+				"↑/↓ navigate · tab add feedback · ctrl+e explain ·",
+				"enter select · esc cancel",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			footer := dialogFooter(tc.width, tc.rows...)
+			for _, row := range footer {
+				if got := utf8.RuneCountInString(row); got != tc.width {
+					t.Fatalf("footer row width = %d, want %d: %q", got, tc.width, row)
+				}
+			}
+			frame := strings.Join(append(lines[:len(lines)-2], footer...), "\n") + "\n"
+			if got, matched := engine.Match("copilot", frame); !matched || got != status.Waiting {
+				t.Fatalf("Match = %q matched=%v, want waiting matched=true", got, matched)
+			}
+			if got, matched := engine.RuleMatch("copilot", frame); !matched || got != status.Waiting {
+				t.Fatalf("RuleMatch = %q matched=%v, want waiting matched=true", got, matched)
+			}
+			if got := engine.TypingHold("copilot", frame); got != status.Waiting {
+				t.Fatalf("TypingHold = %q, want waiting", got)
 			}
 		})
 	}

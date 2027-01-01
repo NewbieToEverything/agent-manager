@@ -33,9 +33,9 @@ rules = [
   # the trust prompt and every permission ask draw this footer as the last
   # row of a box that replaces the composer
   { state = "waiting", pattern = "(?m)^│ ↑/↓ to navigate · enter to select · esc to cancel[ \\t]*│[ \\t]*\\n╰─+╯[ \\t]*(?:\\n[ \\t]*)*\\z" },
-  # 1.0.129 Assisted Permissions asks draw a longer footer, wrapped before
-  # esc cancel when the box is narrow
-  { state = "waiting", pattern = "(?m)^│ ↑/↓ navigate · tab add feedback · ctrl\\+e explain · enter select ·(?: esc cancel[ \\t]*│[ \\t]*\\n|[ \\t]*│[ \\t]*\\n│ esc cancel[ \\t]*│[ \\t]*\\n)╰─+╯[ \\t]*(?:\\n[ \\t]*)*\\z" },
+  # 1.0.129 Assisted Permissions asks draw a longer footer that wraps at
+  # spaces between its words when the box is narrower
+  { state = "waiting", pattern = "(?m)^│ ↑/↓(?:[ \\t]*│[ \\t]*\\n│)?[ \\t]+navigate(?:[ \\t]*│[ \\t]*\\n│)?[ \\t]+·(?:[ \\t]*│[ \\t]*\\n│)?[ \\t]+tab(?:[ \\t]*│[ \\t]*\\n│)?[ \\t]+add(?:[ \\t]*│[ \\t]*\\n│)?[ \\t]+feedback(?:[ \\t]*│[ \\t]*\\n│)?[ \\t]+·(?:[ \\t]*│[ \\t]*\\n│)?[ \\t]+ctrl\\+e(?:[ \\t]*│[ \\t]*\\n│)?[ \\t]+explain(?:[ \\t]*│[ \\t]*\\n│)?[ \\t]+·(?:[ \\t]*│[ \\t]*\\n│)?[ \\t]+enter(?:[ \\t]*│[ \\t]*\\n│)?[ \\t]+select(?:[ \\t]*│[ \\t]*\\n│)?[ \\t]+·(?:[ \\t]*│[ \\t]*\\n│)?[ \\t]+esc(?:[ \\t]*│[ \\t]*\\n│)?[ \\t]+cancel[ \\t]*│[ \\t]*\\n╰─+╯[ \\t]*(?:\\n[ \\t]*)*\\z" },
   # the ask_user form replaces the composer, its own input indented
   { state = "waiting", pattern = "(?m)^ Copilot needs information\\.[ \\t]*(?:\\n(?:[^❯\\n][^\\n]*)?)*\\z" },
   # the session picker that --resume opens
